@@ -653,6 +653,184 @@ pub fn addEllipse(s: *Sketch, a: Allocator, c: Point, major: Point, b: f64, ends
     return g;
 }
 
+// Slots -------------------------------------------------------------------------
+
+pub const slot_type = "slot";
+pub const arc_slot_type = "arc slot";
+pub const arc_slot_flat_type = "arc slot, flat ends";
+
+/// A slot's members (the owner, 2026-12-04, as FreeCAD's): its first end's
+/// semicircle, the side from it to the second's, the second end's
+/// semicircle, the side back; counter-clockwise round it.
+pub const Slot = struct {
+    pub const first = 0;
+    pub const side = 1;
+    pub const second = 2;
+    pub const back = 3;
+};
+
+/// Curves' ends `joins` joined, each pair smoothly.
+fn joinSmooth(s: *Sketch, a: Allocator, joins: []const [2]PointRef) Error!void {
+    for (joins) |j| {
+        _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ j[0], j[1] } } });
+        // Smooth there: the two leave the joint along one tangent (no
+        // tangency's double root).
+        _ = try s.addConstraint(a, .{ .kind = .{ .joint_angle = .{ .a = j[0], .b = j[1], .value = 0 } } });
+    }
+}
+
+fn memberRef(first: usize, k: u32, role: @FieldType(PointRef, "role")) PointRef {
+    return .{ .geom = @intCast(first + k), .role = role };
+}
+
+/// The radius a slot's third click gives: how far `p` is from the join of
+/// its ends' centres `c0` and `c1` (from the nearer centre, past either
+/// end), at least a hundredth of its length.
+pub fn slotRadius(c0: Point, c1: Point, p: Point) f64 {
+    const dx = c1.x - c0.x;
+    const dy = c1.y - c0.y;
+    const ll = dx * dx + dy * dy;
+    const t = if (ll > 0) std.math.clamp(((p.x - c0.x) * dx + (p.y - c0.y) * dy) / ll, 0, 1) else 0;
+    const q: Point = .{ .x = c0.x + dx * t, .y = c0.y + dy * t };
+    return @max(std.math.hypot(p.x - q.x, p.y - q.y), @sqrt(ll) * 0.01);
+}
+
+/// Adds a slot (the owner, 2026-12-04; FreeCAD's Slot): its ends'
+/// semicircles about `c0` and `c1`, radius `r`, joined by two sides, as
+/// one library object. Its contract: each semicircle joined to the sides
+/// either side of it, smoothly (one tangent at each joint), the two of one
+/// radius. Its parameters `length` (centre to centre), `r` and `angle`
+/// (the direction from the first centre to the second). Level or not is
+/// the caller's: a constraint outside the object.
+pub fn addSlot(s: *Sketch, a: Allocator, c0: Point, c1: Point, r: f64, construction: bool) Error!GroupId {
+    const dx = c1.x - c0.x;
+    const dy = c1.y - c0.y;
+    const l = std.math.hypot(dx, dy);
+    if (!(l > 1e-9) or !(r > 0)) return error.WrongKind;
+    // Across it, to the left of the way from c0 to c1.
+    const n: Point = .{ .x = -dy / l * r, .y = dx / l * r };
+    const at = struct {
+        fn f(c: Point, k: f64, v: Point) Point {
+            return .{ .x = c.x + k * v.x, .y = c.y + k * v.y };
+        }
+    }.f;
+    const first = s.geometry.items.len;
+    // Round the first end counter-clockwise, from its left to its right.
+    _ = try s.addArc(a, c0, at(c0, 1, n), at(c0, -1, n), construction);
+    _ = try s.addSegment(a, at(c0, -1, n), at(c1, -1, n), construction);
+    _ = try s.addArc(a, c1, at(c1, -1, n), at(c1, 1, n), construction);
+    _ = try s.addSegment(a, at(c1, 1, n), at(c0, 1, n), construction);
+    try joinSmooth(s, a, &.{
+        .{ memberRef(first, Slot.first, .end), memberRef(first, Slot.side, .start) },
+        .{ memberRef(first, Slot.side, .end), memberRef(first, Slot.second, .start) },
+        .{ memberRef(first, Slot.second, .end), memberRef(first, Slot.back, .start) },
+        .{ memberRef(first, Slot.back, .end), memberRef(first, Slot.first, .start) },
+    });
+    const g0: GeomId = @intCast(first + Slot.first);
+    const g1: GeomId = @intCast(first + Slot.second);
+    _ = try s.addConstraint(a, .{ .kind = .{ .equal = .{ .a = g0, .b = g1 } } });
+    var ids: std.ArrayList(GeomId) = .empty;
+    defer ids.deinit(a);
+    for (first..s.geometry.items.len) |g| try ids.append(a, @intCast(g));
+    const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, slot_type);
+    try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
+    const p0 = memberRef(first, Slot.first, .centre);
+    const p1 = memberRef(first, Slot.second, .centre);
+    _ = try s.groups.addParam(a, id, "length", .length, .mm, .{ .kind = .{ .distance = .{ .a = p0, .b = p1, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "angle", .angle, .deg, .{ .kind = .{ .direction = .{ .a = p0, .b = p1, .value = 0 } } });
+    return id;
+}
+
+/// How an arc slot's ends are made (FreeCAD's Arc slot): round (a
+/// semicircle across each end) or flat (a radial line).
+pub const ArcSlotEnds = enum { round, flat };
+
+/// An arc slot's members: its outer arc, the end across from it to the
+/// inner (a semicircle or a line), the inner arc, the start across back;
+/// flat, then its ends' middles (construction points).
+pub const ArcSlot = struct {
+    pub const outer = 0;
+    pub const finish = 1;
+    pub const inner = 2;
+    pub const start = 3;
+    /// Flat ends: the middles of the start and end.
+    pub const start_mid = 4;
+    pub const end_mid = 5;
+};
+
+/// Adds an arc slot (the owner, 2026-12-04; FreeCAD's Arc slot): about
+/// `c`, along the arc of radius `r` counter-clockwise from angle `t0` to
+/// `t1` (radians), `w` wide (`ends` round: a semicircle across each end;
+/// flat: a line), as one library object. Its contract: the outer and
+/// inner arcs concentric, the ends joined to them (round: smoothly, one
+/// tangent at each joint; flat: on lines through the centre). Its
+/// parameters `r` (centre to the middle of an end), `width`, `start` and
+/// `end` (the ends' middles' directions from the centre).
+pub fn addArcSlot(s: *Sketch, a: Allocator, ends: ArcSlotEnds, c: Point, r: f64, t0: f64, t1: f64, w: f64, construction: bool) Error!GroupId {
+    if (!(r > 0) or !(w > 0) or !(w < 2 * r)) return error.WrongKind;
+    const h = w / 2;
+    const pol = struct {
+        fn f(o: Point, rad: f64, t: f64) Point {
+            return .{ .x = o.x + rad * @cos(t), .y = o.y + rad * @sin(t) };
+        }
+    }.f;
+    const m0 = pol(c, r, t0);
+    const m1 = pol(c, r, t1);
+    const first = s.geometry.items.len;
+    _ = try s.addArc(a, c, pol(c, r + h, t0), pol(c, r + h, t1), construction);
+    switch (ends) {
+        // Round the end from outside in, bulging on past it.
+        .round => _ = try s.addArc(a, m1, pol(c, r + h, t1), pol(c, r - h, t1), construction),
+        .flat => _ = try s.addSegment(a, pol(c, r + h, t1), pol(c, r - h, t1), construction),
+    }
+    _ = try s.addArc(a, c, pol(c, r - h, t0), pol(c, r - h, t1), construction);
+    switch (ends) {
+        .round => _ = try s.addArc(a, m0, pol(c, r - h, t0), pol(c, r + h, t0), construction),
+        .flat => _ = try s.addSegment(a, pol(c, r - h, t0), pol(c, r + h, t0), construction),
+    }
+    const outer = memberRef(first, ArcSlot.outer, .centre);
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ memberRef(first, ArcSlot.inner, .centre), outer } } });
+    const joins = [_][2]PointRef{
+        .{ memberRef(first, ArcSlot.outer, .end), memberRef(first, ArcSlot.finish, .start) },
+        .{ memberRef(first, ArcSlot.finish, .end), memberRef(first, ArcSlot.inner, .end) },
+        .{ memberRef(first, ArcSlot.inner, .start), memberRef(first, ArcSlot.start, .start) },
+        .{ memberRef(first, ArcSlot.start, .end), memberRef(first, ArcSlot.outer, .start) },
+    };
+    var mid0 = memberRef(first, ArcSlot.start, .centre);
+    var mid1 = memberRef(first, ArcSlot.finish, .centre);
+    switch (ends) {
+        .round => try joinSmooth(s, a, &joins),
+        .flat => {
+            for (joins) |j| _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ j[0], j[1] } } });
+            // Each end on a line through the centre.
+            for ([_]u32{ ArcSlot.finish, ArcSlot.start }) |k| _ = try s.addConstraint(a, .{ .kind = .{ .point_on = .{ .p = outer, .on = @intCast(first + k) } } });
+            // Its middles, to measure from and snap to.
+            _ = try s.addPoint(a, m0, true);
+            _ = try s.addPoint(a, m1, true);
+            mid0 = memberRef(first, ArcSlot.start_mid, .point);
+            mid1 = memberRef(first, ArcSlot.end_mid, .point);
+            _ = try s.addConstraint(a, .{ .kind = .{ .symmetric = .{ .p = memberRef(first, ArcSlot.start, .start), .q = memberRef(first, ArcSlot.start, .end), .point = mid0 } } });
+            _ = try s.addConstraint(a, .{ .kind = .{ .symmetric = .{ .p = memberRef(first, ArcSlot.finish, .start), .q = memberRef(first, ArcSlot.finish, .end), .point = mid1 } } });
+        },
+    }
+    var ids: std.ArrayList(GeomId) = .empty;
+    defer ids.deinit(a);
+    for (first..s.geometry.items.len) |g| try ids.append(a, @intCast(g));
+    const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, if (ends == .round) arc_slot_type else arc_slot_flat_type);
+    try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
+    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .distance = .{ .a = outer, .b = mid0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "width", .length, .mm, switch (ends) {
+        .round => .{ .kind = .{ .diameter = .{ .g = @intCast(first + ArcSlot.start), .value = 0 } } },
+        .flat => .{ .kind = .{ .distance = .{ .a = memberRef(first, ArcSlot.start, .start), .b = memberRef(first, ArcSlot.start, .end), .value = 0 } } },
+    });
+    _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = outer, .b = mid0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = outer, .b = mid1, .value = 0 } } });
+    return id;
+}
+
 // Tests -------------------------------------------------------------------------
 
 const testing = std.testing;
@@ -1088,4 +1266,71 @@ test "a round-rect's side dragged out changes its width only" {
     try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
     // The left side stays.
     try testing.expectApproxEqAbs(0, (try s.point(.{ .geom = first + RoundRect.left, .role = .start })).x, 1e-6);
+}
+
+test "a slot: centres, radius and turn free; parameters measure and apply, the ends kept tangent" {
+    const gpa = testing.allocator;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const id = try addSlot(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 10 }, 4, false);
+    _ = try s.solve(gpa);
+    const an = try s.analyse(gpa, arena.allocator());
+    try testing.expectEqual(@as(usize, 5), an.dof);
+    try testing.expectEqual(@as(usize, 0), an.redundant.len);
+    try testing.expectEqual(@as(usize, 0), an.conflicting.len);
+    try testing.expectEqualStrings(slot_type, (try object(&s, id)).type_name);
+    const len = try param(&s, id, "length");
+    const r = try param(&s, id, "r");
+    const ang = try param(&s, id, "angle");
+    try testing.expectApproxEqAbs(@sqrt(1000.0), try value(&s, id, len), 1e-9);
+    try testing.expectApproxEqAbs(4, try value(&s, id, r), 1e-9);
+    try apply(&s, gpa, gpa, id, r, 6);
+    try testing.expectApproxEqAbs(6, try value(&s, id, r), 1e-6);
+    try testing.expectApproxEqAbs(@sqrt(1000.0), try value(&s, id, len), 1e-6);
+    try apply(&s, gpa, gpa, id, ang, 0);
+    try testing.expectApproxEqAbs(0, try value(&s, id, ang), 1e-6);
+    // Still a slot: its sides parallel to the join of the centres, r away.
+    const g0: GeomId = 3;
+    const c0 = try s.point(.{ .geom = g0 + Slot.first, .role = .centre });
+    const st = try s.point(.{ .geom = g0 + Slot.side, .role = .start });
+    const en = try s.point(.{ .geom = g0 + Slot.side, .role = .end });
+    try testing.expectApproxEqAbs(st.y, en.y, 1e-6);
+    try testing.expectApproxEqAbs(6, @abs(c0.y - st.y), 1e-6);
+}
+
+test "an arc slot, round or flat ends: centre, radius, width and ends free; parameters apply" {
+    const gpa = testing.allocator;
+    for ([_]ArcSlotEnds{ .round, .flat }) |ends| {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        var s = try Sketch.init(gpa);
+        defer s.deinit(gpa);
+        const id = try addArcSlot(&s, gpa, ends, .{ .x = 5, .y = 5 }, 20, 0.3, 2.0, 6, false);
+        _ = try s.solve(gpa);
+        const an = try s.analyse(gpa, arena.allocator());
+        try testing.expectEqual(@as(usize, 6), an.dof);
+        try testing.expectEqual(@as(usize, 0), an.redundant.len);
+        try testing.expectEqual(@as(usize, 0), an.conflicting.len);
+        const r = try param(&s, id, "r");
+        const w = try param(&s, id, "width");
+        const t1 = try param(&s, id, "end");
+        try testing.expectApproxEqAbs(20, try value(&s, id, r), 1e-9);
+        try testing.expectApproxEqAbs(6, try value(&s, id, w), 1e-9);
+        try testing.expectApproxEqAbs(2.0, try value(&s, id, t1), 1e-9);
+        try apply(&s, gpa, gpa, id, w, 10);
+        try testing.expectApproxEqAbs(10, try value(&s, id, w), 1e-6);
+        try testing.expectApproxEqAbs(20, try value(&s, id, r), 1e-6);
+        try apply(&s, gpa, gpa, id, t1, 2.5);
+        try testing.expectApproxEqAbs(2.5, try value(&s, id, t1), 1e-6);
+        try testing.expectApproxEqAbs(10, try value(&s, id, w), 1e-6);
+        // The outer arc 25 from the centre, the inner 15.
+        const g0: GeomId = 3;
+        const c = try s.point(.{ .geom = g0 + ArcSlot.outer, .role = .centre });
+        const o = try s.point(.{ .geom = g0 + ArcSlot.outer, .role = .end });
+        const i = try s.point(.{ .geom = g0 + ArcSlot.inner, .role = .end });
+        try testing.expectApproxEqAbs(25, std.math.hypot(o.x - c.x, o.y - c.y), 1e-6);
+        try testing.expectApproxEqAbs(15, std.math.hypot(i.x - c.x, i.y - c.y), 1e-6);
+    }
 }
