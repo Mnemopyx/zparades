@@ -257,6 +257,33 @@ fn insideExact(ix: *const YIndex, p0: Point, scale: f64) bool {
     return inside;
 }
 
+/// The winding of the curves round `p`: crossings of the ray right from
+/// `p`, each counted by which way the curve crosses it (as `insideExact`).
+fn windingExact(ix: *const YIndex, p0: Point, scale: f64) i32 {
+    var p = p0;
+    var tries: usize = 0;
+    while (tries < 8) : (tries += 1) {
+        const eps = 1e-12 * scale;
+        const clear = for (ix.near(p.y)) |b| {
+            if (@abs(b.s.start().y - p.y) <= eps) break false;
+        } else true;
+        if (clear) break;
+        p.y += 7.3e-12 * scale;
+    }
+    var w: i32 = 0;
+    for (ix.near(p.y)) |b| {
+        if (p.y < b.box.y0 or p.y > b.box.y1 or b.box.x1 <= p.x) continue;
+        var roots: [3]f64 = undefined;
+        for (rootsAtY(b.s, p.y, &roots)) |t| {
+            if (b.s.at(t).x <= p.x) continue;
+            const h = 1e-7;
+            const dy = b.s.at(@min(1, t + h)).y - b.s.at(@max(0, t - h)).y;
+            w += if (dy > 0) 1 else if (dy < 0) -1 else 0;
+        }
+    }
+    return w;
+}
+
 /// The roots in (0, 1) of c0 + c1 t + c2 t², in closed form (the stable
 /// quadratic formula).
 fn quadRoots(c0: f64, c1: f64, c2: f64, out: *[3]f64) []f64 {
@@ -538,6 +565,22 @@ pub fn combine(a: Allocator, inputs: []const Outline, rule: Rule) Error!Outline 
 /// As `combine` for each of `rules`, cutting the inputs and judging the
 /// sides of their pieces once for all of them: one region per rule.
 pub fn combineMany(a: Allocator, inputs: []const Outline, rules: []const Rule) Error![]Outline {
+    return combineFilled(a, inputs, rules, .evenodd);
+}
+
+/// How an input outline is filled: even-odd, or nonzero (its winding).
+pub const FillRule = enum { evenodd, nonzero };
+
+/// The region `rule` keeps, as `combine`, each input filled nonzero: a
+/// contour crossing itself, or contours overlapping the same way round,
+/// are one region (a stroke's outline as a pen would draw it).
+pub fn combineNonzero(a: Allocator, inputs: []const Outline, rule: Rule) Error!Outline {
+    const out = try combineFilled(a, inputs, &.{rule}, .nonzero);
+    defer a.free(out);
+    return out[0];
+}
+
+fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fill_rule: FillRule) Error![]Outline {
     var scratch: std.heap.ArenaAllocator = .init(a);
     defer scratch.deinit();
     const sa = scratch.allocator();
@@ -579,7 +622,7 @@ pub fn combineMany(a: Allocator, inputs: []const Outline, rules: []const Rule) E
     }
     const scale = @max(1.0, @max(total.width(), total.height()));
     const tol = 1e-9 * scale;
-    const region: Region = .{ .segs = exact, .boxes = boxes, .member = try sa.alloc(bool, inputs.len), .scale = scale };
+    const region: Region = .{ .segs = exact, .boxes = boxes, .member = try sa.alloc(bool, inputs.len), .scale = scale, .fill_rule = fill_rule };
 
     // Where segments meet: crossings, and ends lying on another segment.
     // Pairs are found by sweeping across x: segments sorted by their left
@@ -761,11 +804,16 @@ const Region = struct {
     boxes: []const Box,
     member: []bool,
     scale: f64,
+    fill_rule: FillRule = .evenodd,
 
     /// Which inputs `p` lies inside (valid until the next call).
     fn inside(r: Region, p: Point) []const bool {
         for (r.segs, r.boxes, r.member) |*ix, b, *m| {
-            m.* = p.x >= b.x0 and p.x <= b.x1 and p.y >= b.y0 and p.y <= b.y1 and insideExact(ix, p, r.scale);
+            const in_box = p.x >= b.x0 and p.x <= b.x1 and p.y >= b.y0 and p.y <= b.y1;
+            m.* = in_box and switch (r.fill_rule) {
+                .evenodd => insideExact(ix, p, r.scale),
+                .nonzero => windingExact(ix, p, r.scale) != 0,
+            };
         }
         return r.member;
     }
