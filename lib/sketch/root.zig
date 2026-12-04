@@ -33,6 +33,8 @@ pub const composite = @import("composite.zig");
 /// Library objects with parameters (round-rect …): measured, applied,
 /// exploded through one generic interface.
 pub const library = @import("library.zig");
+/// Fillets and chamfers: corners rounded or cut, the corner kept.
+pub const fillet = @import("fillet.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
 /// chosen for ink and fills.
 pub const pieces = @import("pieces.zig");
@@ -1147,6 +1149,7 @@ test {
     _ = connector;
     _ = composite;
     _ = library;
+    _ = fillet;
     _ = pieces;
     _ = enclosed;
     _ = tessellation;
