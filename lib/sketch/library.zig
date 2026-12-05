@@ -550,6 +550,316 @@ pub fn addRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box,
     return id;
 }
 
+// Picture ------------------------------------------------------------------------
+
+pub const picture_type = "picture";
+
+/// A picture's members (the owner, 2026-12-05: a picture is placed by its
+/// frame, geometry constraints and transforms act on): its frame (the
+/// image's whole extent, its corners the image's corners: bottom-left is
+/// the image's bottom-left) as four sides, a diagonal across it that keeps
+/// its proportions, its window (the area shown, which clips it) as four
+/// sides, and the window's centre. All construction: nothing of it is ink.
+pub const Picture = struct {
+    pub const bottom = 0;
+    pub const right = 1;
+    pub const top = 2;
+    pub const left = 3;
+    pub const diagonal = 4;
+    pub const window_bottom = 5;
+    pub const window_right = 6;
+    pub const window_top = 7;
+    pub const window_left = 8;
+    pub const centre = 9;
+    pub const count = 10;
+};
+
+/// How a picture's frame is held to its window: by the user's own
+/// constraints (`free`), or one of the quick starts, each only
+/// constraints added (centred on the window, square to it, and the frame
+/// just covering it, just inside it, or the window's size, its
+/// proportions let go).
+pub const Fit = enum(u8) { free, cover, contain, stretch };
+
+/// The frame box that fits `w` with an image of proportions `aspect`
+/// (width over height) as `fit` says.
+pub fn fitBox(w: geom.Box, aspect: f64, fit: Fit) geom.Box {
+    const ww = w.width();
+    const wh = w.height();
+    const wa = ww / wh;
+    const r = if (aspect > 0) aspect else 1;
+    const by_height = switch (fit) {
+        .cover => r > wa,
+        .contain, .free => r <= wa,
+        .stretch => return w,
+    };
+    const fw = if (by_height) wh * r else ww;
+    const fh = if (by_height) wh else ww / r;
+    const cx = (w.x0 + w.x1) / 2;
+    const cy = (w.y0 + w.y1) / 2;
+    return .{ .x0 = cx - fw / 2, .x1 = cx + fw / 2, .y0 = cy - fh / 2, .y1 = cy + fh / 2 };
+}
+
+fn four(s: *Sketch, a: Allocator, b: geom.Box) Error!GeomId {
+    const first: GeomId = @intCast(s.geometry.items.len);
+    const c = [4]Point{ .{ .x = b.x0, .y = b.y0 }, .{ .x = b.x1, .y = b.y0 }, .{ .x = b.x1, .y = b.y1 }, .{ .x = b.x0, .y = b.y1 } };
+    for (0..4) |i| _ = try s.addSegment(a, c[i], c[(i + 1) % 4], true);
+    return first;
+}
+
+fn squareUp(s: *Sketch, a: Allocator, first: GeomId) Error!void {
+    for (0..4) |i| _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = first + @as(GeomId, @intCast(i)), .role = .end }, .{ .geom = first + @as(GeomId, @intCast((i + 1) % 4)), .role = .start } } } });
+    for (0..3) |i| _ = try s.addConstraint(a, .{ .kind = .{ .perpendicular = .{ .a = first + @as(GeomId, @intCast(i)), .b = first + @as(GeomId, @intCast(i + 1)) } } });
+}
+
+/// Adds a picture as a library object: its window `window`, its frame
+/// fitted to it as `fit` says for an image of proportions `aspect` (width
+/// over height). Its frame keeps those proportions by an angle (the
+/// diagonal's from the bottom), an ordinary constraint the user may
+/// delete; `fit`'s constraints are ordinary ones too. The window is the
+/// user's to constrain (to a piece's outline, say). Properties: `fit`,
+/// `aspect`. Parameters `w` and `h`: the window's size.
+pub fn addPicture(s: *Sketch, a: Allocator, window: geom.Box, aspect: f64, fit: Fit) Error!GroupId {
+    if (!(window.width() > 0) or !(window.height() > 0)) return error.WrongKind;
+    const r = if (aspect > 0 and std.math.isFinite(aspect)) aspect else 1;
+    const first: GeomId = @intCast(s.geometry.items.len);
+    const fb = fitBox(window, r, fit);
+    _ = try four(s, a, fb);
+    _ = try s.addSegment(a, .{ .x = fb.x0, .y = fb.y0 }, .{ .x = fb.x1, .y = fb.y1 }, true);
+    _ = try four(s, a, window);
+    _ = try s.addPoint(a, .{ .x = (window.x0 + window.x1) / 2, .y = (window.y0 + window.y1) / 2 }, true);
+    try squareUp(s, a, first + Picture.bottom);
+    try squareUp(s, a, first + Picture.window_bottom);
+    const d = first + Picture.diagonal;
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = d, .role = .start }, .{ .geom = first + Picture.bottom, .role = .start } } } });
+    _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = d, .role = .end }, .{ .geom = first + Picture.top, .role = .start } } } });
+    _ = try s.addConstraint(a, .{ .kind = .{ .symmetric = .{
+        .p = .{ .geom = first + Picture.window_bottom, .role = .start },
+        .q = .{ .geom = first + Picture.window_top, .role = .start },
+        .point = .{ .geom = first + Picture.centre, .role = .point },
+    } } });
+    var ids: [Picture.count]GeomId = undefined;
+    for (&ids, 0..) |*g, i| g.* = first + @as(GeomId, @intCast(i));
+    const id = try s.makeGroup(a, &ids, &.{}, .library, true);
+    try s.groups.setTypeName(a, id, picture_type);
+    try s.groups.setProp(a, id, "construction", 1);
+    try s.groups.setProp(a, id, "aspect", r);
+    try s.groups.setProp(a, id, "fit", @floatFromInt(@intFromEnum(fit)));
+    _ = try s.groups.addParam(a, id, "w", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_right, .role = .start }, .line = first + Picture.window_left, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "h", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_top, .role = .start }, .line = first + Picture.window_bottom, .value = 0 } } });
+    // Its proportions: the diagonal's angle from the bottom.
+    if (fit != .stretch) _ = try s.addConstraint(a, .{ .kind = .{ .angle = .{ .a = first + Picture.bottom, .b = d, .value = std.math.atan2(1, r) } } });
+    try addFit(s, a, first, fit, r, window.width() / window.height());
+    return id;
+}
+
+fn widthSpan(first: GeomId, window: bool) root.geometry.Span {
+    const o: GeomId = if (window) Picture.window_bottom else 0;
+    return .{ .to_line = .{ .p = .{ .geom = first + o + Picture.right, .role = .start }, .line = first + o + Picture.left } };
+}
+
+fn heightSpan(first: GeomId, window: bool) root.geometry.Span {
+    const o: GeomId = if (window) Picture.window_bottom else 0;
+    return .{ .to_line = .{ .p = .{ .geom = first + o + Picture.top, .role = .start }, .line = first + o + Picture.bottom } };
+}
+
+/// Whether a frame fitted as `fit` meets its window across its height
+/// (else across its width), for an image `aspect` wide and a window
+/// `window_aspect` wide.
+fn byHeight(fit: Fit, aspect: f64, window_aspect: f64) bool {
+    return if (fit == .cover) aspect > window_aspect else aspect <= window_aspect;
+}
+
+fn addFit(s: *Sketch, a: Allocator, first: GeomId, fit: Fit, aspect: f64, window_aspect: f64) Error!void {
+    if (fit == .free) return;
+    _ = try s.addConstraint(a, .{ .kind = .{ .parallel = .{ .a = first + Picture.bottom, .b = first + Picture.window_bottom } } });
+    _ = try s.addConstraint(a, .{ .kind = .{ .symmetric = .{
+        .p = .{ .geom = first + Picture.bottom, .role = .start },
+        .q = .{ .geom = first + Picture.top, .role = .start },
+        .point = .{ .geom = first + Picture.centre, .role = .point },
+    } } });
+    if (fit == .stretch) {
+        _ = try s.addConstraint(a, .{ .kind = .{ .equal_distance = .{ .a = widthSpan(first, false), .b = widthSpan(first, true) } } });
+        _ = try s.addConstraint(a, .{ .kind = .{ .equal_distance = .{ .a = heightSpan(first, false), .b = heightSpan(first, true) } } });
+        return;
+    }
+    const h = byHeight(fit, aspect, window_aspect);
+    _ = try s.addConstraint(a, .{ .kind = .{ .equal_distance = .{ .a = if (h) heightSpan(first, false) else widthSpan(first, false), .b = if (h) heightSpan(first, true) else widthSpan(first, true) } } });
+}
+
+/// Picture `id` held to its window as `fit` says: the constraints of its
+/// proportions and of its old fit taken away, those of `fit` added.
+pub fn setFit(s: *Sketch, a: Allocator, id: GroupId, fit: Fit) Error!void {
+    const first = pictureFirst(s, id) orelse return error.NotAnObject;
+    const g = try s.groups.get(id);
+    const aspect = g.prop("aspect") orelse 1;
+    const fw = widthSpan(first, false);
+    const fh = heightSpan(first, false);
+    var ci: usize = s.constraints.items.len;
+    while (ci > 0) {
+        ci -= 1;
+        const drop = switch (s.constraints.items[ci].kind) {
+            .angle => |an| an.a == first + Picture.bottom and an.b == first + Picture.diagonal,
+            .parallel => |pa| pa.a == first + Picture.bottom and pa.b == first + Picture.window_bottom,
+            .symmetric => |sy| sy.p.geom == first + Picture.bottom,
+            .equal_distance => |ed| std.meta.eql(ed.a, fw) or std.meta.eql(ed.a, fh),
+            else => false,
+        };
+        if (drop) s.dropConstraint(@intCast(ci));
+    }
+    try s.groups.setProp(a, id, "fit", @floatFromInt(@intFromEnum(fit)));
+    if (fit != .stretch) _ = try s.addConstraint(a, .{ .kind = .{ .angle = .{ .a = first + Picture.bottom, .b = first + Picture.diagonal, .value = std.math.atan2(1, aspect) } } });
+    const shp = pictureShape(s, id) orelse return error.NotAnObject;
+    const ww = std.math.hypot(shp.window[1].x - shp.window[0].x, shp.window[1].y - shp.window[0].y);
+    const wh = std.math.hypot(shp.window[3].x - shp.window[0].x, shp.window[3].y - shp.window[0].y);
+    try addFit(s, a, first, fit, aspect, if (wh > 0) ww / wh else 1);
+}
+
+/// A picture's first member (its frame's bottom), or null when it is not
+/// a picture or has lost members.
+pub fn pictureFirst(s: *const Sketch, id: GroupId) ?GeomId {
+    const g = s.groups.get(id) catch return null;
+    if (g.kind != .library or !std.mem.eql(u8, g.type_name, picture_type)) return null;
+    var first: ?GeomId = null;
+    var n: usize = 0;
+    for (s.geometry.items, 0..) |ge, i| if (ge.group == id) {
+        if (first == null) first = @intCast(i);
+        n += 1;
+    };
+    if (n != Picture.count) return null;
+    return first;
+}
+
+/// The pictures in `s`, by group.
+pub fn pictures(s: *const Sketch, a: Allocator) Allocator.Error![]GroupId {
+    var out: std.ArrayList(GroupId) = .empty;
+    for (s.groups.list.items, 0..) |g, i| {
+        if (g.removed or g.kind != .library or !std.mem.eql(u8, g.type_name, picture_type)) continue;
+        try out.append(a, @intCast(i));
+    }
+    return out.items;
+}
+
+/// Picture `id` set for an image of proportions `aspect` and a window
+/// `window_aspect` wide: its proportions' angle and which way its fit's
+/// constraint meets the window (cover and contain). Its constraints are
+/// found by kind among its own; ones the user deleted stay deleted.
+/// Whether anything changed.
+pub fn refitPicture(s: *Sketch, id: GroupId, aspect: f64, window_aspect: f64) bool {
+    const first = pictureFirst(s, id) orelse return false;
+    const g = s.groups.get(id) catch return false;
+    const fit: Fit = std.enums.fromInt(Fit, @as(u8, @intFromFloat(g.prop("fit") orelse 0))) orelse .free;
+    var changed = false;
+    for (s.constraints.items) |*c| switch (c.kind) {
+        .angle => |*an| if (an.a == first + Picture.bottom and an.b == first + Picture.diagonal) {
+            const v = std.math.atan2(1, aspect);
+            if (@abs(an.value - v) > 1e-12) {
+                an.value = v;
+                changed = true;
+            }
+        },
+        .equal_distance => |*ed| if (fit == .cover or fit == .contain) {
+            const fw = widthSpan(first, false);
+            const fh = heightSpan(first, false);
+            if (!(std.meta.eql(ed.a, fw) or std.meta.eql(ed.a, fh))) continue;
+            const h = byHeight(fit, aspect, window_aspect);
+            const want = if (h) fh else fw;
+            if (!std.meta.eql(ed.a, want)) {
+                ed.a = want;
+                ed.b = if (h) heightSpan(first, true) else widthSpan(first, true);
+                changed = true;
+            }
+        },
+        else => {},
+    };
+    if (changed) for (g.props.items) |*pr| if (std.mem.eql(u8, pr.name, "aspect")) {
+        pr.value = aspect;
+    };
+    return changed;
+}
+
+/// A solved picture's frame corners (the image's bottom-left, bottom-right
+/// and top-left) and window corners, in the sketch's coordinates.
+pub const PictureShape = struct {
+    bl: Point,
+    br: Point,
+    tl: Point,
+    window: [4]Point,
+
+    /// The map from the sketch's mm to the image's square (u right, v
+    /// down): the frame's top-left is (0, 0), its bottom-right (1, 1).
+    pub fn uv(p: PictureShape) ?geom.Affine {
+        // P = tl + u (br - bl) + v (bl - tl): invert that.
+        const fwd: geom.Affine = .{ .a = p.br.x - p.bl.x, .b = p.br.y - p.bl.y, .c = p.bl.x - p.tl.x, .d = p.bl.y - p.tl.y, .e = p.tl.x, .f = p.tl.y };
+        return fwd.inverse();
+    }
+};
+
+/// Where picture `id` lies, solved.
+pub fn pictureShape(s: *const Sketch, id: GroupId) ?PictureShape {
+    const first = pictureFirst(s, id) orelse return null;
+    const P = struct {
+        fn at(sk: *const Sketch, g: GeomId, role: @FieldType(PointRef, "role")) ?Point {
+            return sk.point(.{ .geom = g, .role = role }) catch null;
+        }
+    };
+    var w: [4]Point = undefined;
+    for (&w, 0..) |*q, i| q.* = P.at(s, first + Picture.window_bottom + @as(GeomId, @intCast(i)), .start) orelse return null;
+    return .{
+        .bl = P.at(s, first + Picture.bottom, .start) orelse return null,
+        .br = P.at(s, first + Picture.bottom, .end) orelse return null,
+        .tl = P.at(s, first + Picture.top, .end) orelse return null,
+        .window = w,
+    };
+}
+
+test "a picture covers, fits inside or stretches to its window, its proportions kept" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_]Fit{ .cover, .contain, .stretch }) |fit| {
+        var s = try Sketch.init(a);
+        const id = try addPicture(&s, a, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 20 }, 1, fit);
+        // The window held where it is, as a piece's outline would hold it.
+        const w0 = pictureFirst(&s, id).? + Picture.window_bottom;
+        _ = try s.addConstraint(a, .{ .kind = .{ .fixed = .{ .p = .{ .geom = w0, .role = .start }, .at = .{ .x = 0, .y = 0 } } } });
+        _ = try s.addConstraint(a, .{ .kind = .{ .fixed = .{ .p = .{ .geom = w0 + 2, .role = .start }, .at = .{ .x = 40, .y = 20 } } } });
+        _ = try s.addConstraint(a, .{ .kind = .{ .parallel = .{ .a = w0, .b = root.h_axis } } });
+        _ = try s.solve(std.testing.allocator);
+        const p = pictureShape(&s, id).?;
+        const fw = p.br.x - p.bl.x;
+        const fh = p.tl.y - p.bl.y;
+        switch (fit) {
+            .cover => {
+                try std.testing.expectApproxEqAbs(40, fw, 1e-6);
+                try std.testing.expectApproxEqAbs(40, fh, 1e-6);
+            },
+            .contain => {
+                try std.testing.expectApproxEqAbs(20, fw, 1e-6);
+                try std.testing.expectApproxEqAbs(20, fh, 1e-6);
+            },
+            else => {
+                try std.testing.expectApproxEqAbs(40, fw, 1e-6);
+                try std.testing.expectApproxEqAbs(20, fh, 1e-6);
+            },
+        }
+        try std.testing.expectApproxEqAbs(20, (p.bl.x + p.br.x) / 2, 1e-6);
+        // A wide image: cover now meets the window across its height.
+        if (fit == .cover) {
+            try std.testing.expect(refitPicture(&s, id, 4, 2));
+            const res = try s.solve(std.testing.allocator);
+            const q = pictureShape(&s, id).?;
+            try std.testing.expect(res.solved);
+            try std.testing.expectApproxEqAbs(20, q.tl.y - q.bl.y, 1e-6);
+            try std.testing.expectApproxEqAbs(80, q.br.x - q.bl.x, 1e-6);
+            const m = q.uv().?;
+            const o = m.apply(q.tl);
+            try std.testing.expectApproxEqAbs(0, o.x, 1e-9);
+            try std.testing.expectApproxEqAbs(0, o.y, 1e-9);
+        }
+    }
+}
+
 // Arc ---------------------------------------------------------------------------
 
 pub const arc_type = "arc";

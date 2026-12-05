@@ -160,6 +160,18 @@ pub const Sketch = struct {
     tilings: std.ArrayList(tessellation.Outline) = .empty,
     /// Paths marked in equal parts (`wires.zig`): grids along paths.
     wires: std.ArrayList(wires_.Wire) = .empty,
+    /// Its pictures' names and images (`library.addPicture`): by name a
+    /// piece's sheet row gives a picture its image (a reference column of
+    /// that name); `image` the document's image (its ID) shown otherwise.
+    picture_links: std.ArrayList(PictureLink) = .empty,
+
+    pub const PictureLink = struct { group: GroupId, name: []const u8 = "", image: u64 = 0 };
+
+    /// Picture `g`'s link, if it has one.
+    pub fn pictureLink(s: *const Sketch, g: GroupId) ?*PictureLink {
+        for (s.picture_links.items) |*l| if (l.group == g) return l;
+        return null;
+    }
 
     pub fn init(a: Allocator) Error!Sketch {
         var s: Sketch = .{};
@@ -184,6 +196,7 @@ pub const Sketch = struct {
         s.tilings.deinit(a);
         for (s.wires.items) |*w| w.pieces.deinit(a);
         s.wires.deinit(a);
+        s.picture_links.deinit(a);
     }
 
     /// A copy in `a`, sharing nothing with this one (constraint names
@@ -218,6 +231,7 @@ pub const Sketch = struct {
             try copy.pieces.appendSlice(a, w.pieces.items);
             try c.wires.append(a, copy);
         }
+        for (s.picture_links.items) |l| try c.picture_links.append(a, .{ .group = l.group, .name = try a.dupe(u8, l.name), .image = l.image });
         return c;
     }
 
