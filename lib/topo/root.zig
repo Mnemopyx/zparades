@@ -304,6 +304,36 @@ pub const Face = struct {
     }
 };
 
+/// A rounded rectangle `w` x `h` about (cx, cy), corner radius `r` (0:
+/// square corners), as a closed wire counter-clockwise from the bottom
+/// side: its sides named key .. key + 3 (bottom, right, top, left), its
+/// corners key + 4 .. key + 7 (bottom right round to bottom left). Lines
+/// and exact quarter arcs, joined exactly.
+pub fn roundRect(a: Allocator, cx: f64, cy: f64, w: f64, h: f64, r_in: f64, key: u64) Error!Wire {
+    const r = std.math.clamp(r_in, 0, @min(w, h) / 2);
+    const pi = std.math.pi;
+    const x0 = cx - w / 2;
+    const x1 = cx + w / 2;
+    const y0 = cy - h / 2;
+    const y1 = cy + h / 2;
+    var es: std.ArrayList(Edge) = .empty;
+    const sides = [4][2]Point{
+        .{ .{ .x = x0 + r, .y = y0 }, .{ .x = x1 - r, .y = y0 } },
+        .{ .{ .x = x1, .y = y0 + r }, .{ .x = x1, .y = y1 - r } },
+        .{ .{ .x = x1 - r, .y = y1 }, .{ .x = x0 + r, .y = y1 } },
+        .{ .{ .x = x0, .y = y1 - r }, .{ .x = x0, .y = y0 + r } },
+    };
+    const centres = [4]Point{ .{ .x = x1 - r, .y = y0 + r }, .{ .x = x1 - r, .y = y1 - r }, .{ .x = x0 + r, .y = y1 - r }, .{ .x = x0 + r, .y = y0 + r } };
+    for (0..4) |i| {
+        if (!sides[i][0].eql(sides[i][1])) try es.append(a, .line(sides[i][0], sides[i][1], .{ .key = key + i }));
+        if (r > 0) try Edge.arc(a, &es, centres[i], r, -pi / 2.0 + pi / 2.0 * @as(f64, @floatFromInt(i)), pi / 2.0, .{ .key = key + 4 + i });
+    }
+    const e = es.items;
+    for (e[1..], 1..) |*x, k| setEnds(&x.curve, e[k - 1].end(), x.end());
+    setEnds(&e[e.len - 1].curve, e[e.len - 1].start(), e[0].start());
+    return Wire.init(e);
+}
+
 /// Faces as one `geom` outline (every wire a contour; filled even-odd
 /// while the faces do not overlap).
 pub fn outlineOf(a: Allocator, faces: []const Face) Allocator.Error!geom.Outline {

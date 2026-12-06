@@ -22,7 +22,7 @@ pub fn lastError() []const u8 {
     return std.mem.span(c.os_last_error());
 }
 
-fn toSeg(s: geom.Segment) c.os_segment {
+pub fn toSeg(s: geom.Segment) c.os_segment {
     var o: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0 };
     var buf: [4]geom.Point = undefined;
     const pts: []const geom.Point = switch (s) {

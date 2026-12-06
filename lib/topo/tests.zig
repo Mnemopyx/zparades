@@ -200,3 +200,17 @@ test "topo: a face from an enclosed wire, whichever way it runs; an open wire bo
     const open = try Wire.init(cw.edges[0..3]);
     try testing.expectError(error.NotClosed, Face.fromWire(a, open));
 }
+
+test "topo: a rounded rectangle's wire: exact length and area, sides and corners named" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const w = try topo.roundRect(a, 0, 0, 41.5, 30, 4, 10);
+    try testing.expect(w.closed());
+    try testing.expectEqual(@as(usize, 8), w.edges.len);
+    try testing.expectApproxEqAbs(2 * (33.5 + 22) + 2 * std.math.pi * 4, w.length(), 1e-9);
+    try testing.expectApproxEqAbs(41.5 * 30 - (4 - std.math.pi) * 16, w.signedArea(), 1e-9);
+    try testing.expectEqual(@as(u64, 14), w.edges[1].name.key);
+    const sq = try topo.roundRect(a, 0, 0, 2, 2, 0, 0);
+    try testing.expectEqual(@as(usize, 4), sq.edges.len);
+}
