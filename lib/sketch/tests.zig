@@ -628,3 +628,29 @@ test "construction tags: a curve, an object whole, its own construction kept" {
     try testing.expect(s.geometry.items[items[0]].construction);
     for (items) |m| if (s.geometry.items[m].kind == .segment) try testing.expect(!s.geometry.items[m].construction);
 }
+
+test "topo: a sketch's profiles as faces, every edge named after the geometry it was drawn as" {
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(ga);
+    defer s.deinit(ga);
+    const r = try rectangle(&s, 30, 20);
+    const c = try s.addCircle(ga, pt(15, 10), 4, false);
+    _ = try s.solve(ga);
+    const fs = try s.faces(a);
+    try testing.expectEqual(@as(usize, 1), fs.len);
+    try testing.expectEqual(@as(usize, 1), fs[0].holes.len);
+    try testing.expectApproxEqAbs(600 - std.math.pi * 16, fs[0].area(), 1e-6);
+    // The outer wire: the rectangle's four sides, by their IDs.
+    var keys: [4]u64 = undefined;
+    for (fs[0].outer.edges, &keys) |e, *k| k.* = e.name.key;
+    std.mem.sort(u64, &keys, {}, std.sort.asc(u64));
+    var want = [4]u64{ r[0], r[1], r[2], r[3] };
+    std.mem.sort(u64, &want, {}, std.sort.asc(u64));
+    try testing.expectEqualSlices(u64, &want, &keys);
+    // The hole: the circle's four quarters, clockwise.
+    try testing.expectEqual(@as(usize, 4), fs[0].holes[0].edges.len);
+    for (fs[0].holes[0].edges) |e| try testing.expectEqual(@as(u64, c), e.name.key);
+    try testing.expect(fs[0].holes[0].signedArea() < 0);
+}

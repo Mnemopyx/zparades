@@ -342,6 +342,133 @@ pub fn facesOf(a: Allocator, wires: []const Wire) Error![]Face {
     return out;
 }
 
+/// Loose edges joined end to end into closed wires (edges turned round,
+/// names and all, as they need to be; ends within `tol` join, and are made
+/// to meet exactly), and how many edges closed no wire.
+pub const Chained = struct { wires: []Wire, open: usize };
+
+pub fn closedWires(a: Allocator, edges: []const Edge, tol: f64) Allocator.Error!Chained {
+    const used = try a.alloc(bool, edges.len);
+    defer a.free(used);
+    @memset(used, false);
+    var wires: std.ArrayList(Wire) = .empty;
+    var open: usize = 0;
+    for (edges, 0..) |first, i| {
+        if (used[i]) continue;
+        used[i] = true;
+        var parts: std.ArrayList(Edge) = .empty;
+        try parts.append(a, first);
+        var done = near(first.end(), first.start(), tol);
+        while (!done) {
+            const at = parts.items[parts.items.len - 1].end();
+            const next = for (edges, 0..) |e, k| {
+                if (used[k]) continue;
+                if (near(e.start(), at, tol)) break .{ k, e };
+                if (near(e.end(), at, tol)) break .{ k, e.reversed() };
+            } else null;
+            const nx = next orelse break;
+            used[nx[0]] = true;
+            try parts.append(a, nx[1]);
+            done = near(nx[1].end(), parts.items[0].start(), tol);
+        }
+        if (!done) {
+            open += parts.items.len;
+            parts.deinit(a);
+            continue;
+        }
+        // Exactly closed: each starts where the last ended.
+        const es = parts.items;
+        for (es[1..], 1..) |*e, k| setEnds(&e.curve, es[k - 1].end(), e.end());
+        setEnds(&es[es.len - 1].curve, es[es.len - 1].start(), es[0].start());
+        try wires.append(a, .{ .edges = es });
+    }
+    return .{ .wires = try wires.toOwnedSlice(a), .open = open };
+}
+
+/// Closed wires that do not cross, filled even-odd (as a sketch's
+/// profiles are): a wire inside an even number of others bounds a face, one
+/// inside an odd number a hole in the face of the wire just outside it.
+/// Wires are turned (copied) so outers run counter-clockwise and holes
+/// clockwise; then `facesOf`.
+pub fn facesEvenOdd(a: Allocator, wires: []const Wire) Error![]Face {
+    const outlines = try a.alloc(geom.Outline, wires.len);
+    defer a.free(outlines);
+    for (wires, outlines) |w, *o| {
+        const cs = try a.alloc(geom.Contour, 1);
+        cs[0] = .{ .segments = try w.segments(a) };
+        o.* = .{ .contours = cs };
+    }
+    defer for (outlines) |o| {
+        a.free(o.contours[0].segments);
+        a.free(o.contours);
+    };
+    const turned = try a.alloc(Wire, wires.len);
+    defer a.free(turned);
+    for (wires, 0..) |w, i| {
+        if (w.edges.len == 0) {
+            turned[i] = w;
+            continue;
+        }
+        const p = inner(w);
+        var depth: usize = 0;
+        for (outlines, 0..) |o, j| {
+            if (i != j and geom.boolean.contains(o, p)) depth += 1;
+        }
+        const ccw = w.signedArea() > 0;
+        turned[i] = if ((depth % 2 == 0) != ccw) try w.reversed(a) else w;
+    }
+    return facesOf(a, turned);
+}
+
+/// Moves a segment's ends to `p0` and `p1` (control points kept).
+pub fn setEnds(s: *Segment, p0: Point, p1: Point) void {
+    switch (s.*) {
+        .conic => |*c| {
+            c.p[0] = p0;
+            c.p[2] = p1;
+        },
+        inline else => |*q| {
+            q[0] = p0;
+            q[q.len - 1] = p1;
+        },
+    }
+}
+
+/// The parameter of the point of `s` nearest `p` (sampled, then refined
+/// by Newton's method on the squared distance): where a piece's end lies
+/// on the curve it was cut from.
+pub fn paramOf(s: Segment, p: Point) f64 {
+    const n = 64;
+    var best: f64 = 0;
+    var best_d = std.math.inf(f64);
+    for (0..n + 1) |i| {
+        const t = @as(f64, @floatFromInt(i)) / n;
+        const q = s.at(t);
+        const d = (q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y);
+        if (d < best_d) {
+            best_d = d;
+            best = t;
+        }
+    }
+    const f = struct {
+        fn g(seg: Segment, q: Point, x: f64) f64 {
+            const a = seg.at(std.math.clamp(x, 0, 1));
+            return (a.x - q.x) * (a.x - q.x) + (a.y - q.y) * (a.y - q.y);
+        }
+    }.g;
+    var t = best;
+    const h = 1e-6;
+    for (0..30) |_| {
+        const d1 = (f(s, p, t + h) - f(s, p, t - h)) / (2 * h);
+        const d2 = (f(s, p, t + h) - 2 * f(s, p, t) + f(s, p, t - h)) / (h * h);
+        if (d2 <= 0) break;
+        const next = std.math.clamp(t - d1 / d2, 0, 1);
+        if (@abs(next - t) < 1e-14) break;
+        t = next;
+    }
+    return t;
+}
+
 /// A point of a wire's curve (the middle of its first edge): for
 /// containment between wires that do not cross.
 fn inner(w: Wire) Point {

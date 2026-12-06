@@ -18,6 +18,7 @@
 //! A sketch knows nothing of what uses it (tiles, panels).
 
 const std = @import("std");
+const topo = @import("graven_topo");
 const geom = @import("graven_geom");
 pub const constraint = @import("graven_constraint");
 pub const dual = constraint.dual;
@@ -830,6 +831,37 @@ pub const Sketch = struct {
     /// close no contour. Allocated from `a`.
     pub fn profiles(s: *const Sketch, a: Allocator) Allocator.Error!Chained {
         return chain(a, try s.physical(a));
+    }
+
+    /// The output geometry as named edges (`topo`): each geometry's
+    /// segments named by its ID, each its share of the geometry in order
+    /// (a circle's four quarters 0 to 0.25, 0.25 to 0.5 …). Allocated from
+    /// `a`.
+    pub fn edges(s: *const Sketch, a: Allocator) Allocator.Error![]topo.Edge {
+        var out: std.ArrayList(topo.Edge) = .empty;
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        defer segs.deinit(a);
+        for (s.geometry.items, 0..) |g, id| {
+            if (!s.isOutput(g)) continue;
+            segs.clearRetainingCapacity();
+            try s.appendSegments(a, g, &segs);
+            const n: f64 = @floatFromInt(segs.items.len);
+            for (segs.items, 0..) |sg, k| {
+                const f: f64 = @floatFromInt(k);
+                try out.append(a, .{ .curve = sg, .name = .{ .key = id, .t0 = f / n, .t1 = (f + 1) / n } });
+            }
+        }
+        return out.toOwnedSlice(a);
+    }
+
+    /// Its profiles as faces (`topo`): the output geometry joined into
+    /// closed wires, filled even-odd as `profiles` is, every edge named
+    /// after the sketch geometry it is (`edges`), so a face's edges can be
+    /// told by what they were drawn as, not by where they come in a list.
+    /// Allocated from `a`.
+    pub fn faces(s: *const Sketch, a: Allocator) topo.Error![]topo.Face {
+        const ch = try topo.closedWires(a, try s.edges(a), 1e-9);
+        return topo.facesEvenOdd(a, ch.wires);
     }
 
     /// Geometry `ids` (removed and unbounded ones left out) as exact

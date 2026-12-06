@@ -1,5 +1,7 @@
 const std = @import("std");
 const c = @import("occt_shim");
+const topo = @import("graven_topo");
+const occt_topo = @import("occt_topo");
 
 fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
     return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0 };
@@ -131,6 +133,7 @@ fn meshed() !void {
 }
 
 pub fn main() !void {
+    try topoBackends();
     try meshed();
     var doc: ?*c.os_doc = null;
     try check(c.os_doc_new(&doc));
@@ -175,4 +178,87 @@ pub fn main() !void {
     try solids(sdoc.?);
     try check(c.os_doc_write_step(sdoc.?, "fdm_test.step"));
     std.debug.print("wrote fdm_test.step\n", .{});
+}
+
+// lib/topo's two backends, Graven's exact geometry and OCCT, on the same
+// faces: the same areas, and every result edge named after its source.
+
+fn tp(x: f64, y: f64) topo.Point {
+    return .{ .x = x, .y = y };
+}
+
+fn tRect(a: std.mem.Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !topo.Face {
+    const es = try a.alloc(topo.Edge, 4);
+    es[0] = .line(tp(x0, y0), tp(x1, y0), .{ .key = key });
+    es[1] = .line(tp(x1, y0), tp(x1, y1), .{ .key = key + 1 });
+    es[2] = .line(tp(x1, y1), tp(x0, y1), .{ .key = key + 2 });
+    es[3] = .line(tp(x0, y1), tp(x0, y0), .{ .key = key + 3 });
+    return topo.Face.init(a, try topo.Wire.init(es), &.{});
+}
+
+fn tCircle(a: std.mem.Allocator, cx: f64, cy: f64, r: f64, key: u64) !topo.Face {
+    var es: std.ArrayList(topo.Edge) = .empty;
+    try topo.Edge.arc(a, &es, tp(cx, cy), r, 0, 2 * std.math.pi, .{ .key = key });
+    return topo.Face.init(a, try topo.Wire.init(es.items), &.{});
+}
+
+fn facesArea(fs: []const topo.Face) f64 {
+    var s: f64 = 0;
+    for (fs) |f| s += f.area();
+    return s;
+}
+
+/// Each key's covered share (|t1 - t0| summed), over every edge.
+fn coverage(a: std.mem.Allocator, fs: []const topo.Face) !std.AutoArrayHashMapUnmanaged(u64, f64) {
+    var m: std.AutoArrayHashMapUnmanaged(u64, f64) = .empty;
+    for (fs) |f| for (try f.edges(a)) |e| {
+        const g = try m.getOrPut(a, e.name.key);
+        if (!g.found_existing) g.value_ptr.* = 0;
+        g.value_ptr.* += @abs(e.name.t1 - e.name.t0);
+    };
+    return m;
+}
+
+fn topoBackends() !void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const sq_a = try tRect(a, 0, 0, 4, 4, 100);
+    const sq_b = try tRect(a, 2, 2, 6, 6, 200);
+    const plate = try tRect(a, 0, 0, 10, 10, 1);
+    const disc_in = try tCircle(a, 5, 5, 2, 50);
+    const disc_edge = try tCircle(a, 10, 5, 2, 60);
+    const Case = struct { name: []const u8, op: topo.Op, x: topo.Face, y: topo.Face, area: f64 };
+    const cases = [_]Case{
+        .{ .name = "squares fused", .op = .fuse, .x = sq_a, .y = sq_b, .area = 28 },
+        .{ .name = "squares cut", .op = .cut, .x = sq_a, .y = sq_b, .area = 12 },
+        .{ .name = "squares common", .op = .common, .x = sq_a, .y = sq_b, .area = 4 },
+        .{ .name = "disc cut from plate", .op = .cut, .x = plate, .y = disc_in, .area = 100 - std.math.pi * 4 },
+        .{ .name = "disc fused across edge", .op = .fuse, .x = plate, .y = disc_edge, .area = 100 + std.math.pi * 2 },
+    };
+    for (cases) |cs| {
+        var got: [2][]topo.Face = undefined;
+        for ([_]topo.Backend{ topo.exact, occt_topo.backend }, 0..) |be, i| {
+            got[i] = be.run(be.ctx, a, cs.op, &.{cs.x}, &.{cs.y}) catch |e| {
+                std.debug.print("topo {s}: backend {d} failed: {s} {s}\n", .{ cs.name, i, @errorName(e), if (i == 1) occt_topo.lastError() else "" });
+                return e;
+            };
+        }
+        const ae = facesArea(got[0]);
+        const ao = facesArea(got[1]);
+        std.debug.print("topo {s}: area exact {d:.9}, OCCT {d:.9} (expected {d:.9}); faces {d}/{d}\n", .{ cs.name, ae, ao, cs.area, got[0].len, got[1].len });
+        if (@abs(ae - cs.area) > 1e-6 or @abs(ao - cs.area) > 1e-6 or got[0].len != got[1].len) return error.TopoMismatch;
+        // Every key covers as much of its source in both.
+        var ce = try coverage(a, got[0]);
+        var co = try coverage(a, got[1]);
+        if (ce.count() != co.count()) return error.TopoNames;
+        for (ce.keys(), ce.values()) |k, v| {
+            const w = co.get(k) orelse return error.TopoNames;
+            if (k == topo.Name.none.key) return error.TopoUnnamed;
+            if (@abs(v - w) > 1e-6) {
+                std.debug.print("  key {d}: exact covers {d:.9}, OCCT {d:.9}\n", .{ k, v, w });
+                return error.TopoNames;
+            }
+        }
+    }
 }
