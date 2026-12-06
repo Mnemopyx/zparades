@@ -189,3 +189,14 @@ test "topo: a circle across a square's edge is split there; its pieces sort alon
     try testing.expectApproxEqAbs(@as(f64, 0.3), parts.items[0].t1, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 0.7), parts.items[1].t0, 1e-9);
 }
+
+test "topo: a face from an enclosed wire, whichever way it runs; an open wire bounds none" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cw = try (try circle(a, p(0, 0), 2, 1)).reversed(a);
+    const f = try Face.fromWire(a, cw);
+    try testing.expectApproxEqAbs(std.math.pi * 4, f.area(), 1e-9);
+    const open = try Wire.init(cw.edges[0..3]);
+    try testing.expectError(error.NotClosed, Face.fromWire(a, open));
+}

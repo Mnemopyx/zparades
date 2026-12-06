@@ -132,3 +132,19 @@ fn run(_: ?*anyopaque, a: Allocator, op: topo.Op, x: []const Face, y: []const Fa
 fn named(src: Edge, piece: geom.Segment) topo.Name {
     return src.name.sub(topo.paramOf(src.curve, piece.start()), topo.paramOf(src.curve, piece.end()));
 }
+
+/// A profile face swept along a spine wire in the plane (`os_solid_sweep`:
+/// u to the right of the spine's way, outward round a counter-clockwise
+/// one, v up), as a solid. Lines and circular arcs, joined tangentially;
+/// anything else is refused (`lastError` says why). Free with
+/// `c.os_solid_free`.
+pub fn sweep(a: Allocator, profile: Face, spine: Wire) topo.Error!*c.os_solid {
+    var ignored: std.ArrayList(Edge) = .empty;
+    const pf = try toFaces(a, &.{profile}, &ignored);
+    const segs = try a.alloc(c.os_segment, spine.edges.len);
+    for (spine.edges, segs) |e, *s| s.* = toSeg(e.curve);
+    const sp: c.os_contour = .{ .segs = segs.ptr, .count = segs.len };
+    var out: ?*c.os_solid = null;
+    if (c.os_solid_sweep(&pf[0], &sp, &out) != c.OS_OK) return error.Failed;
+    return out.?;
+}

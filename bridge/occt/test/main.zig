@@ -48,7 +48,7 @@ fn expectSolid(name: []const u8, s: *const c.os_solid, expected: f64) !void {
 /// legend inlaid in its top, cut out of the plate, so the two solids fill
 /// the part exactly and do not overlap; and even-odd nesting three deep.
 fn solids(d: *c.os_doc) !void {
-    const pi = std.math.pi;
+    const pi: f64 = std.math.pi;
     // The plate: 20 x 10 x 2 with a hole of radius 2.
     const plate = [_]c.os_segment{ line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0) };
     const hole = circle(5, 5, 2);
@@ -134,6 +134,7 @@ fn meshed() !void {
 
 pub fn main() !void {
     try topoBackends();
+    try sweeps();
     try meshed();
     var doc: ?*c.os_doc = null;
     try check(c.os_doc_new(&doc));
@@ -260,5 +261,118 @@ fn topoBackends() !void {
                 return error.TopoNames;
             }
         }
+    }
+}
+
+// Sweeps: a profile along a spine of lines and arcs (Pappus: a profile's
+// area times the length of the path its centroid takes), then a
+// Gridfinity-style bin base (its stepped chamfer swept round a rounded
+// rectangle, the inside filled) with a wall and cavity on it.
+
+/// A rounded rectangle `w` x `h` about (cx, cy), corner radius `r`, as a
+/// wire of lines and quarter arcs, counter-clockwise.
+fn roundRect(a: std.mem.Allocator, cx: f64, cy: f64, w: f64, h: f64, r: f64) !topo.Wire {
+    var es: std.ArrayList(topo.Edge) = .empty;
+    const x0 = cx - w / 2 + r;
+    const x1 = cx + w / 2 - r;
+    const y0 = cy - h / 2 + r;
+    const y1 = cy + h / 2 - r;
+    const pi: f64 = std.math.pi;
+    try es.append(a, .line(tp(x0, cy - h / 2), tp(x1, cy - h / 2), .{ .key = 1 }));
+    try topo.Edge.arc(a, &es, tp(x1, y0), r, -pi / 2, pi / 2, .{ .key = 2 });
+    try es.append(a, .line(tp(cx + w / 2, y0), tp(cx + w / 2, y1), .{ .key = 3 }));
+    try topo.Edge.arc(a, &es, tp(x1, y1), r, 0, pi / 2, .{ .key = 4 });
+    try es.append(a, .line(tp(x1, cy + h / 2), tp(x0, cy + h / 2), .{ .key = 5 }));
+    try topo.Edge.arc(a, &es, tp(x0, y1), r, pi / 2, pi / 2, .{ .key = 6 });
+    try es.append(a, .line(tp(cx - w / 2, y1), tp(cx - w / 2, y0), .{ .key = 7 }));
+    try topo.Edge.arc(a, &es, tp(x0, y0), r, pi, pi / 2, .{ .key = 8 });
+    // The arcs' ends computed from angles: joined exactly.
+    for (es.items[1..], 1..) |*e, k| topo.setEnds(&e.curve, es.items[k - 1].end(), e.end());
+    topo.setEnds(&es.items[es.items.len - 1].curve, es.items[es.items.len - 1].start(), es.items[0].start());
+    return topo.Wire.init(es.items);
+}
+
+fn polygonFace(a: std.mem.Allocator, pts: []const topo.Point) !topo.Face {
+    const es = try a.alloc(topo.Edge, pts.len);
+    for (es, 0..) |*e, i| e.* = .line(pts[i], pts[(i + 1) % pts.len], .{ .key = 900 + i });
+    return topo.Face.fromWire(a, try topo.Wire.init(es));
+}
+
+fn contourOf(a: std.mem.Allocator, w: topo.Wire) !c.os_contour {
+    const segs = try a.alloc(c.os_segment, w.edges.len);
+    for (w.edges, segs) |e, *sg| sg.* = switch (e.curve) {
+        .line => |q| line(q[0].x, q[0].y, q[1].x, q[1].y),
+        .conic => |k| .{ .kind = c.OS_CONIC, .pts = .{ k.p[0].x, k.p[0].y, k.p[1].x, k.p[1].y, k.p[2].x, k.p[2].y, 0, 0 }, .w = k.w },
+        else => unreachable,
+    };
+    return .{ .segs = segs.ptr, .count = segs.len };
+}
+
+fn sweeps() !void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // A 2 x 3 profile, u 0 to 2 outward, round a circle of radius 10:
+    // its centroid at radius 11.
+    const prof = try polygonFace(a, &.{ tp(0, 0), tp(2, 0), tp(2, 3), tp(0, 3) });
+    var ring: std.ArrayList(topo.Edge) = .empty;
+    try topo.Edge.arc(a, &ring, tp(0, 0), 10, 0, 2 * std.math.pi, .{ .key = 1 });
+    const s1 = occt_topo.sweep(a, prof, try topo.Wire.init(ring.items)) catch |e| {
+        std.debug.print("sweep: {s}\n", .{occt_topo.lastError()});
+        return e;
+    };
+    defer c.os_solid_free(s1);
+    try expectSolid("sweep round a circle", s1, 6 * 2 * std.math.pi * 11);
+    // Round a rounded rectangle 41.5 square, r 4: its centroid's path the
+    // straight sides plus a circle of radius 5.
+    const rr = try roundRect(a, 0, 0, 41.5, 41.5, 4);
+    const s2 = try occt_topo.sweep(a, prof, rr);
+    defer c.os_solid_free(s2);
+    try expectSolid("sweep round a rounded rectangle", s2, 6 * (4 * 33.5 + 2 * std.math.pi * 5));
+    // Clockwise, the same profile sweeps inward: centroid at radius 3.
+    const s3 = try occt_topo.sweep(a, prof, try rr.reversed(a));
+    defer c.os_solid_free(s3);
+    try expectSolid("sweep inward (clockwise spine)", s3, 6 * (4 * 33.5 + 2 * std.math.pi * 3));
+
+    // A Gridfinity-style 1 x 1 bin, 3 units high: the base's foot a
+    // rounded rectangle 35.6 square (r 0.8); its stepped chamfer (0.8 at
+    // 45 degrees, 1.8 upright, 2.15 at 45 degrees) swept round it, so its
+    // top is 41.5 square, r 3.75; the inside filled; a wall to 21 mm with a
+    // cavity 1.2 in from it, floor at 5.95.
+    const foot = try roundRect(a, 0, 0, 35.6, 35.6, 0.8);
+    const chamfer = try polygonFace(a, &.{ tp(0, 0), tp(0.8, 0.8), tp(0.8, 2.6), tp(2.95, 4.75), tp(0, 4.75) });
+    const base_ring = try occt_topo.sweep(a, chamfer, foot);
+    defer c.os_solid_free(base_ring);
+    const core = try extrude(&.{try contourOf(a, foot)}, 0, 4.75);
+    defer c.os_solid_free(core);
+    const top = try roundRect(a, 0, 0, 41.5, 41.5, 3.75);
+    const wall = try extrude(&.{try contourOf(a, top)}, 4.75, 21);
+    defer c.os_solid_free(wall);
+    const inner = try roundRect(a, 0, 0, 41.5 - 2.4, 41.5 - 2.4, 3.75 - 1.2);
+    const cavity = try extrude(&.{try contourOf(a, inner)}, 5.95, 22);
+    defer c.os_solid_free(cavity);
+    var joined: ?*c.os_solid = null;
+    try check(c.os_solid_fuse(&[_]*const c.os_solid{ base_ring, core, wall }, 3, &joined));
+    defer c.os_solid_free(joined);
+    var bin: ?*c.os_solid = null;
+    try check(c.os_solid_cut(joined, cavity, &bin));
+    defer c.os_solid_free(bin);
+    var v: f64 = 0;
+    var valid: c_int = 0;
+    try check(c.os_solid_props(bin, &v, &valid));
+    std.debug.print("gridfinity-style bin: volume {d:.3} mm3, valid {d}\n", .{ v, valid });
+    if (valid != 1) return error.Invalid;
+    // GRAVEN_SWEEP_OBJ=file: the bin's mesh written there, to look at.
+    if (std.c.getenv("GRAVEN_SWEEP_OBJ")) |path| {
+        var m: c.os_mesh = undefined;
+        try check(c.os_solid_mesh(bin, 0.02, 0.2, &m));
+        defer c.os_mesh_free(&m);
+        var out: std.ArrayList(u8) = .empty;
+        for (0..m.n_verts) |i| try out.print(a, "v {d} {d} {d}\n", .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] });
+        for (0..m.n_tris) |i| try out.print(a, "f {d} {d} {d}\n", .{ m.idx[3 * i] + 1, m.idx[3 * i + 1] + 1, m.idx[3 * i + 2] + 1 });
+        for (0..m.n_edges) |i| try out.print(a, "l {d} {d}\n", .{ m.edges[2 * i] + 1, m.edges[2 * i + 1] + 1 });
+        const f = std.c.fopen(path, "wb") orelse return error.Write;
+        _ = std.c.fwrite(out.items.ptr, 1, out.items.len, f);
+        _ = std.c.fclose(f);
     }
 }

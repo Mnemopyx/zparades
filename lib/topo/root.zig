@@ -273,6 +273,13 @@ pub const Face = struct {
         return .{ .outer = o, .holes = hs };
     }
 
+    /// The face an enclosed wire bounds (the owner, 2026-12-06): any
+    /// closed wire, whichever way it runs (turned counter-clockwise; an
+    /// open one is refused). Holes come from `init` or `facesEvenOdd`.
+    pub fn fromWire(a: Allocator, w: Wire) Error!Face {
+        return init(a, w, &.{});
+    }
+
     /// Its area: the outer's less its holes'.
     pub fn area(f: Face) f64 {
         var s = f.outer.signedArea();
