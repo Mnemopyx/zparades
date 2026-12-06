@@ -145,6 +145,9 @@ const Seg = struct {
     flat: Flat,
     /// Which input outline it is from: 0 the base, then the cutters.
     from: usize,
+    /// Which of that input's contours, and which segment of it as given.
+    contour: u32 = 0,
+    segment: u32 = 0,
     cuts: std.ArrayList(Cut) = .empty,
 };
 
@@ -580,7 +583,34 @@ pub fn combineNonzero(a: Allocator, inputs: []const Outline, rule: Rule) Error!O
     return out[0];
 }
 
+/// Where a piece of a result came from: input `input`'s contour
+/// `contour`, its segment `segment` (as given, before short lines are
+/// merged into their neighbours), between its parameters `t0` and `t1`
+/// (`t0 > t1` when the piece runs against it).
+pub const Source = struct { input: u32, contour: u32, segment: u32, t0: f64, t1: f64 };
+
+/// A result with where each of its segments came from: `sources[c][i]`
+/// for segment `i` of contour `c`.
+pub const Traced = struct {
+    outline: Outline,
+    sources: []const []const Source,
+};
+
+/// As `combine` (inputs filled even-odd), with each result segment's
+/// source: what a caller needs to carry its own names for the inputs'
+/// curves through to the result (lib/topo's history).
+pub fn combineTraced(a: Allocator, inputs: []const Outline, rule: Rule) Error!Traced {
+    var traces: [1][]const []const Source = undefined;
+    const out = try combineCore(a, inputs, &.{rule}, .evenodd, &traces);
+    defer a.free(out);
+    return .{ .outline = out[0], .sources = traces[0] };
+}
+
 fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fill_rule: FillRule) Error![]Outline {
+    return combineCore(a, inputs, rules, fill_rule, null);
+}
+
+fn combineCore(a: Allocator, inputs: []const Outline, rules: []const Rule, fill_rule: FillRule, traces: ?[][]const []const Source) Error![]Outline {
     var scratch: std.heap.ArenaAllocator = .init(a);
     defer scratch.deinit();
     const sa = scratch.allocator();
@@ -600,12 +630,13 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
     for (inputs, 0..) |o, k| {
         var bs: std.ArrayList(Bounded) = .empty;
         var b = Box.empty;
-        for (o.contours) |c0| {
-            const c = try merged(sa, c0, merge_tol);
-            for (c.segments) |s| {
+        for (o.contours, 0..) |c0, ci| {
+            var map: []const u32 = &.{};
+            const c = try merged(sa, c0, merge_tol, &map);
+            for (c.segments, 0..) |s, si| {
                 if (s == .line and s.start().eql(s.end())) continue;
                 const f = try Flat.of(sa, s);
-                try segs.append(sa, .{ .s = s, .flat = f, .from = k });
+                try segs.append(sa, .{ .s = s, .flat = f, .from = k, .contour = @intCast(ci), .segment = if (map.len > 0) map[si] else @intCast(si) });
                 const sb = s.bounds();
                 try bs.append(sa, .{ .s = s, .box = sb });
                 b = b.join(sb);
@@ -618,6 +649,7 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
     if (segs.items.len == 0) {
         const none = try a.alloc(Outline, rules.len);
         @memset(none, .blank);
+        if (traces) |ts| @memset(ts, &.{});
         return none;
     }
     const scale = @max(1.0, @max(total.width(), total.height()));
@@ -674,7 +706,7 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
 
     // The pieces, with which inputs lie on each side of them (those with the
     // same on both sides bound no region, whatever the rule).
-    const Cand = struct { s: Segment, left: []const bool, right: []const bool };
+    const Cand = struct { s: Segment, left: []const bool, right: []const bool, src: Source };
     var cands: std.ArrayList(Cand) = .empty;
     for (segs.items) |*sg| {
         std.mem.sort(Cut, sg.cuts.items, {}, struct {
@@ -718,20 +750,20 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
             const in_l = try sa.dupe(bool, region.inside(left));
             const in_r = region.inside(right);
             if (std.mem.eql(bool, in_l, in_r)) continue;
-            try cands.append(sa, .{ .s = piece, .left = in_l, .right = try sa.dupe(bool, in_r) });
+            try cands.append(sa, .{ .s = piece, .left = in_l, .right = try sa.dupe(bool, in_r), .src = .{ .input = @intCast(sg.from), .contour = sg.contour, .segment = sg.segment, .t0 = c0.t, .t1 = c1.t } });
         }
     }
 
     const out = try a.alloc(Outline, rules.len);
-    for (rules, out) |rule, *o| o.* = try region_of(a, sa, cands.items, rule, scale);
+    for (rules, out, 0..) |rule, *o, i| o.* = try region_of(a, sa, cands.items, rule, scale, if (traces) |ts| &ts[i] else null);
     return out;
 }
 
 /// The region `rule` keeps: each piece with it on one side only, travelling
 /// with it on the left (the same piece from two outlines once), joined end
 /// to start into contours.
-fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64) Error!Outline {
-    const Piece = struct { s: Segment, used: bool = false };
+fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64, trace: ?*[]const []const Source) Error!Outline {
+    const Piece = struct { s: Segment, src: Source, used: bool = false };
     var pieces: std.ArrayList(Piece) = .empty;
     var seen: std.AutoHashMapUnmanaged([6]i64, void) = .empty;
     const q = 1e-6 * scale;
@@ -740,14 +772,17 @@ fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64
         const in_r = rule.inside(rule.ctx, cd.right);
         if (in_l == in_r) continue;
         const kept = if (in_l) cd.s else cd.s.reversed();
+        var src = cd.src;
+        if (!in_l) std.mem.swap(f64, &src.t0, &src.t1);
         const key = [6]i64{ cell(kept.start().x, q), cell(kept.start().y, q), cell(kept.end().x, q), cell(kept.end().y, q), cell(kept.at(0.5).x, q * 100), cell(kept.at(0.5).y, q * 100) };
         if ((try seen.getOrPut(sa, key)).found_existing) continue;
-        try pieces.append(sa, .{ .s = kept });
+        try pieces.append(sa, .{ .s = kept, .src = src });
     }
 
     // Joined end to start into contours: pieces found by where they start,
     // in a grid of cells the joining tolerance across.
     var contours: std.ArrayList(Contour) = .empty;
+    var sources: std.ArrayList([]const Source) = .empty;
     const join_tol = 1e-6 * scale;
     var starts: std.AutoHashMapUnmanaged([2]i64, std.ArrayList(usize)) = .empty;
     for (pieces.items, 0..) |pc, k| {
@@ -760,6 +795,8 @@ fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64
         first.used = true;
         var chain: std.ArrayList(Segment) = .empty;
         try chain.append(a, first.s);
+        var chain_src: std.ArrayList(Source) = .empty;
+        if (trace != null) try chain_src.append(a, first.src);
         const start = first.s.start();
         while (true) {
             const at = chain.items[chain.items.len - 1].end();
@@ -789,11 +826,14 @@ fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64
             var next = pieces.items[k].s;
             setEnds(&next, at, next.end());
             try chain.append(a, next);
+            if (trace != null) try chain_src.append(a, pieces.items[k].src);
         }
         // Closed exactly.
         setEnds(&chain.items[chain.items.len - 1], chain.items[chain.items.len - 1].start(), start);
         try contours.append(a, .{ .segments = chain.items });
+        if (trace != null) try sources.append(a, chain_src.items);
     }
+    if (trace) |t| t.* = sources.items;
     return .{ .contours = contours.items };
 }
 
@@ -822,7 +862,9 @@ const Region = struct {
 /// Contour `c` with its lines shorter than `tol` (by the sum of their
 /// sides) merged into the segment after them, which starts where the short
 /// ones did; `c` itself when it has none, or is nothing but short lines.
-fn merged(a: Allocator, c: Contour, tol: f64) Allocator.Error!Contour {
+/// `c` with its short lines merged into the segment after them; `map`
+/// set to each kept segment's index in `c` (left empty when none merge).
+fn merged(a: Allocator, c: Contour, tol: f64, map: *[]const u32) Allocator.Error!Contour {
     const short = struct {
         fn f(s: Segment, t: f64) bool {
             return s == .line and near(s.start(), s.end(), t);
@@ -834,6 +876,8 @@ fn merged(a: Allocator, c: Contour, tol: f64) Allocator.Error!Contour {
     }
     if (n == c.segments.len or n == 0) return c;
     const out = try a.alloc(Segment, n);
+    const idx = try a.alloc(u32, n);
+    map.* = idx;
     var k: usize = 0;
     // From the first long segment round, so a run of short ones before it
     // (at the contour's start) is merged too.
@@ -851,6 +895,7 @@ fn merged(a: Allocator, c: Contour, tol: f64) Allocator.Error!Contour {
         if (start) |p| setEnds(&t, p, s.end());
         start = null;
         out[k] = t;
+        idx[k] = @intCast((first + j) % c.segments.len);
         k += 1;
     }
     // A short run at the end (back round to the first long one): the
