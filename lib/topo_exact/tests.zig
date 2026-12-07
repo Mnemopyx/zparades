@@ -24,13 +24,13 @@ fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !Wire {
     es[1] = .line(p(x1, y0), p(x1, y1), .{ .key = key + 1 });
     es[2] = .line(p(x1, y1), p(x0, y1), .{ .key = key + 2 });
     es[3] = .line(p(x0, y1), p(x0, y0), .{ .key = key + 3 });
-    return Wire.init(es);
+    return Wire.init(a, es);
 }
 
 fn circle(a: Allocator, c: Point, r: f64, key: u64) !Wire {
     var es: std.ArrayList(Edge) = .empty;
     try Edge.arc(a, &es, c, r, 0, 2 * std.math.pi, .{ .key = key });
-    return Wire.init(es.items);
+    return Wire.init(a, es.items);
 }
 
 fn face(a: Allocator, w: Wire) !Face {
@@ -65,20 +65,20 @@ test "topo exact: fuse, cut and common keep exact areas, and every edge keeps it
     // half of b's bottom (200) and left (203), each naming the half of its
     // source it is.
     var keys: [4]u64 = undefined;
-    for (common[0].outer.edges, &keys) |e, *k| k.* = e.name.key;
+    for ((try common[0].outer.edges(a)), &keys) |e, *k| k.* = e.name.key;
     std.mem.sort(u64, &keys, {}, std.sort.asc(u64));
     try testing.expectEqualSlices(u64, &.{ 101, 102, 200, 203 }, &keys);
-    for (common[0].outer.edges) |e| {
+    for ((try common[0].outer.edges(a))) |e| {
         try testing.expectApproxEqAbs(@as(f64, 0.5), @abs(e.name.t1 - e.name.t0), 1e-9);
         // The name's part of its source is where the edge is.
         const src: topo.Wire = if (e.name.key < 200) sq_a.outer else sq_b.outer;
-        const whole = src.edges[@intCast(e.name.key % 100)];
+        const whole = (try src.edges(a))[@intCast(e.name.key % 100)];
         const at0 = whole.curve.at(e.name.t0);
         try testing.expectApproxEqAbs(at0.x, e.start().x, 1e-9);
         try testing.expectApproxEqAbs(at0.y, e.start().y, 1e-9);
     }
     // Every fused edge is named after one of the eight sides.
-    for (fused[0].outer.edges) |e| try testing.expect((e.name.key >= 100 and e.name.key < 104) or (e.name.key >= 200 and e.name.key < 204));
+    for ((try fused[0].outer.edges(a))) |e| try testing.expect((e.name.key >= 100 and e.name.key < 104) or (e.name.key >= 200 and e.name.key < 204));
 }
 
 test "topo exact: a circle cut from a square is a hole of exact arcs, named as parts of the circle" {
@@ -92,7 +92,7 @@ test "topo exact: a circle cut from a square is a hole of exact arcs, named as p
     try testing.expectEqual(@as(usize, 1), r[0].holes.len);
     try testing.expectApproxEqAbs(100 - std.math.pi * 4, r[0].area(), 1e-9);
     var covered: f64 = 0;
-    for (r[0].holes[0].edges) |e| {
+    for ((try r[0].holes[0].edges(a))) |e| {
         try testing.expectEqual(@as(u64, 50), e.name.key);
         try testing.expect(e.curve == .conic);
         // A hole runs clockwise: against the circle as drawn.
@@ -114,14 +114,14 @@ test "topo exact: a circle across a square's edge is split there; its pieces sor
     // The circle's part outside the square: from -90° round to 90°, the
     // quarters' names covering 0.75 to 1 and 0 to 0.25 of it.
     var covered: f64 = 0;
-    for (r[0].outer.edges) |e| if (e.name.key == 50) {
+    for ((try r[0].outer.edges(a))) |e| if (e.name.key == 50) {
         covered += e.name.t1 - e.name.t0;
     };
     try testing.expectApproxEqAbs(@as(f64, 0.5), covered, 1e-9);
     // The square's right side, split by the circle: two pieces of it,
     // below and above, named 0 to 0.3 and 0.7 to 1.
     var parts: std.ArrayList(Name) = .empty;
-    for (r[0].outer.edges) |e| if (e.name.key == 2) try parts.append(a, e.name);
+    for ((try r[0].outer.edges(a))) |e| if (e.name.key == 2) try parts.append(a, e.name);
     try testing.expectEqual(@as(usize, 2), parts.items.len);
     std.mem.sort(Name, parts.items, {}, struct {
         fn lt(_: void, x: Name, y: Name) bool {

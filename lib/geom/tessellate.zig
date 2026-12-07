@@ -25,7 +25,7 @@ const boolean = @import("root.zig").boolean;
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
-const Contour = root.Contour;
+const Wire = root.Wire;
 const Outline = root.Outline;
 const Box = root.Box;
 
@@ -67,7 +67,7 @@ pub const Result = struct {
     /// Every edge once: straight lines.
     edges: []Segment = &.{},
     /// With a margin and cut tiles: the margin's line, closing them.
-    rim: []Contour = &.{},
+    rim: []Wire = &.{},
     /// Each tile's area (with `Options.cells`).
     cells: []Outline = &.{},
     /// Where each tile kept is: what a tile with content of its own (a
@@ -205,7 +205,7 @@ pub fn cellAt(a: Allocator, outline: Outline, o: Options, i: i64, j: i64, k: usi
     const ar = try Area.init(a, polys, o.spacing);
     const lies = classify(&ar, tile);
     if (lies == .outside or (lies == .cut and o.whole)) return null;
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = try lines(a, try a.dupe(Point, tile), false) };
     const cell: Outline = .{ .contours = cs };
     if (lies == .whole) return cell;
@@ -481,7 +481,7 @@ fn inset(a: Allocator, polys: []const []Point, d: f64, tol: f64) Allocator.Error
     var box: Box = .empty;
     for (polys) |p| box = box.join(polyBox(p));
     const g = @max(box.width(), box.height()) + 4 * d + 1;
-    var cs: std.ArrayList(Contour) = .empty;
+    var cs: std.ArrayList(Wire) = .empty;
     const frame = [_]Point{ .{ .x = box.x0 - g, .y = box.y0 - g }, .{ .x = box.x1 + g, .y = box.y0 - g }, .{ .x = box.x1 + g, .y = box.y1 + g }, .{ .x = box.x0 - g, .y = box.y1 + g } };
     try cs.append(a, .{ .segments = try lines(a, &frame, false) });
     for (polys) |p| try cs.append(a, .{ .segments = try lines(a, p, true) });
@@ -606,7 +606,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
                     } else if (lies == .cut) edges.items[gop.value_ptr.*].cut = true;
                 }
                 if (o.cells) {
-                    const cs = try a.alloc(Contour, 1);
+                    const cs = try a.alloc(Wire, 1);
                     cs[0] = .{ .segments = try lines(a, try a.dupe(Point, tile), false) };
                     const cell: Outline = .{ .contours = cs };
                     if (lies == .whole) {
@@ -683,7 +683,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
     res.cells = cells.items;
     res.places = places.items;
     if (o.margin > 0 and !o.whole and res.tiles > res.whole) {
-        const rim = try a.alloc(Contour, polys.len);
+        const rim = try a.alloc(Wire, polys.len);
         for (polys, rim) |p, *r| r.* = .{ .segments = try lines(a, p, false) };
         res.rim = rim;
     }
@@ -724,7 +724,7 @@ fn onEdge(ar: *const Area, p: Point, d: f64) bool {
 }
 
 fn areaOutline(a: Allocator, polys: []const []Point) Allocator.Error!Outline {
-    const cs = try a.alloc(Contour, polys.len);
+    const cs = try a.alloc(Wire, polys.len);
     for (polys, cs) |p, *c| c.* = .{ .segments = try lines(a, p, false) };
     return .{ .contours = cs };
 }
@@ -739,7 +739,7 @@ const testing = std.testing;
 
 fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
     const p = [_]Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = try lines(a, &p, false) };
     return .{ .contours = cs };
 }
@@ -845,7 +845,7 @@ test "a ring: tiles kept out of its hole" {
     const a = arena.allocator();
     var buf1: [4]Segment = undefined;
     var buf2: [4]Segment = undefined;
-    const cs = try a.alloc(Contour, 2);
+    const cs = try a.alloc(Wire, 2);
     cs[0] = .{ .segments = try a.dupe(Segment, root.arc(.{ .x = 0, .y = 0 }, 30, 0, 2 * std.math.pi, &buf1)) };
     cs[1] = .{ .segments = try a.dupe(Segment, root.arc(.{ .x = 0, .y = 0 }, 10, 0, 2 * std.math.pi, &buf2)) };
     const r = try tessellate(a, .{ .contours = cs }, .{ .sides = 6, .spacing = 4 });

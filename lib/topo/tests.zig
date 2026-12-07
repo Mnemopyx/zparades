@@ -21,13 +21,13 @@ fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !Wire {
     es[1] = .line(p(x1, y0), p(x1, y1), .{ .key = key + 1 });
     es[2] = .line(p(x1, y1), p(x0, y1), .{ .key = key + 2 });
     es[3] = .line(p(x0, y1), p(x0, y0), .{ .key = key + 3 });
-    return Wire.init(es);
+    return Wire.init(a, es);
 }
 
 fn circle(a: Allocator, c: Point, r: f64, key: u64) !Wire {
     var es: std.ArrayList(Edge) = .empty;
     try Edge.arc(a, &es, c, r, 0, 2 * std.math.pi, .{ .key = key });
-    return Wire.init(es.items);
+    return Wire.init(a, es.items);
 }
 
 fn face(a: Allocator, w: Wire) !Face {
@@ -65,9 +65,9 @@ test "topo: a wire joined end to end, closed, measured along its length and divi
 
     // An edge that does not start where the last ended is refused.
     const bad = [_]Edge{ .line(p(0, 0), p(1, 0), .{ .key = 1 }), .line(p(2, 0), p(3, 0), .{ .key = 2 }) };
-    try testing.expectError(error.NotJoined, Wire.init(&bad));
+    try testing.expectError(error.NotJoined, Wire.init(a, &bad));
     // An open wire: two vertices more than... its edges plus one.
-    const open = try Wire.init(bad[0..1]);
+    const open = try Wire.init(a, bad[0..1]);
     try testing.expect(!open.closed());
     try testing.expectEqual(@as(usize, 2), (try open.vertices(a)).len);
 }
@@ -78,11 +78,11 @@ test "topo: a circle's wire is four exact arcs, each named as its quarter, its l
     const a = arena.allocator();
     const w = try circle(a, p(0, 0), 3, 7);
     try testing.expect(w.closed());
-    try testing.expectEqual(@as(usize, 4), w.edges.len);
+    try testing.expectEqual(@as(usize, 4), w.len());
     try testing.expectApproxEqAbs(2 * std.math.pi * 3, w.length(), 1e-9);
     try testing.expectApproxEqAbs(std.math.pi * 9, w.signedArea(), 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 0.25), w.edges[1].name.t0, 1e-15);
-    try testing.expectApproxEqAbs(@as(f64, 0.5), w.edges[1].name.t1, 1e-15);
+    try testing.expectApproxEqAbs(@as(f64, 0.25), (try w.edges(a))[1].name.t0, 1e-15);
+    try testing.expectApproxEqAbs(@as(f64, 0.5), (try w.edges(a))[1].name.t1, 1e-15);
 }
 
 test "topo: a face turns its wires (outer counter-clockwise, holes clockwise)" {
@@ -97,8 +97,8 @@ test "topo: a face turns its wires (outer counter-clockwise, holes clockwise)" {
     try testing.expectApproxEqAbs(@as(f64, 96), f.area(), 1e-12);
     // Turned twice (reversed, then turned back by the face): its names
     // run with their sources again; once, against them.
-    try testing.expectEqual(@as(f64, 0), f.outer.edges[0].name.t0);
-    try testing.expectEqual(@as(f64, 1), cw.edges[0].name.t0);
+    try testing.expectEqual(@as(f64, 0), (try f.outer.edges(a))[0].name.t0);
+    try testing.expectEqual(@as(f64, 1), (try cw.edges(a))[0].name.t0);
 }
 
 test "topo: a face from an enclosed wire, whichever way it runs; an open wire bounds none" {
@@ -108,7 +108,7 @@ test "topo: a face from an enclosed wire, whichever way it runs; an open wire bo
     const cw = try (try circle(a, p(0, 0), 2, 1)).reversed(a);
     const f = try Face.fromWire(a, cw);
     try testing.expectApproxEqAbs(std.math.pi * 4, f.area(), 1e-9);
-    const open = try Wire.init(cw.edges[0..3]);
+    const open = try Wire.init(a, (try cw.edges(a))[0..3]);
     try testing.expectError(error.NotClosed, Face.fromWire(a, open));
 }
 
@@ -118,10 +118,10 @@ test "topo: a rounded rectangle's wire: exact length and area, sides and corners
     const a = arena.allocator();
     const w = try topo.roundRect(a, 0, 0, 41.5, 30, 4, 10);
     try testing.expect(w.closed());
-    try testing.expectEqual(@as(usize, 8), w.edges.len);
+    try testing.expectEqual(@as(usize, 8), w.len());
     try testing.expectApproxEqAbs(2 * (33.5 + 22) + 2 * std.math.pi * 4, w.length(), 1e-9);
     try testing.expectApproxEqAbs(41.5 * 30 - (4 - std.math.pi) * 16, w.signedArea(), 1e-9);
-    try testing.expectEqual(@as(u64, 14), w.edges[1].name.key);
+    try testing.expectEqual(@as(u64, 14), (try w.edges(a))[1].name.key);
     const sq = try topo.roundRect(a, 0, 0, 2, 2, 0, 0);
-    try testing.expectEqual(@as(usize, 4), sq.edges.len);
+    try testing.expectEqual(@as(usize, 4), sq.len());
 }

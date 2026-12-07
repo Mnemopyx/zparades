@@ -19,7 +19,7 @@ const fill = @import("fill.zig");
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
-const Contour = root.Contour;
+const Wire = root.Wire;
 const Outline = root.Outline;
 
 /// `o` grown outward by `d` (its units), as straight segments within `tol`
@@ -51,7 +51,7 @@ pub fn grow(a: Allocator, o: Outline, d: f64, tol: f64) Allocator.Error!Outline 
     }
     const region = try fill.nonzero(s, all.items, tol * 1e-3);
 
-    const contours = try a.alloc(Contour, region.loops.len);
+    const contours = try a.alloc(Wire, region.loops.len);
     for (region.loops, contours) |loop, *c| {
         const segs = try a.alloc(Segment, loop.len);
         for (loop, 0..) |p, i| segs[i] = .{ .line = .{ p, loop[(i + 1) % loop.len] } };
@@ -61,7 +61,7 @@ pub fn grow(a: Allocator, o: Outline, d: f64, tol: f64) Allocator.Error!Outline 
 }
 
 /// A contour as points within `tol` of it, the closing point not repeated.
-pub fn flatten(a: Allocator, c: Contour, tol: f64) Allocator.Error![]Point {
+pub fn flatten(a: Allocator, c: Wire, tol: f64) Allocator.Error![]Point {
     var pts: std.ArrayList(Point) = .empty;
     for (c.segments) |seg| {
         const ps = seg.points();

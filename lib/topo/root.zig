@@ -41,101 +41,14 @@ const Allocator = std.mem.Allocator;
 pub const Point = geom.Point;
 pub const Segment = geom.Segment;
 
-/// What an edge was made from: the caller's `key` for the curve it came
-/// from (a sketch geometry's ID and part, a glyph's contour, anything that
-/// names it stably), and the part of that curve it covers, from parameter
-/// `t0` to `t1` of the curve as first named (0 to 1: all of it; `t0 > t1`:
-/// it runs against it). Pieces of one curve sort along it by `t0`.
-pub const Name = struct {
-    key: u64,
-    t0: f64 = 0,
-    t1: f64 = 1,
-
-    /// No name: made by an operation from nothing the caller named.
-    pub const none: Name = .{ .key = std.math.maxInt(u64) };
-
-    /// The name of the part of this edge between its own parameters
-    /// `from` and `to`: the same key, the matching part of its source.
-    pub fn sub(n: Name, from: f64, to: f64) Name {
-        const d = n.t1 - n.t0;
-        return .{ .key = n.key, .t0 = n.t0 + from * d, .t1 = n.t0 + to * d };
-    }
-
-    pub fn sameKey(a: Name, b: Name) bool {
-        return a.key == b.key;
-    }
-
-    /// Whether it covers the whole of its source (either way round).
-    pub fn whole(n: Name) bool {
-        return @min(n.t0, n.t1) == 0 and @max(n.t0, n.t1) == 1;
-    }
-};
-
-/// A point where edges end, named by the edge that starts there.
-pub const Vertex = struct {
-    at: Point,
-    /// The edge leaving it (in its wire), whose start it is.
-    edge: Name,
-};
-
-/// One curve from its start to its end, named.
-pub const Edge = struct {
-    curve: Segment,
-    name: Name,
-
-    pub fn line(p0: Point, p1: Point, name: Name) Edge {
-        return .{ .curve = .{ .line = .{ p0, p1 } }, .name = name };
-    }
-
-    pub fn cubic(p0: Point, c1: Point, c2: Point, p3: Point, name: Name) Edge {
-        return .{ .curve = .{ .cubic = .{ p0, c1, c2, p3 } }, .name = name };
-    }
-
-    /// An arc of the circle about `c` of radius `r`, from angle `from`
-    /// turning through `sweep` (radians, counter-clockwise when positive):
-    /// one to four exact conics (one at most a quarter turn), each named as
-    /// its share of the arc, appended to `out`. A full circle is `sweep`
-    /// 2π.
-    pub fn arc(a: Allocator, out: *std.ArrayList(Edge), c: Point, r: f64, from: f64, sweep: f64, name: Name) Allocator.Error!void {
-        var buf: [4]Segment = undefined;
-        try appendShared(a, out, geom.arc(c, r, from, sweep, &buf), name);
-    }
-
-    /// An arc of the ellipse c + u cos t + v sin t, t from `from` through
-    /// `sweep`, as `arc`.
-    pub fn ellipseArc(a: Allocator, out: *std.ArrayList(Edge), c: Point, u: Point, v: Point, from: f64, sweep: f64, name: Name) Allocator.Error!void {
-        var buf: [4]Segment = undefined;
-        try appendShared(a, out, geom.ellipseArc(c, u, v, from, sweep, &buf), name);
-    }
-
-    fn appendShared(a: Allocator, out: *std.ArrayList(Edge), segs: []const Segment, name: Name) Allocator.Error!void {
-        const n: f64 = @floatFromInt(segs.len);
-        for (segs, 0..) |s, i| {
-            const k: f64 = @floatFromInt(i);
-            try out.append(a, .{ .curve = s, .name = name.sub(k / n, (k + 1) / n) });
-        }
-    }
-
-    pub fn start(e: Edge) Point {
-        return e.curve.start();
-    }
-
-    pub fn end(e: Edge) Point {
-        return e.curve.end();
-    }
-
-    /// The same curve run the other way, its name too.
-    pub fn reversed(e: Edge) Edge {
-        return .{ .curve = e.curve.reversed(), .name = .{ .key = e.name.key, .t0 = e.name.t1, .t1 = e.name.t0 } };
-    }
-
-    pub fn length(e: Edge) f64 {
-        return geom.arclength.segmentLength(e.curve);
-    }
-};
-
-/// How near two ends must be to join (relative to the wire's size).
-pub const join_tol: f64 = 1e-9;
+pub const wire = curve.wire;
+pub const Name = wire.Name;
+pub const Vertex = wire.Vertex;
+pub const Edge = wire.Edge;
+pub const Wire = wire.Wire;
+pub const Measure = wire.Measure;
+pub const join_tol = wire.join_tol;
+const near = wire.near;
 
 pub const Error = Allocator.Error || error{
     /// An edge does not start where the one before it ends.
@@ -145,121 +58,6 @@ pub const Error = Allocator.Error || error{
     /// A backend's operation failed (the curves met in a way it cannot
     /// resolve).
     Failed,
-};
-
-/// Edges joined end to end (see the file's comment). Made by `init`,
-/// which checks the joins.
-pub const Wire = struct {
-    edges: []const Edge,
-
-    /// A wire of `edges` as given (not copied), each starting where the
-    /// one before it ends (within `join_tol` of the wire's size).
-    pub fn init(edges: []const Edge) Error!Wire {
-        const tol = tolFor(edges);
-        for (edges[0..edges.len -| 1], edges[@min(1, edges.len)..]) |e0, e1| {
-            if (!near(e0.end(), e1.start(), tol)) return error.NotJoined;
-        }
-        return .{ .edges = edges };
-    }
-
-    /// Whether its last edge ends where its first starts.
-    pub fn closed(w: Wire) bool {
-        if (w.edges.len == 0) return false;
-        return near(w.edges[w.edges.len - 1].end(), w.edges[0].start(), tolFor(w.edges));
-    }
-
-    /// Its vertices in order: each edge's start, and for an open wire the
-    /// last edge's end too (named by that edge).
-    pub fn vertices(w: Wire, a: Allocator) Allocator.Error![]Vertex {
-        if (w.edges.len == 0) return &.{};
-        const open = !w.closed();
-        const out = try a.alloc(Vertex, w.edges.len + @intFromBool(open));
-        for (w.edges, 0..) |e, i| out[i] = .{ .at = e.start(), .edge = e.name };
-        if (open) out[w.edges.len] = .{ .at = w.edges[w.edges.len - 1].end(), .edge = w.edges[w.edges.len - 1].name };
-        return out;
-    }
-
-    /// Its curves, for `geom`.
-    pub fn segments(w: Wire, a: Allocator) Allocator.Error![]Segment {
-        const out = try a.alloc(Segment, w.edges.len);
-        for (w.edges, out) |e, *s| s.* = e.curve;
-        return out;
-    }
-
-    /// Run the other way: edges reversed, in the opposite order.
-    pub fn reversed(w: Wire, a: Allocator) Allocator.Error!Wire {
-        const out = try a.alloc(Edge, w.edges.len);
-        for (w.edges, 0..) |e, i| out[w.edges.len - 1 - i] = e.reversed();
-        return .{ .edges = out };
-    }
-
-    /// The signed area it encloses (counter-clockwise positive), as a
-    /// closed wire (an open one as if closed by a straight line).
-    pub fn signedArea(w: Wire) f64 {
-        var s: f64 = 0;
-        for (w.edges) |e| s += e.curve.areaTerm();
-        if (w.edges.len > 0 and !w.closed()) {
-            const close: Segment = .{ .line = .{ w.edges[w.edges.len - 1].end(), w.edges[0].start() } };
-            s += close.areaTerm();
-        }
-        return s;
-    }
-
-    /// Its length along its curves: exact for lines and arcs of circles,
-    /// integrated for Béziers and ellipses (`geom.arclength`).
-    pub fn length(w: Wire) f64 {
-        var l: f64 = 0;
-        for (w.edges) |e| l += e.length();
-        return l;
-    }
-
-    /// Measured along its length, for places at lengths along it
-    /// (`Measure.at`) and equal parts (`Measure.divide`). Free with
-    /// `Measure.deinit`.
-    pub fn measure(w: Wire, a: Allocator) Allocator.Error!Measure {
-        const segs = try w.segments(a);
-        defer a.free(segs);
-        return .{ .m = try geom.arclength.Measure.init(a, segs), .wire = w };
-    }
-};
-
-/// A wire measured along its length (`Wire.measure`).
-pub const Measure = struct {
-    m: geom.arclength.Measure,
-    wire: Wire,
-
-    /// A place along a wire: where, its unit direction there, the edge it
-    /// is on (by index and by name) and that edge's parameter there, and
-    /// its length along the wire from its start.
-    pub const Place = struct { at: Point, dir: Point, edge: u32, name: Name, t: f64, s: f64 };
-
-    pub fn deinit(m: *Measure, a: Allocator) void {
-        m.m.deinit(a);
-    }
-
-    pub fn length(m: Measure) f64 {
-        return m.m.length();
-    }
-
-    /// The place `s` along it from its start (clamped to its ends).
-    pub fn at(m: Measure, s: f64) ?Place {
-        const p = m.m.at(s) orelse return null;
-        return m.place(p);
-    }
-
-    /// `n` equal parts: the `n + 1` places at lengths 0, L/n, … L (on a
-    /// closed wire the last is the first again).
-    pub fn divide(m: Measure, a: Allocator, n: u32) Allocator.Error![]Place {
-        const ps = try m.m.divide(a, n);
-        defer a.free(ps);
-        const out = try a.alloc(Place, ps.len);
-        for (ps, out) |p, *o| o.* = m.place(p);
-        return out;
-    }
-
-    fn place(m: Measure, p: geom.arclength.Place) Place {
-        return .{ .at = p.at, .dir = p.dir, .edge = p.seg, .name = m.wire.edges[p.seg].name, .t = p.t, .s = p.s };
-    }
 };
 
 /// A closed outer wire and closed hole wires inside it, filled.
@@ -296,17 +94,17 @@ pub const Face = struct {
 
     /// Its wires as `geom` contours (outer first).
     pub fn outline(f: Face, a: Allocator) Allocator.Error!geom.Outline {
-        const cs = try a.alloc(geom.Contour, 1 + f.holes.len);
-        cs[0] = .{ .segments = try f.outer.segments(a) };
-        for (f.holes, cs[1..]) |h, *c| c.* = .{ .segments = try h.segments(a) };
+        const cs = try a.alloc(geom.Wire, 1 + f.holes.len);
+        cs[0] = f.outer;
+        @memcpy(cs[1..], f.holes);
         return .{ .contours = cs };
     }
 
     /// Every edge, outer wire first.
     pub fn edges(f: Face, a: Allocator) Allocator.Error![]Edge {
         var out: std.ArrayList(Edge) = .empty;
-        try out.appendSlice(a, f.outer.edges);
-        for (f.holes) |h| try out.appendSlice(a, h.edges);
+        for (0..f.outer.len()) |i| try out.append(a, f.outer.edge(i));
+        for (f.holes) |h| for (0..h.len()) |i| try out.append(a, h.edge(i));
         return out.toOwnedSlice(a);
     }
 };
@@ -338,13 +136,16 @@ pub fn roundRect(a: Allocator, cx: f64, cy: f64, w: f64, h: f64, r_in: f64, key:
     const e = es.items;
     for (e[1..], 1..) |*x, k| setEnds(&x.curve, e[k - 1].end(), x.end());
     setEnds(&e[e.len - 1].curve, e[e.len - 1].start(), e[0].start());
-    return Wire.init(e);
+    return Wire.init(a, e) catch |err| switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.NotJoined => unreachable,
+    };
 }
 
 /// Faces as one `geom` outline (every wire a contour; filled even-odd
 /// while the faces do not overlap).
 pub fn outlineOf(a: Allocator, faces: []const Face) Allocator.Error!geom.Outline {
-    var cs: std.ArrayList(geom.Contour) = .empty;
+    var cs: std.ArrayList(geom.Wire) = .empty;
     for (faces) |f| {
         const o = try f.outline(a);
         try cs.appendSlice(a, o.contours);
@@ -364,17 +165,15 @@ pub fn facesOf(a: Allocator, wires: []const Wire) Error![]Face {
     defer a.free(holes);
     for (holes) |*h| h.* = .empty;
     for (wires) |w| {
-        if (w.signedArea() > 0 or w.edges.len == 0) continue;
-        const p = inner(w);
+        if (w.signedArea() > 0 or w.len() == 0) continue;
+        const p = w.inner();
         var best: ?usize = null;
         var best_area: f64 = std.math.inf(f64);
         for (outers.items, 0..) |oi, k| {
             const o = wires[oi];
             const ar = o.signedArea();
             if (ar >= best_area) continue;
-            const segs = try o.segments(a);
-            defer a.free(segs);
-            if (geom.boolean.contains(.{ .contours = &.{.{ .segments = segs }} }, p)) {
+            if (geom.boolean.contains(.{ .contours = &.{o} }, p)) {
                 best = k;
                 best_area = ar;
             }
@@ -424,7 +223,11 @@ pub fn closedWires(a: Allocator, edges: []const Edge, tol: f64) Allocator.Error!
         const es = parts.items;
         for (es[1..], 1..) |*e, k| setEnds(&e.curve, es[k - 1].end(), e.end());
         setEnds(&es[es.len - 1].curve, es[es.len - 1].start(), es[0].start());
-        try wires.append(a, .{ .edges = es });
+        try wires.append(a, Wire.init(a, es) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NotJoined => unreachable,
+        });
+        parts.deinit(a);
     }
     return .{ .wires = try wires.toOwnedSlice(a), .open = open };
 }
@@ -435,28 +238,17 @@ pub fn closedWires(a: Allocator, edges: []const Edge, tol: f64) Allocator.Error!
 /// Wires are turned (copied) so outers run counter-clockwise and holes
 /// clockwise; then `facesOf`.
 pub fn facesEvenOdd(a: Allocator, wires: []const Wire) Error![]Face {
-    const outlines = try a.alloc(geom.Outline, wires.len);
-    defer a.free(outlines);
-    for (wires, outlines) |w, *o| {
-        const cs = try a.alloc(geom.Contour, 1);
-        cs[0] = .{ .segments = try w.segments(a) };
-        o.* = .{ .contours = cs };
-    }
-    defer for (outlines) |o| {
-        a.free(o.contours[0].segments);
-        a.free(o.contours);
-    };
     const turned = try a.alloc(Wire, wires.len);
     defer a.free(turned);
     for (wires, 0..) |w, i| {
-        if (w.edges.len == 0) {
+        if (w.len() == 0) {
             turned[i] = w;
             continue;
         }
-        const p = inner(w);
+        const p = w.inner();
         var depth: usize = 0;
-        for (outlines, 0..) |o, j| {
-            if (i != j and geom.boolean.contains(o, p)) depth += 1;
+        for (wires, 0..) |o, j| {
+            if (i != j and geom.boolean.contains(.{ .contours = &.{o} }, p)) depth += 1;
         }
         const ccw = w.signedArea() > 0;
         turned[i] = if ((depth % 2 == 0) != ccw) try w.reversed(a) else w;
@@ -511,22 +303,6 @@ pub fn paramOf(s: Segment, p: Point) f64 {
         t = next;
     }
     return t;
-}
-
-/// A point of a wire's curve (the middle of its first edge): for
-/// containment between wires that do not cross.
-fn inner(w: Wire) Point {
-    return w.edges[0].curve.at(0.5);
-}
-
-fn tolFor(edges: []const Edge) f64 {
-    var b = geom.Box.empty;
-    for (edges) |e| b = b.addPoint(e.start()).addPoint(e.end());
-    return join_tol * @max(1.0, @max(b.width(), b.height()));
-}
-
-fn near(p: Point, q: Point, tol: f64) bool {
-    return @abs(p.x - q.x) + @abs(p.y - q.y) <= tol;
 }
 
 /// Which way two operands combine (OCCT's and build123d's names, the

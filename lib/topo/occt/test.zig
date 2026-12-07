@@ -301,13 +301,13 @@ fn tRect(a: std.mem.Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !to
     es[1] = .line(tp(x1, y0), tp(x1, y1), .{ .key = key + 1 });
     es[2] = .line(tp(x1, y1), tp(x0, y1), .{ .key = key + 2 });
     es[3] = .line(tp(x0, y1), tp(x0, y0), .{ .key = key + 3 });
-    return topo.Face.init(a, try topo.Wire.init(es), &.{});
+    return topo.Face.init(a, try topo.Wire.init(a, es), &.{});
 }
 
 fn tCircle(a: std.mem.Allocator, cx: f64, cy: f64, r: f64, key: u64) !topo.Face {
     var es: std.ArrayList(topo.Edge) = .empty;
     try topo.Edge.arc(a, &es, tp(cx, cy), r, 0, 2 * std.math.pi, .{ .key = key });
-    return topo.Face.init(a, try topo.Wire.init(es.items), &.{});
+    return topo.Face.init(a, try topo.Wire.init(a, es.items), &.{});
 }
 
 fn facesArea(fs: []const topo.Face) f64 {
@@ -396,18 +396,18 @@ fn roundRect(a: std.mem.Allocator, cx: f64, cy: f64, w: f64, h: f64, r: f64) !to
     // The arcs' ends computed from angles: joined exactly.
     for (es.items[1..], 1..) |*e, k| topo.setEnds(&e.curve, es.items[k - 1].end(), e.end());
     topo.setEnds(&es.items[es.items.len - 1].curve, es.items[es.items.len - 1].start(), es.items[0].start());
-    return topo.Wire.init(es.items);
+    return topo.Wire.init(a, es.items);
 }
 
 fn polygonFace(a: std.mem.Allocator, pts: []const topo.Point) !topo.Face {
     const es = try a.alloc(topo.Edge, pts.len);
     for (es, 0..) |*e, i| e.* = .line(pts[i], pts[(i + 1) % pts.len], .{ .key = 900 + i });
-    return topo.Face.fromWire(a, try topo.Wire.init(es));
+    return topo.Face.fromWire(a, try topo.Wire.init(a, es));
 }
 
 fn contourOf(a: std.mem.Allocator, w: topo.Wire) !c.os_contour {
-    const segs = try a.alloc(c.os_segment, w.edges.len);
-    for (w.edges, segs) |e, *sg| sg.* = switch (e.curve) {
+    const segs = try a.alloc(c.os_segment, w.len());
+    for ((try w.edges(a)), segs) |e, *sg| sg.* = switch (e.curve) {
         .line => |q| line(q[0].x, q[0].y, q[1].x, q[1].y),
         .conic => |k| .{ .kind = c.OS_CONIC, .pts = .{ k.p[0].x, k.p[0].y, k.p[1].x, k.p[1].y, k.p[2].x, k.p[2].y, 0, 0 }, .w = k.w },
         else => unreachable,
@@ -424,7 +424,7 @@ fn sweeps() !void {
     const prof = try polygonFace(a, &.{ tp(0, 0), tp(2, 0), tp(2, 3), tp(0, 3) });
     var ring: std.ArrayList(topo.Edge) = .empty;
     try topo.Edge.arc(a, &ring, tp(0, 0), 10, 0, 2 * std.math.pi, .{ .key = 1 });
-    const s1 = occt_topo.sweep(a, prof, try topo.Wire.init(ring.items)) catch |e| {
+    const s1 = occt_topo.sweep(a, prof, try topo.Wire.init(a, ring.items)) catch |e| {
         std.debug.print("sweep: {s}\n", .{occt_topo.lastError()});
         return e;
     };

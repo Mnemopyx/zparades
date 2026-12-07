@@ -49,8 +49,8 @@ test "a fully constrained rectangle solves exactly and says so" {
     // Its output: four exact lines, closed.
     const out = try s.physical(arena.allocator());
     try testing.expectEqual(@as(usize, 4), out.len);
-    try testing.expect((geom.Contour{ .segments = out }).isClosed());
-    try testing.expectApproxEqAbs(19.05 * 19.05, (geom.Contour{ .segments = out }).signedArea(), 1e-9);
+    try testing.expect((geom.Wire{ .segments = out }).isClosed());
+    try testing.expectApproxEqAbs(19.05 * 19.05, (geom.Wire{ .segments = out }).signedArea(), 1e-9);
 }
 
 test "what is left free keeps where it was drawn, and is reported" {
@@ -644,13 +644,13 @@ test "topo: a sketch's profiles as faces, every edge named after the geometry it
     try testing.expectApproxEqAbs(600 - std.math.pi * 16, fs[0].area(), 1e-6);
     // The outer wire: the rectangle's four sides, by their IDs.
     var keys: [4]u64 = undefined;
-    for (fs[0].outer.edges, &keys) |e, *k| k.* = e.name.key;
+    for ((try fs[0].outer.edges(a)), &keys) |e, *k| k.* = e.name.key;
     std.mem.sort(u64, &keys, {}, std.sort.asc(u64));
     var want = [4]u64{ r[0], r[1], r[2], r[3] };
     std.mem.sort(u64, &want, {}, std.sort.asc(u64));
     try testing.expectEqualSlices(u64, &want, &keys);
     // The hole: the circle's four quarters, clockwise.
-    try testing.expectEqual(@as(usize, 4), fs[0].holes[0].edges.len);
-    for (fs[0].holes[0].edges) |e| try testing.expectEqual(@as(u64, c), e.name.key);
+    try testing.expectEqual(@as(usize, 4), fs[0].holes[0].len());
+    for ((try fs[0].holes[0].edges(a))) |e| try testing.expectEqual(@as(u64, c), e.name.key);
     try testing.expect(fs[0].holes[0].signedArea() < 0);
 }

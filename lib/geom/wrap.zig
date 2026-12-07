@@ -126,7 +126,7 @@ pub fn wrap(a: Allocator, pts: []const Point, margin: f64, radius: f64) Allocato
 }
 
 fn one(a: Allocator, segs: []const Segment) Allocator.Error!Outline {
-    const contours = try a.alloc(root.Contour, 1);
+    const contours = try a.alloc(root.Wire, 1);
     contours[0] = .{ .segments = segs };
     return .{ .contours = contours };
 }

@@ -29,7 +29,7 @@ const arclength = root.arclength;
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Outline = root.Outline;
-const Contour = root.Contour;
+const Wire = root.Wire;
 const Segment = root.Segment;
 const Conic = root.Conic;
 
@@ -143,7 +143,7 @@ pub fn stroke(a: Allocator, lines: []const Polyline, style: Style, tol: f64) All
 
 /// Loops of points as an outline of line segments.
 pub fn loopsOutline(a: Allocator, loops: []const []const Point) Allocator.Error!Outline {
-    var contours: std.ArrayList(Contour) = .empty;
+    var contours: std.ArrayList(Wire) = .empty;
     for (loops) |loop| {
         if (loop.len < 3) continue;
         const segs = try a.alloc(Segment, loop.len);
@@ -366,7 +366,7 @@ pub fn strokePaths(a: Allocator, paths: []const Path, style: Style, tol: f64) Al
             }
         };
         // All the paths' contours one outline, filled nonzero.
-        var cs: std.ArrayList(Contour) = .empty;
+        var cs: std.ArrayList(Wire) = .empty;
         for (parts.items) |o| try cs.appendSlice(s, o.contours);
         const whole: Outline = .{ .contours = cs.items };
         if (boolean.combineNonzero(a, &.{whole}, .{ .ctx = undefined, .inside = R.inside })) |o| {
@@ -582,7 +582,7 @@ fn closedLoop(a: Allocator, segs: []const Segment, back: bool) Allocator.Error!O
         const next = out.items[(i + 1) % out.items.len].start();
         if (!x.end().eql(next)) try bridged.append(a, .{ .line = .{ x.end(), next } });
     }
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = bridged.items };
     return .{ .contours = cs };
 }
@@ -674,7 +674,7 @@ fn capCurve(a: Allocator, out: *std.ArrayList(Segment), e: Point, d: Point, h: f
 fn polyOutline(a: Allocator, pts: []const Point) Allocator.Error!Outline {
     const segs = try a.alloc(Segment, pts.len);
     for (segs, 0..) |*x, i| x.* = .{ .line = .{ pts[i], pts[(i + 1) % pts.len] } };
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
     return .{ .contours = cs };
 }
@@ -686,7 +686,7 @@ fn circleOutline(a: Allocator, c: Point, r: f64) Allocator.Error!Outline {
     const k = [_]Point{ .{ .x = c.x + r, .y = c.y + r }, .{ .x = c.x - r, .y = c.y + r }, .{ .x = c.x - r, .y = c.y - r }, .{ .x = c.x + r, .y = c.y - r } };
     const segs = try a.alloc(Segment, 4);
     for (segs, 0..) |*x, i| x.* = .{ .conic = .{ .p = .{ e[i], k[i], e[(i + 1) % 4] }, .w = w } };
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
     return .{ .contours = cs };
 }
@@ -917,7 +917,7 @@ fn testRect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
     segs[1] = .{ .line = .{ .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 } } };
     segs[2] = .{ .line = .{ .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } } };
     segs[3] = .{ .line = .{ .{ .x = x0, .y = y1 }, .{ .x = x0, .y = y0 } } };
-    const cs = try a.alloc(Contour, 1);
+    const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
     return .{ .contours = cs };
 }

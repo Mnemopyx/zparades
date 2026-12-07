@@ -77,9 +77,9 @@ fn toFaces(a: Allocator, faces: []const Face, edges: *std.ArrayList(Edge)) Alloc
         const ws = try a.alloc(c.os_contour, 1 + f.holes.len);
         for (ws, 0..) |*w, i| {
             const wire = if (i == 0) f.outer else f.holes[i - 1];
-            const segs = try a.alloc(c.os_segment, wire.edges.len);
-            for (wire.edges, segs) |e, *s| s.* = toSeg(e.curve);
-            try edges.appendSlice(a, wire.edges);
+            const segs = try a.alloc(c.os_segment, wire.len());
+            for (wire.segments, segs) |sg, *s| s.* = toSeg(sg);
+            for (0..wire.len()) |k| try edges.append(a, wire.edge(k));
             w.* = .{ .segs = segs.ptr, .count = segs.len };
         }
         o.* = .{ .wires = ws.ptr, .n_wires = ws.len };
@@ -116,7 +116,10 @@ fn run(_: ?*anyopaque, a: Allocator, op: topo.Op, x: []const Face, y: []const Fa
         // Joined exactly (OCCT's ends agree within its tolerance).
         for (es[1..], 1..) |*e, k| topo.setEnds(&e.curve, es[k - 1].end(), e.end());
         if (es.len > 0) topo.setEnds(&es[es.len - 1].curve, es[es.len - 1].start(), es[0].start());
-        w.* = .{ .edges = es };
+        w.* = Wire.init(a, es) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.NotJoined => unreachable,
+        };
     }
     const out = try a.alloc(Face, r.n_faces);
     for (out, 0..) |*f, fi| {
@@ -141,8 +144,8 @@ fn named(src: Edge, piece: geom.Segment) topo.Name {
 pub fn sweep(a: Allocator, profile: Face, spine: Wire) topo.Error!*c.os_solid {
     var ignored: std.ArrayList(Edge) = .empty;
     const pf = try toFaces(a, &.{profile}, &ignored);
-    const segs = try a.alloc(c.os_segment, spine.edges.len);
-    for (spine.edges, segs) |e, *s| s.* = toSeg(e.curve);
+    const segs = try a.alloc(c.os_segment, spine.len());
+    for (spine.segments, segs) |sg, *s| s.* = toSeg(sg);
     const sp: c.os_contour = .{ .segs = segs.ptr, .count = segs.len };
     var out: ?*c.os_solid = null;
     if (c.os_solid_sweep(&pf[0], &sp, &out) != c.OS_OK) return error.Failed;

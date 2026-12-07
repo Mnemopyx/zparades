@@ -876,7 +876,7 @@ pub const Sketch = struct {
     }
 
     /// Segments joined end to end into closed contours (see `profiles`).
-    pub const Chained = struct { contours: []geom.Contour, open: usize };
+    pub const Chained = struct { contours: []geom.Wire, open: usize };
 
     /// `segs` joined end to end into closed contours (pieces turned round
     /// as they need to be), and how many parts were left that close no
@@ -889,7 +889,7 @@ pub const Sketch = struct {
                 return @abs(p.x - q.x) < 1e-9 and @abs(p.y - q.y) < 1e-9;
             }
         }.f;
-        var contours: std.ArrayList(geom.Contour) = .empty;
+        var contours: std.ArrayList(geom.Wire) = .empty;
         var open: usize = 0;
         for (segs, 0..) |first, i| {
             if (used[i]) continue;

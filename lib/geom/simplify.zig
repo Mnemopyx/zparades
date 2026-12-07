@@ -21,13 +21,13 @@ const root = @import("root.zig");
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
-const Contour = root.Contour;
+const Wire = root.Wire;
 const Outline = root.Outline;
 
 /// `o` as straight segments within `tol` of it, each contour's direction
 /// kept; contours that collapse below three points are dropped.
 pub fn outline(a: Allocator, o: Outline, tol: f64) Allocator.Error!Outline {
-    var out: std.ArrayList(Contour) = .empty;
+    var out: std.ArrayList(Wire) = .empty;
     for (o.contours) |c| {
         const pts = try contour(a, c, tol);
         if (pts.len < 3) continue;
@@ -40,7 +40,7 @@ pub fn outline(a: Allocator, o: Outline, tol: f64) Allocator.Error!Outline {
 
 /// One closed contour simplified: its points, the closing one not repeated,
 /// in its own direction.
-pub fn contour(a: Allocator, c: Contour, tol: f64) Allocator.Error![]Point {
+pub fn contour(a: Allocator, c: Wire, tol: f64) Allocator.Error![]Point {
     var pts: std.ArrayList(Point) = .empty;
     // Each segment adds the points after its start, so every vertex comes
     // once: the last is the first segment's start.
@@ -179,7 +179,7 @@ fn sq(x: f64) f64 {
 
 const testing = std.testing;
 
-fn polyContour(a: Allocator, p: []const Point) !Contour {
+fn polyContour(a: Allocator, p: []const Point) !Wire {
     const segs = try a.alloc(Segment, p.len);
     for (p, 0..) |q, i| segs[i] = .{ .line = .{ q, p[(i + 1) % p.len] } };
     return .{ .segments = segs };

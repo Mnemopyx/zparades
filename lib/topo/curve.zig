@@ -584,36 +584,18 @@ pub fn cubicSplit(p: [4]Point, t: f64) [2][4]Point {
     return .{ .{ p[0], a, d, f }, .{ f, e, c, p[3] } };
 }
 
-/// A closed contour: each segment starts where the previous one ends, and
-/// the last ends exactly on the first's start.
-pub const Contour = struct {
-    segments: []const Segment,
-
-    pub fn signedArea(c: Contour) f64 {
-        var a: f64 = 0;
-        for (c.segments) |s| a += s.areaTerm();
-        return a;
-    }
-
-    pub fn bounds(c: Contour) Box {
-        var b = Box.empty;
-        for (c.segments) |s| b = b.join(s.bounds());
-        return b;
-    }
-
-    pub fn isClosed(c: Contour) bool {
-        if (c.segments.len == 0) return false;
-        for (c.segments[1..], 0..) |s, i| {
-            if (!s.start().eql(c.segments[i].end())) return false;
-        }
-        return c.segments[c.segments.len - 1].end().eql(c.segments[0].start());
-    }
-};
+/// Paths: segments joined end to end, optionally named (`wire.zig`).
+/// What used to be a contour is a closed wire.
+pub const wire = @import("wire.zig");
+pub const Wire = wire.Wire;
+pub const Name = wire.Name;
+pub const Edge = wire.Edge;
+pub const Vertex = wire.Vertex;
 
 /// A set of contours filled together under the nonzero rule: one glyph, rule
 /// or drawn mark.
 pub const Outline = struct {
-    contours: []const Contour,
+    contours: []const Wire,
 
     pub const blank: Outline = .{ .contours = &.{} };
 
@@ -633,7 +615,7 @@ pub const Outline = struct {
 
     /// A copy with every point transformed, allocated from `gpa`.
     pub fn transformed(o: Outline, gpa: std.mem.Allocator, m: Affine) !Outline {
-        const contours = try gpa.alloc(Contour, o.contours.len);
+        const contours = try gpa.alloc(Wire, o.contours.len);
         for (o.contours, contours) |src, *dst| {
             const segs = try gpa.alloc(Segment, src.segments.len);
             for (src.segments, segs) |s, *d| d.* = s.transformed(m);
@@ -657,21 +639,21 @@ test "areas of lines, quadratics and cubics are exact" {
         .{ .line = .{ pt(1, 1), pt(0, 1) } },
         .{ .line = .{ pt(0, 1), pt(0, 0) } },
     };
-    try testing.expectEqual(@as(f64, 1), (Contour{ .segments = &square }).signedArea());
+    try testing.expectEqual(@as(f64, 1), (Wire{ .segments = &square }).signedArea());
 
     // Arch over a base of 600 with control 600 high: 2/3 * 600 * 300.
     const arch_q = [_]Segment{
         .{ .line = .{ pt(50, 0), pt(650, 0) } },
         .{ .quad = .{ pt(650, 0), pt(350, 600), pt(50, 0) } },
     };
-    try testing.expectEqual(@as(f64, 120000), (Contour{ .segments = &arch_q }).signedArea());
+    try testing.expectEqual(@as(f64, 120000), (Wire{ .segments = &arch_q }).signedArea());
 
     // The same arch raised to a cubic gives the same area.
     const arch_c = [_]Segment{
         .{ .line = .{ pt(50, 0), pt(650, 0) } },
         .{ .cubic = .{ pt(650, 0), pt(450, 400), pt(250, 400), pt(50, 0) } },
     };
-    try testing.expectEqual(@as(f64, 120000), (Contour{ .segments = &arch_c }).signedArea());
+    try testing.expectEqual(@as(f64, 120000), (Wire{ .segments = &arch_c }).signedArea());
 }
 
 test "curve bounds use the curve's extremes, not its control points" {
@@ -689,7 +671,7 @@ test "arcs are exact conics: a circle's area and bounds, kept through a transfor
     var buf: [4]Segment = undefined;
     const circle = arc(pt(3, -2), 5, 0, 2 * std.math.pi, &buf);
     try testing.expectEqual(@as(usize, 4), circle.len);
-    const c: Contour = .{ .segments = circle };
+    const c: Wire = .{ .segments = circle };
     try testing.expect(c.isClosed() or @abs(circle[3].end().x - circle[0].start().x) < 1e-12);
     try testing.expectApproxEqAbs(std.math.pi * 25, c.signedArea(), 1e-9);
     const b = c.bounds();
