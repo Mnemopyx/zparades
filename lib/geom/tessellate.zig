@@ -26,7 +26,7 @@ const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
 const Wire = root.Wire;
-const Outline = root.Outline;
+const Region = root.Region;
 const Box = root.Box;
 
 pub const Error = Allocator.Error || error{
@@ -69,7 +69,7 @@ pub const Result = struct {
     /// With a margin and cut tiles: the margin's line, closing them.
     rim: []Wire = &.{},
     /// Each tile's area (with `Options.cells`).
-    cells: []Outline = &.{},
+    cells: []Region = &.{},
     /// Where each tile kept is: what a tile with content of its own (a
     /// game tile, a figure) is placed by, one in each cell.
     places: []Place = &.{},
@@ -191,7 +191,7 @@ fn placeTile(t: Tiling, o: Options, i: i64, j: i64, k: usize, buf: []Point) []Po
 /// cut to `outline` (even-odd) less the margin, as an outline: a cell's
 /// own area, named by its place in the pattern; null when none of it is
 /// in the area (or, with `whole`, not all of it).
-pub fn cellAt(a: Allocator, outline: Outline, o: Options, i: i64, j: i64, k: usize) Error!?Outline {
+pub fn cellAt(a: Allocator, outline: Region, o: Options, i: i64, j: i64, k: usize) Error!?Region {
     const t = tilingFor(o.sides) orelse return error.BadTiling;
     if (k >= t.tiles.len or !(o.spacing > 0)) return null;
     var buf: [8]Point = undefined;
@@ -207,7 +207,7 @@ pub fn cellAt(a: Allocator, outline: Outline, o: Options, i: i64, j: i64, k: usi
     if (lies == .outside or (lies == .cut and o.whole)) return null;
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = try lines(a, try a.dupe(Point, tile), false) };
-    const cell: Outline = .{ .contours = cs };
+    const cell: Region = .{ .wires = cs };
     if (lies == .whole) return cell;
     const cut = boolean.clip(a, &.{cell}, try areaOutline(a, polys)) catch return null;
     return if (cut.len > 0) cut[0] else null;
@@ -436,9 +436,9 @@ fn classify(ar: *const Area, tile: []const Point) Lies {
 }
 
 /// The polygons of `o`, flattened, each with the area on its left.
-fn flatAreas(a: Allocator, o: Outline, tol: f64) Allocator.Error![][]Point {
+fn flatAreas(a: Allocator, o: Region, tol: f64) Allocator.Error![][]Point {
     var polys: std.ArrayList([]Point) = .empty;
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         const p = try grow.flatten(a, c, tol);
         if (p.len >= 3) try polys.append(a, p);
     }
@@ -485,9 +485,9 @@ fn inset(a: Allocator, polys: []const []Point, d: f64, tol: f64) Allocator.Error
     const frame = [_]Point{ .{ .x = box.x0 - g, .y = box.y0 - g }, .{ .x = box.x1 + g, .y = box.y0 - g }, .{ .x = box.x1 + g, .y = box.y1 + g }, .{ .x = box.x0 - g, .y = box.y1 + g } };
     try cs.append(a, .{ .segments = try lines(a, &frame, false) });
     for (polys) |p| try cs.append(a, .{ .segments = try lines(a, p, true) });
-    const grown = try grow.grow(a, .{ .contours = cs.items }, d, tol);
+    const grown = try grow.grow(a, .{ .wires = cs.items }, d, tol);
     var out: std.ArrayList([]Point) = .empty;
-    for (grown.contours) |c| {
+    for (grown.wires) |c| {
         var pts = try a.alloc(Point, c.segments.len);
         for (c.segments, 0..) |sg, i| pts[i] = sg.start();
         // The frame's own loop, grown: not part of the area.
@@ -532,7 +532,7 @@ fn keyOf(p: Point, q: Point, unit: f64) Key {
 
 /// Fills `outline` (even-odd) with tiles (see the file's comment).
 /// Allocated from `a` (an arena suits).
-pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
+pub fn tessellate(a: Allocator, outline: Region, o: Options) Error!Result {
     const t = tilingFor(o.sides) orelse return error.BadTiling;
     if (!(o.spacing > 0) or !std.math.isFinite(o.spacing)) return error.BadTiling;
     var polys = try flatAreas(a, outline, o.tol);
@@ -567,7 +567,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
     // Edges by key: whether some tile holding it is cut (so it is cut too).
     var seen: std.AutoHashMapUnmanaged(Key, u32) = .empty;
     var edges: std.ArrayList(struct { p: Point, q: Point, cut: bool }) = .empty;
-    var cells: std.ArrayList(Outline) = .empty;
+    var cells: std.ArrayList(Region) = .empty;
     var places: std.ArrayList(Place) = .empty;
     // Corners of tiles kept (for nodes), by key.
     var corners_kept: std.AutoHashMapUnmanaged([2]i64, void) = .empty;
@@ -608,7 +608,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
                 if (o.cells) {
                     const cs = try a.alloc(Wire, 1);
                     cs[0] = .{ .segments = try lines(a, try a.dupe(Point, tile), false) };
-                    const cell: Outline = .{ .contours = cs };
+                    const cell: Region = .{ .wires = cs };
                     if (lies == .whole) {
                         try cells.append(a, cell);
                     } else {
@@ -692,7 +692,7 @@ pub fn tessellate(a: Allocator, outline: Outline, o: Options) Error!Result {
 
 /// The area `outline` (even-odd) brought in by `margin`, as flat
 /// polygons (curves to within `tol`): what a tessellation fills.
-pub fn areaLess(a: Allocator, outline: Outline, margin: f64, tol: f64) Allocator.Error!Outline {
+pub fn areaLess(a: Allocator, outline: Region, margin: f64, tol: f64) Allocator.Error!Region {
     var polys = try flatAreas(a, outline, tol);
     if (polys.len > 0 and margin > 0) polys = try inset(a, polys, margin, tol);
     return areaOutline(a, polys);
@@ -723,10 +723,10 @@ fn onEdge(ar: *const Area, p: Point, d: f64) bool {
     return c.hit;
 }
 
-fn areaOutline(a: Allocator, polys: []const []Point) Allocator.Error!Outline {
+fn areaOutline(a: Allocator, polys: []const []Point) Allocator.Error!Region {
     const cs = try a.alloc(Wire, polys.len);
     for (polys, cs) |p, *c| c.* = .{ .segments = try lines(a, p, false) };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 fn lerp(p: Point, q: Point, t: f64) Point {
@@ -737,11 +737,11 @@ fn lerp(p: Point, q: Point, t: f64) Point {
 
 const testing = std.testing;
 
-fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
+fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Region {
     const p = [_]Point{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } };
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = try lines(a, &p, false) };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 fn totalLength(segs: []const Segment) f64 {
@@ -772,7 +772,7 @@ test "squares in a square: edges shared once, cut or whole only" {
     // Inside lines only: x = 5, 15, 25 and y the same, 30 long each.
     try testing.expectApproxEqAbs(180, totalLength(cut.edges), 1e-6);
     var area: f64 = 0;
-    for (cut.cells) |cl| for (cl.contours) |cc| for (cc.segments) |sg| {
+    for (cut.cells) |cl| for (cl.wires) |cc| for (cc.segments) |sg| {
         area += sg.areaTerm();
     };
     try testing.expectApproxEqAbs(900, @abs(area), 1e-6);
@@ -848,7 +848,7 @@ test "a ring: tiles kept out of its hole" {
     const cs = try a.alloc(Wire, 2);
     cs[0] = .{ .segments = try a.dupe(Segment, root.arc(.{ .x = 0, .y = 0 }, 30, 0, 2 * std.math.pi, &buf1)) };
     cs[1] = .{ .segments = try a.dupe(Segment, root.arc(.{ .x = 0, .y = 0 }, 10, 0, 2 * std.math.pi, &buf2)) };
-    const r = try tessellate(a, .{ .contours = cs }, .{ .sides = 6, .spacing = 4 });
+    const r = try tessellate(a, .{ .wires = cs }, .{ .sides = 6, .spacing = 4 });
     try testing.expect(r.tiles > 100);
     for (r.edges) |sg| {
         const m = lerp(sg.line[0], sg.line[1], 0.5);

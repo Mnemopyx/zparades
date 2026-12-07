@@ -20,13 +20,13 @@ const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
 const Wire = root.Wire;
-const Outline = root.Outline;
+const Region = root.Region;
 
 /// `o` grown outward by `d` (its units), as straight segments within `tol`
 /// of the exact result, allocated from `a` (an arena suits). A distance of
 /// zero or less returns `o` itself.
-pub fn grow(a: Allocator, o: Outline, d: f64, tol: f64) Allocator.Error!Outline {
-    if (!(d > 0) or o.contours.len == 0) return o;
+pub fn grow(a: Allocator, o: Region, d: f64, tol: f64) Allocator.Error!Region {
+    if (!(d > 0) or o.wires.len == 0) return o;
     var scratch_state: std.heap.ArenaAllocator = .init(a);
     defer scratch_state.deinit();
     const s = scratch_state.allocator();
@@ -36,7 +36,7 @@ pub fn grow(a: Allocator, o: Outline, d: f64, tol: f64) Allocator.Error!Outline 
     // fonts do not agree on: TrueType winds outer contours clockwise.
     var polys: std.ArrayList([]Point) = .empty;
     var area: f64 = 0;
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         const p = try flatten(s, c, tol);
         if (p.len < 3) continue;
         area += signedArea(p);
@@ -57,7 +57,7 @@ pub fn grow(a: Allocator, o: Outline, d: f64, tol: f64) Allocator.Error!Outline 
         for (loop, 0..) |p, i| segs[i] = .{ .line = .{ p, loop[(i + 1) % loop.len] } };
         c.* = .{ .segments = segs };
     }
-    return .{ .contours = contours };
+    return .{ .wires = contours };
 }
 
 /// A contour as points within `tol` of it, the closing point not repeated.
@@ -159,9 +159,9 @@ fn square(x0: f64, y0: f64, x1: f64, y1: f64, ccw: bool) [4]Segment {
     return s;
 }
 
-fn regionArea(o: Outline) f64 {
+fn regionArea(o: Region) f64 {
     var s: f64 = 0;
-    for (o.contours) |c| s += c.signedArea();
+    for (o.wires) |c| s += c.signedArea();
     return @abs(s);
 }
 
@@ -171,7 +171,7 @@ test "a square grows by its perimeter times d, plus a disc at its corners" {
     const a = arena.allocator();
     for ([_]bool{ true, false }) |ccw| {
         const sq = square(0, 0, 10, 10, ccw);
-        const g = try grow(a, .{ .contours = &.{.{ .segments = &sq }} }, 1, 1e-4);
+        const g = try grow(a, .{ .wires = &.{.{ .segments = &sq }} }, 1, 1e-4);
         try testing.expectApproxEqAbs(100 + 40 + std.math.pi, regionArea(g), 1e-2);
         const b = g.bounds();
         try testing.expectApproxEqAbs(@as(f64, -1), b.x0, 1e-9);
@@ -186,13 +186,13 @@ test "a counter shrinks, and closes when the growth is more than half its width"
     // A 10 square with a 4 square hole, wound opposite (TrueType's way).
     const outer = square(0, 0, 10, 10, false);
     const hole = square(3, 3, 7, 7, true);
-    const o: Outline = .{ .contours = &.{ .{ .segments = &outer }, .{ .segments = &hole } } };
+    const o: Region = .{ .wires = &.{ .{ .segments = &outer }, .{ .segments = &hole } } };
     const g = try grow(a, o, 1, 1e-4);
     // Outer 140 + pi; the hole, inset by 1, is 2 by 2 with square corners.
     try testing.expectApproxEqAbs(140 + std.math.pi - 4, regionArea(g), 1e-2);
-    try testing.expectEqual(@as(usize, 2), g.contours.len);
+    try testing.expectEqual(@as(usize, 2), g.wires.len);
     const closed = try grow(a, o, 2.5, 1e-4);
-    try testing.expectEqual(@as(usize, 1), closed.contours.len);
+    try testing.expectEqual(@as(usize, 1), closed.wires.len);
     try testing.expectApproxEqAbs(15 * 15 - 25 + 25 * std.math.pi / 4.0, regionArea(closed), 5e-2);
 }
 
@@ -203,7 +203,7 @@ test "an L's inner corner stays sharp" {
     const pts = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 4, .y = 0 }, .{ .x = 4, .y = 1 }, .{ .x = 1, .y = 1 }, .{ .x = 1, .y = 4 }, .{ .x = 0, .y = 4 } };
     var segs: [6]Segment = undefined;
     for (0..6) |i| segs[i] = .{ .line = .{ pts[i], pts[(i + 1) % 6] } };
-    const g = try grow(a, .{ .contours = &.{.{ .segments = &segs }} }, 0.5, 1e-4);
+    const g = try grow(a, .{ .wires = &.{.{ .segments = &segs }} }, 0.5, 1e-4);
     // 7 + perimeter 16 * 0.5 + five convex quarter discs, less the 0.5
     // square where the inner corner's two edges' strips overlap.
     const expect = 7 + 8 + 5 * std.math.pi * 0.25 / 4.0 - 0.25;
@@ -219,7 +219,7 @@ test "straight runs and hairline turns the wrong way make no arc" {
     const pts = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 5, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 5, .y = 10 - 1e-11 }, .{ .x = 0, .y = 10 } };
     var segs: [6]Segment = undefined;
     for (0..6) |i| segs[i] = .{ .line = .{ pts[i], pts[(i + 1) % 6] } };
-    const g = try grow(a, .{ .contours = &.{.{ .segments = &segs }} }, 1, 1e-4);
+    const g = try grow(a, .{ .wires = &.{.{ .segments = &segs }} }, 1, 1e-4);
     try testing.expectApproxEqAbs(140 + std.math.pi, regionArea(g), 1e-2);
 }
 
@@ -238,8 +238,8 @@ test "a thin S grows back whole: offsets crossing near a curve's top still join"
     while (it.next()) |xs| try pts.append(a, .{ .x = try std.fmt.parseFloat(f64, xs), .y = try std.fmt.parseFloat(f64, it.next().?) });
     const segs = try a.alloc(Segment, pts.items.len);
     for (pts.items, 0..) |p, i| segs[i] = .{ .line = .{ p, pts.items[(i + 1) % pts.items.len] } };
-    const g = try grow(a, .{ .contours = &.{.{ .segments = segs }} }, 0.11, 0.005);
-    try testing.expectEqual(@as(usize, 1), g.contours.len);
+    const g = try grow(a, .{ .wires = &.{.{ .segments = segs }} }, 0.11, 0.005);
+    try testing.expectEqual(@as(usize, 1), g.wires.len);
     // The S's own area was 1.5527 mm²; opened, it loses only its corners.
     try testing.expectApproxEqAbs(1.540, regionArea(g), 0.002);
 }

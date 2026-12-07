@@ -92,12 +92,12 @@ pub const Face = struct {
         return s;
     }
 
-    /// Its wires as `geom` contours (outer first).
-    pub fn outline(f: Face, a: Allocator) Allocator.Error!geom.Outline {
+    /// Its wires as one region (outer first).
+    pub fn region(f: Face, a: Allocator) Allocator.Error!geom.Region {
         const cs = try a.alloc(geom.Wire, 1 + f.holes.len);
         cs[0] = f.outer;
         @memcpy(cs[1..], f.holes);
-        return .{ .contours = cs };
+        return .{ .wires = cs };
     }
 
     /// Every edge, outer wire first.
@@ -142,15 +142,15 @@ pub fn roundRect(a: Allocator, cx: f64, cy: f64, w: f64, h: f64, r_in: f64, key:
     };
 }
 
-/// Faces as one `geom` outline (every wire a contour; filled even-odd
+/// Faces as one region (every wire of every face; filled even-odd
 /// while the faces do not overlap).
-pub fn outlineOf(a: Allocator, faces: []const Face) Allocator.Error!geom.Outline {
+pub fn regionOf(a: Allocator, faces: []const Face) Allocator.Error!geom.Region {
     var cs: std.ArrayList(geom.Wire) = .empty;
     for (faces) |f| {
-        const o = try f.outline(a);
-        try cs.appendSlice(a, o.contours);
+        const o = try f.region(a);
+        try cs.appendSlice(a, o.wires);
     }
-    return .{ .contours = try cs.toOwnedSlice(a) };
+    return .{ .wires = try cs.toOwnedSlice(a) };
 }
 
 /// Closed wires sorted into faces: a counter-clockwise wire is an outer,
@@ -173,7 +173,7 @@ pub fn facesOf(a: Allocator, wires: []const Wire) Error![]Face {
             const o = wires[oi];
             const ar = o.signedArea();
             if (ar >= best_area) continue;
-            if (geom.boolean.contains(.{ .contours = &.{o} }, p)) {
+            if (geom.boolean.contains(.{ .wires = &.{o} }, p)) {
                 best = k;
                 best_area = ar;
             }
@@ -248,7 +248,7 @@ pub fn facesEvenOdd(a: Allocator, wires: []const Wire) Error![]Face {
         const p = w.inner();
         var depth: usize = 0;
         for (wires, 0..) |o, j| {
-            if (i != j and geom.boolean.contains(.{ .contours = &.{o} }, p)) depth += 1;
+            if (i != j and geom.boolean.contains(.{ .wires = &.{o} }, p)) depth += 1;
         }
         const ccw = w.signedArea() > 0;
         turned[i] = if ((depth % 2 == 0) != ccw) try w.reversed(a) else w;

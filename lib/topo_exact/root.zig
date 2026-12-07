@@ -18,8 +18,8 @@ pub const backend: root.Backend = .{ .run = run };
 
 fn run(_: ?*anyopaque, a: Allocator, op: Op, x: []const Face, y: []const Face) Error![]Face {
     // Both operands as outlines; their wires' names go through the boolean.
-    const ox = try root.outlineOf(a, x);
-    const oy = try root.outlineOf(a, y);
+    const ox = try root.regionOf(a, x);
+    const oy = try root.regionOf(a, y);
     const R = struct {
         fn fuse(_: *const anyopaque, in: []const bool) bool {
             return in[0] or in[1];
@@ -40,7 +40,7 @@ fn run(_: ?*anyopaque, a: Allocator, op: Op, x: []const Face, y: []const Face) E
         error.OutOfMemory => error.OutOfMemory,
         error.Unjoined => error.Failed,
     };
-    return root.facesOf(a, out.contours);
+    return root.facesOf(a, out.wires);
 }
 
 test {

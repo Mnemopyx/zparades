@@ -1203,7 +1203,7 @@ test "a polar grid's rings and borders as curves: pieces, cells, a point held on
     var cell_segs: std.ArrayList(geom.Segment) = .empty;
     for (cell) |cf| try pieces.appendSegments(&s, a, (try pieces.attach(&s, a, cf, true)).?, &cell_segs);
     const ch = try Sketch.chain(a, cell_segs.items);
-    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(1, ch.wires.len);
     try testing.expectEqual(0, ch.open);
     // A segment across the last ring: the crossing held on that ring.
     const seg = try s.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 20, .y = 20 }, true);

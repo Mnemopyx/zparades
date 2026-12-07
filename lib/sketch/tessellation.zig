@@ -52,14 +52,14 @@ pub fn add(s: *Sketch, a: Allocator, outline: []const pieces.Piece, c: Point, si
 
 /// The area tessellation `t` fills now, as closed contours (null when its
 /// path no longer closes: a curve of it removed, say).
-pub fn area(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error!?geom.Outline {
+pub fn area(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error!?geom.Region {
     if (t.outline >= s.tilings.items.len) return null;
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (s.tilings.items[t.outline].pieces.items) |p| try pieces.appendSegments(s, a, p, &segs);
     if (segs.items.len == 0) return null;
     const ch = try Sketch.chain(a, segs.items);
-    if (ch.contours.len == 0 or ch.open > 0) return null;
-    return .{ .contours = ch.contours };
+    if (ch.wires.len == 0 or ch.open > 0) return null;
+    return .{ .wires = ch.wires };
 }
 
 /// Its options for `geom.tessellate`, from the sketch's values.
@@ -94,9 +94,9 @@ var cache_lock: Lock = .{};
 var cache: [16]?Entry = @splat(null);
 var cache_next: usize = 0;
 
-fn hashOf(ar: geom.Outline, o: tess.Options) u64 {
+fn hashOf(ar: geom.Region, o: tess.Options) u64 {
     var h = std.hash.Wyhash.init(0x7e55);
-    for (ar.contours) |c| h.update(std.mem.sliceAsBytes(c.segments));
+    for (ar.wires) |c| h.update(std.mem.sliceAsBytes(c.segments));
     h.update(std.mem.asBytes(&o));
     return h.final();
 }
@@ -140,7 +140,7 @@ pub fn nodes(s: *const Sketch, a: Allocator, t: Tessellation) Allocator.Error![]
 
 /// The area of cell (i, j, k) of tessellation `t` now (gap taken off, cut
 /// to its area), from `a`; null when it has no such cell.
-pub fn cell(s: *const Sketch, a: Allocator, t: Tessellation, i: i64, j: i64, k: u8) Allocator.Error!?geom.Outline {
+pub fn cell(s: *const Sketch, a: Allocator, t: Tessellation, i: i64, j: i64, k: u8) Allocator.Error!?geom.Region {
     const ar = (try area(s, a, t)) orelse return null;
     return tess.cellAt(a, ar, options(s, t), i, j, k) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,

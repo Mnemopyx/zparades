@@ -22,20 +22,20 @@ const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
 const Wire = root.Wire;
-const Outline = root.Outline;
+const Region = root.Region;
 
 /// `o` as straight segments within `tol` of it, each contour's direction
 /// kept; contours that collapse below three points are dropped.
-pub fn outline(a: Allocator, o: Outline, tol: f64) Allocator.Error!Outline {
+pub fn outline(a: Allocator, o: Region, tol: f64) Allocator.Error!Region {
     var out: std.ArrayList(Wire) = .empty;
-    for (o.contours) |c| {
+    for (o.wires) |c| {
         const pts = try contour(a, c, tol);
         if (pts.len < 3) continue;
         const segs = try a.alloc(Segment, pts.len);
         for (pts, 0..) |p, i| segs[i] = .{ .line = .{ p, pts[(i + 1) % pts.len] } };
         try out.append(a, .{ .segments = segs });
     }
-    return .{ .contours = out.items };
+    return .{ .wires = out.items };
 }
 
 /// One closed contour simplified: its points, the closing one not repeated,
@@ -204,9 +204,9 @@ test "a bar thinner than the tolerance is kept, not lost" {
     defer arena.deinit();
     const a = arena.allocator();
     const bar = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 0.6, .y = 0 }, .{ .x = 0.6, .y = 0.07 }, .{ .x = 0, .y = 0.07 } };
-    const s = try outline(a, .{ .contours = &.{try polyContour(a, &bar)} }, 0.05);
-    try testing.expectEqual(1, s.contours.len);
-    try testing.expectEqual(4, s.contours[0].segments.len);
+    const s = try outline(a, .{ .wires = &.{try polyContour(a, &bar)} }, 0.05);
+    try testing.expectEqual(1, s.wires.len);
+    try testing.expectEqual(4, s.wires[0].segments.len);
 }
 
 test "a contour and its reverse, from different starts, give the same points" {

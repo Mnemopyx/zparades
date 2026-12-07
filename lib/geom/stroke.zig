@@ -28,7 +28,7 @@ const arclength = root.arclength;
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
-const Outline = root.Outline;
+const Region = root.Region;
 const Wire = root.Wire;
 const Segment = root.Segment;
 const Conic = root.Conic;
@@ -129,20 +129,20 @@ test "dashes: a 10 mm line in 2 on, 1 off is four dashes and a short one" {
 
 /// The stroke of `lines` in `style` as an outline of simple loops (outer
 /// counter-clockwise, holes clockwise), round parts within `tol`.
-pub fn stroke(a: Allocator, lines: []const Polyline, style: Style, tol: f64) Allocator.Error!Outline {
-    if (!(style.width > 0)) return Outline.blank;
+pub fn stroke(a: Allocator, lines: []const Polyline, style: Style, tol: f64) Allocator.Error!Region {
+    if (!(style.width > 0)) return Region.blank;
     var scratch: std.heap.ArenaAllocator = .init(a);
     defer scratch.deinit();
     const s = scratch.allocator();
     var polys: std.ArrayList([]const Point) = .empty;
     for (lines) |l| try pieces(s, &polys, l, style, tol);
-    if (polys.items.len == 0) return Outline.blank;
+    if (polys.items.len == 0) return Region.blank;
     const region = try fill.nonzero(s, polys.items, tol * 1e-3);
     return loopsOutline(a, region.loops);
 }
 
 /// Loops of points as an outline of line segments.
-pub fn loopsOutline(a: Allocator, loops: []const []const Point) Allocator.Error!Outline {
+pub fn loopsOutline(a: Allocator, loops: []const []const Point) Allocator.Error!Region {
     var contours: std.ArrayList(Wire) = .empty;
     for (loops) |loop| {
         if (loop.len < 3) continue;
@@ -150,7 +150,7 @@ pub fn loopsOutline(a: Allocator, loops: []const []const Point) Allocator.Error!
         for (segs, 0..) |*sg, i| sg.* = .{ .line = .{ loop[i], loop[(i + 1) % loop.len] } };
         try contours.append(a, .{ .segments = segs });
     }
-    return .{ .contours = contours.items };
+    return .{ .wires = contours.items };
 }
 
 /// The stroke's pieces for one polyline, each counter-clockwise.
@@ -282,9 +282,9 @@ fn ccw(a: Allocator, pts: []const Point) Allocator.Error![]const Point {
     return out;
 }
 
-fn area(o: Outline) f64 {
+fn area(o: Region) f64 {
     var s: f64 = 0;
-    for (o.contours) |c| s += c.signedArea();
+    for (o.wires) |c| s += c.signedArea();
     return s;
 }
 
@@ -329,7 +329,7 @@ test "a closed square stroked is a frame with a hole" {
     const a = arena.allocator();
     const sq: []const Polyline = &.{.{ .pts = &.{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } }, .closed = true }};
     const o = try stroke(a, sq, .{ .width = 2 }, 1e-3);
-    try std.testing.expectEqual(2, o.contours.len);
+    try std.testing.expectEqual(2, o.wires.len);
     try std.testing.expectApproxEqAbs(12 * 12 - 8 * 8, area(o), 1e-9);
 }
 
@@ -347,18 +347,18 @@ pub const Path = struct {
 /// curve bending tighter than the half width on its inner side, or pieces
 /// the booleans cannot join), the paths are flattened and stroked as
 /// polylines instead.
-pub fn strokePaths(a: Allocator, paths: []const Path, style: Style, tol: f64) Allocator.Error!Outline {
-    if (!(style.width > 0)) return Outline.blank;
+pub fn strokePaths(a: Allocator, paths: []const Path, style: Style, tol: f64) Allocator.Error!Region {
+    if (!(style.width > 0)) return Region.blank;
     var scratch: std.heap.ArenaAllocator = .init(a);
     defer scratch.deinit();
     const s = scratch.allocator();
-    var parts: std.ArrayList(Outline) = .empty;
+    var parts: std.ArrayList(Region) = .empty;
     const exact = blk: {
         for (paths) |pth| if (!try pathParts(s, &parts, pth, style, tol)) break :blk false;
         break :blk true;
     };
     if (exact) {
-        if (parts.items.len == 0) return Outline.blank;
+        if (parts.items.len == 0) return Region.blank;
         const R = struct {
             fn inside(_: *const anyopaque, in: []const bool) bool {
                 for (in) |x| if (x) return true;
@@ -367,8 +367,8 @@ pub fn strokePaths(a: Allocator, paths: []const Path, style: Style, tol: f64) Al
         };
         // All the paths' contours one outline, filled nonzero.
         var cs: std.ArrayList(Wire) = .empty;
-        for (parts.items) |o| try cs.appendSlice(s, o.contours);
-        const whole: Outline = .{ .contours = cs.items };
+        for (parts.items) |o| try cs.appendSlice(s, o.wires);
+        const whole: Region = .{ .wires = cs.items };
         if (boolean.combineNonzero(a, &.{whole}, .{ .ctx = undefined, .inside = R.inside })) |o| {
             return o;
         } else |err| switch (err) {
@@ -502,7 +502,7 @@ fn leftOf(d: Point) Point {
 /// inner side through the corner, caps across the ends; an open path one
 /// contour, a closed one two (its sides). False when the curve-exact way
 /// does not take it.
-fn pathParts(a: Allocator, out: *std.ArrayList(Outline), pth: Path, style: Style, tol: f64) Allocator.Error!bool {
+fn pathParts(a: Allocator, out: *std.ArrayList(Region), pth: Path, style: Style, tol: f64) Allocator.Error!bool {
     const h = style.width / 2;
     const eps = tol * 1e-3;
     var segs: std.ArrayList(Segment) = .empty;
@@ -567,7 +567,7 @@ fn pathParts(a: Allocator, out: *std.ArrayList(Outline), pth: Path, style: Style
 
 /// `segs` (each meant to start where the last ended) as one closed
 /// contour, gaps bridged by lines; `back`: travelled the other way.
-fn closedLoop(a: Allocator, segs: []const Segment, back: bool) Allocator.Error!Outline {
+fn closedLoop(a: Allocator, segs: []const Segment, back: bool) Allocator.Error!Region {
     var out: std.ArrayList(Segment) = .empty;
     if (back) {
         var i = segs.len;
@@ -584,7 +584,7 @@ fn closedLoop(a: Allocator, segs: []const Segment, back: bool) Allocator.Error!O
     }
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = bridged.items };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// The side `side` (1 left, -1 right) of the corner at `v` (travel `d0` in,
@@ -671,16 +671,16 @@ fn capCurve(a: Allocator, out: *std.ArrayList(Segment), e: Point, d: Point, h: f
 }
 
 /// A closed polygon as an outline of lines.
-fn polyOutline(a: Allocator, pts: []const Point) Allocator.Error!Outline {
+fn polyOutline(a: Allocator, pts: []const Point) Allocator.Error!Region {
     const segs = try a.alloc(Segment, pts.len);
     for (segs, 0..) |*x, i| x.* = .{ .line = .{ pts[i], pts[(i + 1) % pts.len] } };
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// A circle as four quarter arcs (exact conics), counter-clockwise.
-fn circleOutline(a: Allocator, c: Point, r: f64) Allocator.Error!Outline {
+fn circleOutline(a: Allocator, c: Point, r: f64) Allocator.Error!Region {
     const w = std.math.sqrt1_2;
     const e = [_]Point{ .{ .x = c.x + r, .y = c.y }, .{ .x = c.x, .y = c.y + r }, .{ .x = c.x - r, .y = c.y }, .{ .x = c.x, .y = c.y - r } };
     const k = [_]Point{ .{ .x = c.x + r, .y = c.y + r }, .{ .x = c.x - r, .y = c.y + r }, .{ .x = c.x - r, .y = c.y - r }, .{ .x = c.x + r, .y = c.y - r } };
@@ -688,7 +688,7 @@ fn circleOutline(a: Allocator, c: Point, r: f64) Allocator.Error!Outline {
     for (segs, 0..) |*x, i| x.* = .{ .conic = .{ .p = .{ e[i], k[i], e[(i + 1) % 4] }, .w = w } };
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 /// Segment `sg`'s sides a half width `h` left and right, forward: false
@@ -870,9 +870,9 @@ test "curves kept: a circle stroked is two circles of arcs, its area exact" {
     defer arena.deinit();
     const a = arena.allocator();
     const ring = try circleOutline(a, .{ .x = 0, .y = 0 }, 10);
-    const o = try strokePaths(a, &.{.{ .segments = ring.contours[0].segments, .closed = true }}, .{ .width = 2 }, 0.002);
-    try std.testing.expectEqual(2, o.contours.len);
-    for (o.contours) |c| for (c.segments) |x| try std.testing.expect(x == .conic);
+    const o = try strokePaths(a, &.{.{ .segments = ring.wires[0].segments, .closed = true }}, .{ .width = 2 }, 0.002);
+    try std.testing.expectEqual(2, o.wires.len);
+    for (o.wires) |c| for (c.segments) |x| try std.testing.expect(x == .conic);
     try std.testing.expectApproxEqAbs(std.math.pi * (11 * 11 - 9 * 9), @abs(area(o)), 1e-9);
 }
 
@@ -882,10 +882,10 @@ test "curves kept: a Bézier's stroke is cubics within the tolerance, lines exac
     const a = arena.allocator();
     const s: Segment = .{ .cubic = .{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 20 }, .{ .x = 20, .y = -20 }, .{ .x = 30, .y = 0 } } };
     const o = try strokePaths(a, &.{.{ .segments = &.{ s, .{ .line = .{ .{ .x = 30, .y = 0 }, .{ .x = 40, .y = 0 } } } } }}, .{ .width = 1, .join = .round, .cap = .round }, 0.002);
-    try std.testing.expectEqual(1, o.contours.len);
+    try std.testing.expectEqual(1, o.wires.len);
     var cubics: usize = 0;
     var lines_: usize = 0;
-    for (o.contours[0].segments) |x| switch (x) {
+    for (o.wires[0].segments) |x| switch (x) {
         .cubic => cubics += 1,
         .line => lines_ += 1,
         else => {},
@@ -895,7 +895,7 @@ test "curves kept: a Bézier's stroke is cubics within the tolerance, lines exac
     // Every point of the outline is a half width from the path (within the
     // tolerance): sampled along it.
     const ref = try flattenSegs(a, &.{ s, .{ .line = .{ .{ .x = 30, .y = 0 }, .{ .x = 40, .y = 0 } } } }, 1e-4);
-    for (o.contours[0].segments) |x| for (0..9) |i| {
+    for (o.wires[0].segments) |x| for (0..9) |i| {
         const p = x.at(@as(f64, @floatFromInt(i)) / 8);
         var best: f64 = 1e9;
         for (ref[0 .. ref.len - 1], ref[1..]) |q0, q1| best = @min(best, segDist(p, q0, q1));
@@ -911,7 +911,7 @@ fn segDist(p: Point, a0: Point, a1: Point) f64 {
     return std.math.hypot(p.x - (a0.x + dx * t), p.y - (a0.y + dy * t));
 }
 
-fn testRect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
+fn testRect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Region {
     const segs = try a.alloc(Segment, 4);
     segs[0] = .{ .line = .{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 } } };
     segs[1] = .{ .line = .{ .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 } } };
@@ -919,7 +919,7 @@ fn testRect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
     segs[3] = .{ .line = .{ .{ .x = x0, .y = y1 }, .{ .x = x0, .y = y0 } } };
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 // Moved from boolean.zig with it into the topology library: it strokes.
@@ -942,7 +942,7 @@ test "lines shorter than the joining tolerance are merged: a dashed ring's fine 
     try dashed(a, .{ .pts = pts.items, .closed = true }, &.{ 1.2, 1.2 }, 0, &lines);
     const ink = try stroke(a, lines.items, .{ .width = 0.4, .cap = .round, .join = .round }, 0.002);
     var short: usize = 0;
-    for (ink.contours) |c| for (c.segments) |sg| {
+    for (ink.wires) |c| for (c.segments) |sg| {
         if (@abs(sg.start().x - sg.end().x) + @abs(sg.start().y - sg.end().y) <= 1e-4) short += 1;
     };
     try std.testing.expect(short > 100);

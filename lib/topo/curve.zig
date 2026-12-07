@@ -162,9 +162,9 @@ pub const Transform = struct {
 };
 
 /// The bounds of `o` mapped by `m`, exactly (each segment's own).
-pub fn mappedBounds(o: Outline, m: Affine) Box {
+pub fn mappedBounds(o: Region, m: Affine) Box {
     var b: Box = .empty;
-    for (o.contours) |c| for (c.segments) |sg| {
+    for (o.wires) |c| for (c.segments) |sg| {
         b = b.join(sg.transformed(m).bounds());
     };
     return b;
@@ -592,36 +592,46 @@ pub const Name = wire.Name;
 pub const Edge = wire.Edge;
 pub const Vertex = wire.Vertex;
 
-/// A set of contours filled together under the nonzero rule: one glyph, rule
-/// or drawn mark.
-pub const Outline = struct {
-    contours: []const Wire,
+/// How closed wires fill the plane: by winding (nonzero: a point is in
+/// when the wires round it do not cancel out) or by crossings (even-odd).
+pub const FillRule = enum { nonzero, evenodd };
 
-    pub const blank: Outline = .{ .contours = &.{} };
+/// Closed wires filled together under a fill rule: one glyph, rule, drawn
+/// mark or face set (what was an outline before 2026-12-07). Outer
+/// boundaries run counter-clockwise and holes clockwise wherever Graven
+/// makes one, so both rules agree while wires do not overlap; `fill` says
+/// which is meant where they do. The booleans read their inputs as their
+/// function says (`boolean.combine` even-odd, `combineNonzero` nonzero),
+/// and their results satisfy both.
+pub const Region = struct {
+    wires: []const Wire,
+    fill: FillRule = .nonzero,
+
+    pub const blank: Region = .{ .wires = &.{} };
 
     /// The signed area under the nonzero rule, valid while contours do not
     /// overlap (holes wound opposite to their outer contour).
-    pub fn signedArea(o: Outline) f64 {
+    pub fn signedArea(o: Region) f64 {
         var a: f64 = 0;
-        for (o.contours) |c| a += c.signedArea();
+        for (o.wires) |c| a += c.signedArea();
         return a;
     }
 
-    pub fn bounds(o: Outline) Box {
+    pub fn bounds(o: Region) Box {
         var b = Box.empty;
-        for (o.contours) |c| b = b.join(c.bounds());
+        for (o.wires) |c| b = b.join(c.bounds());
         return b;
     }
 
     /// A copy with every point transformed, allocated from `gpa`.
-    pub fn transformed(o: Outline, gpa: std.mem.Allocator, m: Affine) !Outline {
-        const contours = try gpa.alloc(Wire, o.contours.len);
-        for (o.contours, contours) |src, *dst| {
+    pub fn transformed(o: Region, gpa: std.mem.Allocator, m: Affine) !Region {
+        const contours = try gpa.alloc(Wire, o.wires.len);
+        for (o.wires, contours) |src, *dst| {
             const segs = try gpa.alloc(Segment, src.segments.len);
             for (src.segments, segs) |s, *d| d.* = s.transformed(m);
-            dst.* = .{ .segments = segs };
+            dst.* = .{ .segments = segs, .names = src.names };
         }
-        return .{ .contours = contours };
+        return .{ .wires = contours, .fill = o.fill };
     }
 };
 

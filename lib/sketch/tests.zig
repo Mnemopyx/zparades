@@ -346,13 +346,13 @@ test "output joins into closed profiles; a parameter switches construction geome
     try s.setParam(al, "homing", "0");
     try s.setPhysicalWhen(al, bump, "homing");
     var p = try s.profiles(al);
-    try testing.expectEqual(@as(usize, 2), p.contours.len);
+    try testing.expectEqual(@as(usize, 2), p.wires.len);
     try testing.expectEqual(@as(usize, 1), p.open);
-    for (p.contours) |c| try testing.expect(c.isClosed());
-    try testing.expectApproxEqAbs(@as(f64, 50), @abs(p.contours[0].signedArea()), 1e-9);
+    for (p.wires) |c| try testing.expect(c.isClosed());
+    try testing.expectApproxEqAbs(@as(f64, 50), @abs(p.wires[0].signedArea()), 1e-9);
     try s.setParam(al, "homing", "1");
     p = try s.profiles(al);
-    try testing.expectEqual(@as(usize, 3), p.contours.len);
+    try testing.expectEqual(@as(usize, 3), p.wires.len);
     try testing.expectError(error.WrongKind, s.setPhysicalWhen(al, try s.addLine(al, pt(0, 0), 0), "homing"));
 }
 
@@ -598,7 +598,7 @@ test "external geometry: fixed polylines whose near ends meet close into one pro
     const an = try s.analyse(al, al);
     try testing.expect(an.fully_constrained);
     const prof = try s.profiles(al);
-    try testing.expectEqual(1, prof.contours.len);
+    try testing.expectEqual(1, prof.wires.len);
     try testing.expectEqual(0, prof.open);
 }
 

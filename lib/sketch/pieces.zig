@@ -1095,7 +1095,7 @@ pub fn encloses(s: *const Sketch, a: Allocator, found: []const Found) Allocator.
     for (found) |f| try foundSegments(s, a, f, &segs);
     if (segs.items.len == 0) return false;
     const ch = try Sketch.chain(a, segs.items);
-    return ch.contours.len > 0 and ch.open == 0;
+    return ch.wires.len > 0 and ch.open == 0;
 }
 
 /// The chain through curve `g` (a double-click's, the owner, 2026-12-01):
@@ -1456,7 +1456,7 @@ test "pieces: two circles' lens" {
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (loop) |f| try foundSegments(&s, a, f, &segs);
     const ch = try Sketch.chain(a, segs.items);
-    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(1, ch.wires.len);
     try testing.expectEqual(0, ch.open);
     _ = c1;
     _ = c2;
@@ -1510,7 +1510,7 @@ test "pieces: an ellipse cut by a segment and a circle, and the area they share"
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (loop) |f| try foundSegments(&s, a, f, &segs);
     const ch = try Sketch.chain(a, segs.items);
-    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(1, ch.wires.len);
     try testing.expectEqual(0, ch.open);
 }
 
@@ -1630,7 +1630,7 @@ test "pieces: a Bézier curve cut by a segment, the area under it, a point held 
     var segs: std.ArrayList(geom.Segment) = .empty;
     for (loop) |f| try foundSegments(&s, a, f, &segs);
     const ch = try Sketch.chain(a, segs.items);
-    try testing.expectEqual(1, ch.contours.len);
+    try testing.expectEqual(1, ch.wires.len);
     try testing.expectEqual(0, ch.open);
     // A point held on it stays on it as a handle moves.
     const p = try s.addPoint(a, .{ .x = 15, .y = 15 }, false);

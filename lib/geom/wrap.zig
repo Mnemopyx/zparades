@@ -16,7 +16,7 @@ const root = @import("root.zig");
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
-const Outline = root.Outline;
+const Region = root.Region;
 
 /// The convex hull of `pts`, counter-clockwise, without repeated or
 /// collinear points.
@@ -57,9 +57,9 @@ pub fn hull(a: Allocator, pts: []const Point) Allocator.Error![]Point {
 /// The wrap round `pts`: at least `margin` from each, bending no more
 /// sharply than `radius` (both > 0 for a curve; 0 gives the hull itself
 /// grown by nothing). One counter-clockwise contour of lines and arcs.
-pub fn wrap(a: Allocator, pts: []const Point, margin: f64, radius: f64) Allocator.Error!Outline {
+pub fn wrap(a: Allocator, pts: []const Point, margin: f64, radius: f64) Allocator.Error!Region {
     const h = try hull(a, pts);
-    if (h.len == 0) return Outline.blank;
+    if (h.len == 0) return Region.blank;
     const m = @max(margin, 0);
     const r = @max(radius, m);
     // The discs' centres: the corners, moved in where the radius is more
@@ -98,7 +98,7 @@ pub fn wrap(a: Allocator, pts: []const Point, margin: f64, radius: f64) Allocato
     var segs: std.ArrayList(Segment) = .empty;
     var buf: [4]Segment = undefined;
     if (centres.len == 1 or r == 0 and centres.len < 3) {
-        if (r == 0) return Outline.blank;
+        if (r == 0) return Region.blank;
         try segs.appendSlice(a, root.arc(centres[0], r, 0, 2 * std.math.pi, &buf));
         return one(a, segs.items);
     }
@@ -125,10 +125,10 @@ pub fn wrap(a: Allocator, pts: []const Point, margin: f64, radius: f64) Allocato
     return one(a, segs.items);
 }
 
-fn one(a: Allocator, segs: []const Segment) Allocator.Error!Outline {
+fn one(a: Allocator, segs: []const Segment) Allocator.Error!Region {
     const contours = try a.alloc(root.Wire, 1);
     contours[0] = .{ .segments = segs };
-    return .{ .contours = contours };
+    return .{ .wires = contours };
 }
 
 fn dist(p: Point, q: Point) f64 {
@@ -154,7 +154,7 @@ test "a square's wrap with the radius the margin is the square grown, its corner
     try std.testing.expectApproxEqAbs(-1, b.x0, 1e-9);
     try std.testing.expectApproxEqAbs(11, b.y1, 1e-9);
     // 12 × 12 less the four corners' squares outside their quarter discs.
-    try std.testing.expectApproxEqAbs(144 - 4 + std.math.pi, @abs(o.contours[0].signedArea()), 1e-6);
+    try std.testing.expectApproxEqAbs(144 - 4 + std.math.pi, @abs(o.wires[0].signedArea()), 1e-6);
 }
 
 test "a larger radius keeps the margin and rounds the corners at the radius" {
@@ -166,7 +166,7 @@ test "a larger radius keeps the margin and rounds the corners at the radius" {
     // Every corner of the square at least the margin inside.
     for (sq) |p| {
         var best: f64 = std.math.inf(f64);
-        for (o.contours[0].segments) |s| for (0..65) |i| {
+        for (o.wires[0].segments) |s| for (0..65) |i| {
             const q = s.at(@as(f64, @floatFromInt(i)) / 64);
             best = @min(best, dist(p, q));
         };

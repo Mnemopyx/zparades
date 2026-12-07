@@ -18,7 +18,7 @@ const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
 const Wire = root.Wire;
-const Outline = root.Outline;
+const Region = root.Region;
 const Box = root.Box;
 const Name = root.Name;
 
@@ -443,7 +443,7 @@ pub const Rule = struct {
 /// Whether `p` lies inside `o` (even-odd), exactly: crossings of the ray
 /// right from `p` with the curves, a ray through a vertex moved off it by
 /// a hair first.
-pub fn contains(o: Outline, p0: Point) bool {
+pub fn contains(o: Region, p0: Point) bool {
     const b = o.bounds();
     if (b.isEmpty()) return false;
     const scale = @max(1.0, @max(b.width(), b.height()));
@@ -452,14 +452,14 @@ pub fn contains(o: Outline, p0: Point) bool {
     while (tries < 8) : (tries += 1) {
         const eps = 1e-12 * scale;
         const clear = scan: {
-            for (o.contours) |c| for (c.segments) |s| if (@abs(s.start().y - p.y) <= eps) break :scan false;
+            for (o.wires) |c| for (c.segments) |s| if (@abs(s.start().y - p.y) <= eps) break :scan false;
             break :scan true;
         };
         if (clear) break;
         p.y += 7.3e-12 * scale;
     }
     var inside = false;
-    for (o.contours) |c| for (c.segments) |s| {
+    for (o.wires) |c| for (c.segments) |s| {
         const sb = s.bounds();
         if (p.y < sb.y0 or p.y > sb.y1 or sb.x1 <= p.x) continue;
         var roots: [3]f64 = undefined;
@@ -482,8 +482,8 @@ fn reaches(s: Segment, t0: f64, t1: f64, b: Box, depth: usize) bool {
 }
 
 /// Whether the boundary of `o` comes into box `b`.
-pub fn touches(o: Outline, b: Box) bool {
-    for (o.contours) |c| for (c.segments) |s| if (reaches(s, 0, 1, b, 0)) return true;
+pub fn touches(o: Region, b: Box) bool {
+    for (o.wires) |c| for (c.segments) |s| if (reaches(s, 0, 1, b, 0)) return true;
     return false;
 }
 
@@ -493,35 +493,35 @@ pub fn touches(o: Outline, b: Box) bool {
 /// within is unchanged to the last bit; one crossing it is cut exactly.
 /// The one clip step for whatever must stay within an outline (a panel's
 /// content for manufacture). Allocated from `a`.
-pub fn clip(a: Allocator, pieces: []const Outline, bound: Outline) Error![]const Outline {
-    var out: std.ArrayList(Outline) = .empty;
+pub fn clip(a: Allocator, pieces: []const Region, bound: Region) Error![]const Region {
+    var out: std.ArrayList(Region) = .empty;
     const R = struct {
         fn inside(_: *const anyopaque, in: []const bool) bool {
             return in[0] and in[1];
         }
     };
     for (pieces) |pc| {
-        if (pc.contours.len == 0) continue;
+        if (pc.wires.len == 0) continue;
         const pb = pc.bounds();
         const crosses = touches(bound, pb);
         if (!crosses) {
             // Clear of the edge: wholly on one side of it, so any of its
             // points says which.
-            const first = for (pc.contours) |c| {
+            const first = for (pc.wires) |c| {
                 if (c.segments.len > 0) break c.segments[0].start();
             } else continue;
             if (contains(bound, first)) try out.append(a, pc);
             continue;
         }
         const r = try combine(a, &.{ pc, bound }, .{ .ctx = undefined, .inside = R.inside });
-        if (r.contours.len > 0) try out.append(a, r);
+        if (r.wires.len > 0) try out.append(a, r);
     }
     return out.toOwnedSlice(a);
 }
 
 /// The area `x` and `y` share (each filled even-odd), mm²: zero when they
 /// only touch. Clear boxes are not cut.
-pub fn overlapArea(a: Allocator, x: Outline, y: Outline) Error!f64 {
+pub fn overlapArea(a: Allocator, x: Region, y: Region) Error!f64 {
     const bx = x.bounds();
     const by = y.bounds();
     if (bx.x1 <= by.x0 or by.x1 <= bx.x0 or bx.y1 <= by.y0 or by.y1 <= bx.y0) return 0;
@@ -532,7 +532,7 @@ pub fn overlapArea(a: Allocator, x: Outline, y: Outline) Error!f64 {
     };
     const both = try combine(a, &.{ x, y }, .{ .ctx = undefined, .inside = R.inside });
     var area: f64 = 0;
-    for (both.contours) |c| {
+    for (both.wires) |c| {
         var one: f64 = 0;
         for (c.segments) |sg| one += sg.areaTerm();
         area += one;
@@ -542,8 +542,8 @@ pub fn overlapArea(a: Allocator, x: Outline, y: Outline) Error!f64 {
 
 /// `base` with every one of `cutters` cut out of it (see the file's
 /// comment). The result is allocated from `a`.
-pub fn cut(a: Allocator, base: Outline, cutters: []const Outline) Error!Outline {
-    const inputs = try a.alloc(Outline, cutters.len + 1);
+pub fn cut(a: Allocator, base: Region, cutters: []const Region) Error!Region {
+    const inputs = try a.alloc(Region, cutters.len + 1);
     defer a.free(inputs);
     inputs[0] = base;
     @memcpy(inputs[1..], cutters);
@@ -561,7 +561,7 @@ pub fn cut(a: Allocator, base: Outline, cutters: []const Outline) Error!Outline 
 /// filled even-odd) each point lies in: exact contours, as `cut`'s. Union,
 /// difference, and "whose layer is on top here" are all rules. Names are
 /// carried through (`combineFilled`).
-pub fn combine(a: Allocator, inputs: []const Outline, rule: Rule) Error!Outline {
+pub fn combine(a: Allocator, inputs: []const Region, rule: Rule) Error!Region {
     const out = try combineMany(a, inputs, &.{rule});
     defer a.free(out);
     return out[0];
@@ -569,17 +569,17 @@ pub fn combine(a: Allocator, inputs: []const Outline, rule: Rule) Error!Outline 
 
 /// As `combine` for each of `rules`, cutting the inputs and judging the
 /// sides of their pieces once for all of them: one region per rule.
-pub fn combineMany(a: Allocator, inputs: []const Outline, rules: []const Rule) Error![]Outline {
+pub fn combineMany(a: Allocator, inputs: []const Region, rules: []const Rule) Error![]Region {
     return combineFilled(a, inputs, rules, .evenodd);
 }
 
 /// How an input outline is filled: even-odd, or nonzero (its winding).
-pub const FillRule = enum { evenodd, nonzero };
+pub const FillRule = root.FillRule;
 
 /// The region `rule` keeps, as `combine`, each input filled nonzero: a
 /// contour crossing itself, or contours overlapping the same way round,
 /// are one region (a stroke's outline as a pen would draw it).
-pub fn combineNonzero(a: Allocator, inputs: []const Outline, rule: Rule) Error!Outline {
+pub fn combineNonzero(a: Allocator, inputs: []const Region, rule: Rule) Error!Region {
     const out = try combineFilled(a, inputs, &.{rule}, .nonzero);
     defer a.free(out);
     return out[0];
@@ -589,7 +589,7 @@ pub fn combineNonzero(a: Allocator, inputs: []const Outline, rule: Rule) Error!O
 /// piece of the result is named after the segment it is a piece of and
 /// the part of it it covers (`Name.sub`); pieces of unnamed wires are
 /// `Name.none`. A result is named when any input is.
-fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fill_rule: FillRule) Error![]Outline {
+fn combineFilled(a: Allocator, inputs: []const Region, rules: []const Rule, fill_rule: FillRule) Error![]Region {
     var scratch: std.heap.ArenaAllocator = .init(a);
     defer scratch.deinit();
     const sa = scratch.allocator();
@@ -602,18 +602,18 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
     // finely has thousands) are merged into the segment after them: below
     // it, pieces cannot be told apart, and one would be taken for another.
     var span = Box.empty;
-    for (inputs) |o| for (o.contours) |c| for (c.segments) |s| {
+    for (inputs) |o| for (o.wires) |c| for (c.segments) |s| {
         span = span.addPoint(s.start()).addPoint(s.end());
     };
     const merge_tol = 1e-6 * @max(1.0, @max(span.width(), span.height()));
     var named = false;
-    for (inputs) |o| for (o.contours) |c| {
+    for (inputs) |o| for (o.wires) |c| {
         if (c.names != null) named = true;
     };
     for (inputs, 0..) |o, k| {
         var bs: std.ArrayList(Bounded) = .empty;
         var b = Box.empty;
-        for (o.contours) |c0| {
+        for (o.wires) |c0| {
             var map: []const u32 = &.{};
             const c = try merged(sa, c0, merge_tol, &map);
             for (c.segments, 0..) |s, si| {
@@ -630,13 +630,13 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
         boxes[k] = b;
     }
     if (segs.items.len == 0) {
-        const none = try a.alloc(Outline, rules.len);
+        const none = try a.alloc(Region, rules.len);
         @memset(none, .blank);
         return none;
     }
     const scale = @max(1.0, @max(total.width(), total.height()));
     const tol = 1e-9 * scale;
-    const region: Region = .{ .segs = exact, .boxes = boxes, .member = try sa.alloc(bool, inputs.len), .scale = scale, .fill_rule = fill_rule };
+    const region: Sides = .{ .segs = exact, .boxes = boxes, .member = try sa.alloc(bool, inputs.len), .scale = scale, .fill_rule = fill_rule };
 
     // Where segments meet: crossings, and ends lying on another segment.
     // Pairs are found by sweeping across x: segments sorted by their left
@@ -736,7 +736,7 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
         }
     }
 
-    const out = try a.alloc(Outline, rules.len);
+    const out = try a.alloc(Region, rules.len);
     for (rules, out) |rule, *o| o.* = try region_of(a, sa, cands.items, rule, scale, named);
     return out;
 }
@@ -744,7 +744,7 @@ fn combineFilled(a: Allocator, inputs: []const Outline, rules: []const Rule, fil
 /// The region `rule` keeps: each piece with it on one side only, travelling
 /// with it on the left (the same piece from two outlines once), joined end
 /// to start into contours.
-fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64, named: bool) Error!Outline {
+fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64, named: bool) Error!Region {
     const Piece = struct { s: Segment, name: Name, used: bool = false };
     var pieces: std.ArrayList(Piece) = .empty;
     var seen: std.AutoHashMapUnmanaged([6]i64, void) = .empty;
@@ -812,12 +812,12 @@ fn region_of(a: Allocator, sa: Allocator, cands: anytype, rule: Rule, scale: f64
         setEnds(&chain.items[chain.items.len - 1], chain.items[chain.items.len - 1].start(), start);
         try contours.append(a, .{ .segments = chain.items, .names = if (named) chain_names.items else null });
     }
-    return .{ .contours = contours.items };
+    return .{ .wires = contours.items };
 }
 
 /// The inputs' polygons and boxes, for judging which side of a piece the
 /// region is on.
-const Region = struct {
+const Sides = struct {
     segs: []const YIndex,
     boxes: []const Box,
     member: []bool,
@@ -825,7 +825,7 @@ const Region = struct {
     fill_rule: FillRule = .evenodd,
 
     /// Which inputs `p` lies inside (valid until the next call).
-    fn inside(r: Region, p: Point) []const bool {
+    fn inside(r: Sides, p: Point) []const bool {
         for (r.segs, r.boxes, r.member) |*ix, b, *m| {
             const in_box = p.x >= b.x0 and p.x <= b.x1 and p.y >= b.y0 and p.y <= b.y1;
             m.* = in_box and switch (r.fill_rule) {
@@ -910,7 +910,7 @@ fn setEnds(s: *Segment, p0: Point, p1: Point) void {
 
 const testing = std.testing;
 
-fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
+fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Region {
     const segs = try a.alloc(Segment, 4);
     segs[0] = .{ .line = .{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 } } };
     segs[1] = .{ .line = .{ .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 } } };
@@ -918,15 +918,15 @@ fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
     segs[3] = .{ .line = .{ .{ .x = x0, .y = y1 }, .{ .x = x0, .y = y0 } } };
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = segs };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
-fn circle(a: Allocator, c: Point, r: f64) !Outline {
+fn circle(a: Allocator, c: Point, r: f64) !Region {
     var buf: [4]Segment = undefined;
     const arcs = root.arc(c, r, 0, 2 * std.math.pi, &buf);
     const cs = try a.alloc(Wire, 1);
     cs[0] = .{ .segments = try a.dupe(Segment, arcs) };
-    return .{ .contours = cs };
+    return .{ .wires = cs };
 }
 
 test "a sub-curve is the curve between its parameters" {
@@ -950,7 +950,7 @@ test "holes inside, across the edge, overlapping and outside: one exact body" {
     defer arena.deinit();
     const a = arena.allocator();
     const plate = try rect(a, 0, 0, 20, 10);
-    const cutters = [_]Outline{
+    const cutters = [_]Region{
         // Inside: a hole.
         try circle(a, .{ .x = 5, .y = 5 }, 2),
         // Across the right edge: a notch.
@@ -963,9 +963,9 @@ test "holes inside, across the edge, overlapping and outside: one exact body" {
     };
     const body = try cut(a, plate, &cutters);
     // The plate with its notch (one contour), and two holes.
-    try testing.expectEqual(@as(usize, 3), body.contours.len);
+    try testing.expectEqual(@as(usize, 3), body.wires.len);
     var outer: usize = 0;
-    for (body.contours) |c| {
+    for (body.wires) |c| {
         try testing.expect(c.isClosed());
         if (c.signedArea() > 0) outer += 1;
         // Arcs stay arcs.
@@ -976,7 +976,7 @@ test "holes inside, across the edge, overlapping and outside: one exact body" {
     const want: f64 = 200.0 - pi * 4.0 - pi * 4.0 / 2.0 - union_area;
     try testing.expectApproxEqAbs(want, body.signedArea(), 1e-9);
     var conics: usize = 0;
-    for (body.contours) |c| for (c.segments) |s| {
+    for (body.wires) |c| for (c.segments) |s| {
         if (s == .conic) conics += 1;
     };
     try testing.expect(conics >= 4 + 2);
@@ -987,9 +987,9 @@ test "a hole touching the edge along a side leaves a notch, no sliver" {
     defer arena.deinit();
     const a = arena.allocator();
     const plate = try rect(a, 0, 0, 20, 10);
-    const cutters = [_]Outline{try rect(a, 0, 3, 4, 6)};
+    const cutters = [_]Region{try rect(a, 0, 3, 4, 6)};
     const body = try cut(a, plate, &cutters);
-    try testing.expectEqual(@as(usize, 1), body.contours.len);
+    try testing.expectEqual(@as(usize, 1), body.wires.len);
     try testing.expectApproxEqAbs(@as(f64, 200 - 12), body.signedArea(), 1e-9);
 }
 
@@ -1003,7 +1003,7 @@ test "clip: inside kept as it is, outside dropped, across the edge cut to it" {
     const across = try rect(a, 5, -1, 15, 1);
     const kept = try clip(a, &.{ in, out, across }, panel);
     try testing.expectEqual(@as(usize, 2), kept.len);
-    try testing.expectEqual(in.contours.ptr, kept[0].contours.ptr);
+    try testing.expectEqual(in.wires.ptr, kept[0].wires.ptr);
     const b = kept[1].bounds();
     try testing.expect(b.x1 <= 10 + 1e-9 and b.x1 > 9.9);
     try testing.expect(contains(panel, .{ .x = 0, .y = 0 }));

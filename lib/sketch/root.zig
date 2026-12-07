@@ -876,7 +876,7 @@ pub const Sketch = struct {
     }
 
     /// Segments joined end to end into closed contours (see `profiles`).
-    pub const Chained = struct { contours: []geom.Wire, open: usize };
+    pub const Chained = struct { wires: []geom.Wire, open: usize };
 
     /// `segs` joined end to end into closed contours (pieces turned round
     /// as they need to be), and how many parts were left that close no
@@ -918,7 +918,7 @@ pub const Sketch = struct {
             setEnd(&parts.items[parts.items.len - 1], parts.items[0].start());
             try contours.append(a, .{ .segments = parts.items });
         }
-        return .{ .contours = contours.items, .open = open };
+        return .{ .wires = contours.items, .open = open };
     }
 
     /// A run of segments joined end to end, to be stroked as one path.

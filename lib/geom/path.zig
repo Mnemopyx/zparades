@@ -62,9 +62,9 @@ pub const Path = struct {
     /// An outline's contours, flattened to within `tol` mm, each moved by
     /// `by`. Each is a ring: an outline is filled, so its contours close
     /// (a stretched cap's may end a hair from where it starts).
-    pub fn outline(a: std.mem.Allocator, o: root.Outline, tol: f64, by: Point) std.mem.Allocator.Error!Path {
+    pub fn outline(a: std.mem.Allocator, o: root.Region, tol: f64, by: Point) std.mem.Allocator.Error!Path {
         var rings: std.ArrayList(Ring) = .empty;
-        for (o.contours) |c| {
+        for (o.wires) |c| {
             const pts = try grow.flatten(a, c, tol);
             if (pts.len < 2) continue;
             for (pts) |*q| q.* = .{ .x = q.x + by.x, .y = q.y + by.y };
