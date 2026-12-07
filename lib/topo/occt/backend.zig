@@ -8,7 +8,7 @@
 const std = @import("std");
 const c = @import("occt_shim");
 const topo = @import("graven_topo");
-const geom = topo.geom;
+const geom = topo.curve;
 
 const Allocator = std.mem.Allocator;
 const Face = topo.Face;

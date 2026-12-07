@@ -20,7 +20,7 @@
 const std = @import("std");
 const root = @import("root.zig");
 const grow = @import("grow.zig");
-const boolean = @import("boolean.zig");
+const boolean = @import("root.zig").boolean;
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;

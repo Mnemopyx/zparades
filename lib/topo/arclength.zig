@@ -20,7 +20,7 @@
 //! segments, end to end or not (a gap between two is not counted).
 
 const std = @import("std");
-const geom = @import("root.zig");
+const geom = @import("curve.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;

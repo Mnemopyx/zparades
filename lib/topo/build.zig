@@ -18,14 +18,13 @@ fn here(b: *std.Build, sub: []const u8) std.Build.LazyPath {
     return b.path(b.fmt("{s}{s}", .{ dir, sub }));
 }
 
-/// The topology module itself. It needs Graven's basic geometry
-/// (`graven_geom`: points, curves, outlines, arc lengths, inside tests).
-pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, geom: *std.Build.Module) *std.Build.Module {
+/// The topology module itself: it needs nothing but Zig's standard
+/// library (its curves are its own, `curve.zig`).
+pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
     return b.addModule("graven_topo", .{
         .root_source_file = here(b, "root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "graven_geom", .module = geom }},
     });
 }
 

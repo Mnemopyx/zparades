@@ -13,7 +13,7 @@
 //! overlap cut their union, and a cutter outside the base is ignored.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;
@@ -1013,40 +1013,6 @@ test "a hole touching the edge along a side leaves a notch, no sliver" {
     const body = try cut(a, plate, &cutters);
     try testing.expectEqual(@as(usize, 1), body.contours.len);
     try testing.expectApproxEqAbs(@as(f64, 200 - 12), body.signedArea(), 1e-9);
-}
-
-test "lines shorter than the joining tolerance are merged: a dashed ring's fine stroke, its scale widened by an outline far off, still joins" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const stroke = @import("stroke.zig");
-    // The ring's centreline flattened as a figure's is (within 0.002 mm),
-    // dashed and stroked with round caps and joins: thousands of lines a
-    // few micrometres long, as the sketch panel sample's ring has.
-    var buf: [4]Segment = undefined;
-    const ring = root.arc(.{ .x = 57, .y = 15 }, 7, 0, 2 * std.math.pi, &buf);
-    var pts: std.ArrayList(Point) = .empty;
-    try pts.append(a, ring[0].start());
-    for (ring) |sg| {
-        const n: usize = 60;
-        for (1..n + 1) |i| try pts.append(a, sg.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
-    }
-    var lines: std.ArrayList(stroke.Polyline) = .empty;
-    try stroke.dashed(a, .{ .pts = pts.items, .closed = true }, &.{ 1.2, 1.2 }, 0, &lines);
-    const ink = try stroke.stroke(a, lines.items, .{ .width = 0.4, .cap = .round, .join = .round }, 0.002);
-    var short: usize = 0;
-    for (ink.contours) |c| for (c.segments) |sg| {
-        if (near(sg.start(), sg.end(), 1e-4)) short += 1;
-    };
-    try testing.expect(short > 100);
-    const border = try rect(a, 0, 0, 70, 30);
-    const far = try rect(a, 82, 20, 83.5, 23);
-    const R = struct {
-        fn inside(_: *const anyopaque, in: []const bool) bool {
-            return in[1] and !in[0];
-        }
-    };
-    _ = try combine(a, &.{ border, ink, far }, .{ .ctx = undefined, .inside = R.inside });
 }
 
 test "clip: inside kept as it is, outside dropped, across the edge cut to it" {

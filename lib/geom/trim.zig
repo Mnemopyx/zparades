@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const root = @import("root.zig");
-const boolean = @import("boolean.zig");
+const boolean = @import("root.zig").boolean;
 
 const Point = root.Point;
 const Segment = root.Segment;

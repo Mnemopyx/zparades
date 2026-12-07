@@ -23,8 +23,8 @@
 const std = @import("std");
 const root = @import("root.zig");
 const fill = @import("fill.zig");
-const boolean = @import("boolean.zig");
-const arclength = @import("arclength.zig");
+const boolean = root.boolean;
+const arclength = root.arclength;
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
@@ -909,4 +909,49 @@ fn segDist(p: Point, a0: Point, a1: Point) f64 {
     const l2 = dx * dx + dy * dy;
     const t = if (l2 > 0) std.math.clamp(((p.x - a0.x) * dx + (p.y - a0.y) * dy) / l2, 0, 1) else 0;
     return std.math.hypot(p.x - (a0.x + dx * t), p.y - (a0.y + dy * t));
+}
+
+fn testRect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64) !Outline {
+    const segs = try a.alloc(Segment, 4);
+    segs[0] = .{ .line = .{ .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y0 } } };
+    segs[1] = .{ .line = .{ .{ .x = x1, .y = y0 }, .{ .x = x1, .y = y1 } } };
+    segs[2] = .{ .line = .{ .{ .x = x1, .y = y1 }, .{ .x = x0, .y = y1 } } };
+    segs[3] = .{ .line = .{ .{ .x = x0, .y = y1 }, .{ .x = x0, .y = y0 } } };
+    const cs = try a.alloc(Contour, 1);
+    cs[0] = .{ .segments = segs };
+    return .{ .contours = cs };
+}
+
+// Moved from boolean.zig with it into the topology library: it strokes.
+test "lines shorter than the joining tolerance are merged: a dashed ring's fine stroke, its scale widened by an outline far off, still joins" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // The ring's centreline flattened as a figure's is (within 0.002 mm),
+    // dashed and stroked with round caps and joins: thousands of lines a
+    // few micrometres long, as the sketch panel sample's ring has.
+    var buf: [4]Segment = undefined;
+    const ring = root.arc(.{ .x = 57, .y = 15 }, 7, 0, 2 * std.math.pi, &buf);
+    var pts: std.ArrayList(Point) = .empty;
+    try pts.append(a, ring[0].start());
+    for (ring) |sg| {
+        const n: usize = 60;
+        for (1..n + 1) |i| try pts.append(a, sg.at(@as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(n))));
+    }
+    var lines: std.ArrayList(Polyline) = .empty;
+    try dashed(a, .{ .pts = pts.items, .closed = true }, &.{ 1.2, 1.2 }, 0, &lines);
+    const ink = try stroke(a, lines.items, .{ .width = 0.4, .cap = .round, .join = .round }, 0.002);
+    var short: usize = 0;
+    for (ink.contours) |c| for (c.segments) |sg| {
+        if (@abs(sg.start().x - sg.end().x) + @abs(sg.start().y - sg.end().y) <= 1e-4) short += 1;
+    };
+    try std.testing.expect(short > 100);
+    const border = try testRect(a, 0, 0, 70, 30);
+    const far = try testRect(a, 82, 20, 83.5, 23);
+    const R = struct {
+        fn inside(_: *const anyopaque, in: []const bool) bool {
+            return in[1] and !in[0];
+        }
+    };
+    _ = try boolean.combine(a, &.{ border, ink, far }, .{ .ctx = undefined, .inside = R.inside });
 }

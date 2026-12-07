@@ -31,7 +31,11 @@
 //! README.md lists what it depends on.
 
 const std = @import("std");
-pub const geom = @import("graven_geom");
+/// The curves everything here is made of (Graven's `geom` re-exports
+/// them): points, segments, contours, outlines, boxes, arc lengths and the
+/// exact booleans.
+pub const curve = @import("curve.zig");
+const geom = curve;
 
 const Allocator = std.mem.Allocator;
 pub const Point = geom.Point;
@@ -557,5 +561,6 @@ pub const Backend = struct {
 };
 
 test {
+    _ = curve;
     _ = @import("tests.zig");
 }

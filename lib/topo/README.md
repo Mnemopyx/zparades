@@ -6,6 +6,9 @@ A build123d-style topology layer in Zig over more than one geometry backend, and
 
 | File | What |
 | --- | --- |
+| `curve.zig` | The curves everything is made of: `Point`, `Segment` (line, quadratic and cubic Bézier, exact conic), `Contour`, `Outline`, `Box`, `Affine`, `Transform`, arcs and elliptical arcs as exact conics. Graven's `geom` re-exports them (moved from `lib/geom/root.zig`, 2026-12-07) |
+| `boolean.zig` | Exact booleans of outlines (sub-curves exact, arcs kept as arcs, results traced to their sources), point-in-outline, clipping (moved from `lib/geom`) |
+| `arclength.zig` | Lengths along curves and places at lengths along a path (moved from `lib/geom`) |
 | `root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
 | `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/occt_shim.h`, `occt/occt_shim.cpp` | The C API over OCCT 8.0.1: 2D face booleans with edge history, solids (extrude, sweep along any spine, cut, fuse, common, translate, fillet, chamfer), meshes, STEP read and write with XDE names and colours, glTF and OBJ |
@@ -15,7 +18,7 @@ A build123d-style topology layer in Zig over more than one geometry backend, and
 
 ## What it depends on
 
-1. **Graven's basic geometry, `graven_geom` (the one real tie).** The core uses `Point`, `Segment` (`start`, `end`, `reversed`, `at`, `bounds`), `Box`, `Contour`, `Outline`, `arc`, `ellipseArc`, `arclength` (`segmentLength`, `Measure`, `Place`) and `boolean.contains` (point in outline). That is all of `lib/geom/root.zig` (774 lines) and `arclength.zig` (423), and a small part of `boolean.zig` (`contains`, `rootsAtY`); none of them imports anything but `std`. `occt/backend.zig` reaches the same types through `topo.geom`. Before a separate repository, the library needs its own curve types: either it takes these files (Graven's geom then re-exports them, a mechanical change), or it defines a small `Point`/`Segment` of its own and Graven converts at the boundary.
+1. **Nothing of Graven's for its curves** (since 2026-12-07). The basic types, arc lengths and the exact booleans moved here from `lib/geom`, and `geom` now imports topo and re-exports them, so the rest of Graven is unchanged. The module needs only Zig's standard library. Next in the fold: `Contour` as a named `Wire`, `Outline` as a `Region` with a fill rule, native arc curve kinds, `Name` in place of `boolean.Source`.
 2. **OCCT 8.0.1, as prebuilt static archives.** Named in Graven's `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`. These stay where they are while the OCCT rebuild for glibc 2.28 is in flight; they go with the library when it moves.
 3. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
 4. **The OCCT test's second backend.** `occt/test.zig` compares OCCT's booleans with Graven's exact backend (`graven_topo_exact`, passed in by `build.zig`'s `occtTest`). Outside Graven the comparison needs a reference backend of the library's own, or moves to Graven's tests.
