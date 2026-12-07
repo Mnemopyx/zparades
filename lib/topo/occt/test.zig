@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = @import("occt_shim");
 const topo = @import("graven_topo");
+const topo_exact = @import("graven_topo_exact");
 const occt_topo = @import("occt_topo");
 
 fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
@@ -345,7 +346,7 @@ fn topoBackends() !void {
     };
     for (cases) |cs| {
         var got: [2][]topo.Face = undefined;
-        for ([_]topo.Backend{ topo.exact, occt_topo.backend }, 0..) |be, i| {
+        for ([_]topo.Backend{ topo_exact.backend, occt_topo.backend }, 0..) |be, i| {
             got[i] = be.run(be.ctx, a, cs.op, &.{cs.x}, &.{cs.y}) catch |e| {
                 std.debug.print("topo {s}: backend {d} failed: {s} {s}\n", .{ cs.name, i, @errorName(e), if (i == 1) occt_topo.lastError() else "" });
                 return e;

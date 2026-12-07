@@ -1,10 +1,12 @@
-//! The set operations on Graven's own exact 2D geometry: `geom.boolean`'s
-//! curve booleans (exact sub-curves, arcs kept as arcs), traced so that
-//! each result edge is named after the input edge it is a piece of.
+//! Graven's backend for the topology library (lib/topo): the set
+//! operations on Graven's own exact 2D geometry, `geom.boolean`'s curve
+//! booleans (exact sub-curves, arcs kept as arcs), traced so that each
+//! result edge is named after the input edge it is a piece of. It stays in
+//! Graven when the library moves out (the owner, 2026-12-07).
 
 const std = @import("std");
-const root = @import("root.zig");
-const geom = root.geom;
+const root = @import("graven_topo");
+const geom = @import("graven_geom");
 const boolean = geom.boolean;
 
 const Allocator = std.mem.Allocator;
@@ -68,4 +70,8 @@ fn wireNames(a: Allocator, w: Wire) Allocator.Error![]const root.Name {
     const ns = try a.alloc(root.Name, w.edges.len);
     for (w.edges, ns) |e, *n| n.* = e.name;
     return ns;
+}
+
+test {
+    _ = @import("tests.zig");
 }

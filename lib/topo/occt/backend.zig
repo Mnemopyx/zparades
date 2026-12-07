@@ -1,4 +1,4 @@
-//! lib/topo's OCCT backend: the set operations on 2D faces through
+//! The topology library's OCCT backend: the set operations on 2D faces through
 //! OCCT's booleans (`os_faces2d_boolean`), each result edge traced through
 //! OCCT's own history (BRepTools_History, merged across the boolean and
 //! the merging of coplanar faces after it) to the input edge it is a piece

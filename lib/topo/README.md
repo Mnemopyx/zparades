@@ -1,0 +1,36 @@
+# Topology library (`lib/topo`)
+
+A build123d-style topology layer in Zig over more than one geometry backend, and its OCCT backend with the C shim over OCCT. It is gathered here as a library of its own inside Graven (the owner, 2026-12-07) so its boundary can be seen and kept before it moves to a repository of its own. Licence: LGPL-3.0-or-later, as all of `lib/`.
+
+## What is in it
+
+| File | What |
+| --- | --- |
+| `root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
+| `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
+| `occt/occt_shim.h`, `occt/occt_shim.cpp` | The C API over OCCT 8.0.1: 2D face booleans with edge history, solids (extrude, sweep along any spine, cut, fuse, common, translate, fillet, chamfer), meshes, STEP read and write with XDE names and colours, glTF and OBJ |
+| `occt/backend.zig` | The OCCT backend for `Backend`, each result edge traced to its source through OCCT's history; `sweep` |
+| `occt/test.zig` | `zig build occt-test`: the shim's solids, files and meshes, and the OCCT backend checked against a second backend |
+| `build.zig` | The library's build, imported by Graven's: the module, the shim, OCCT resolved (prebuilt archive `occt_<arch>_<os>_<abi>` from the including `build.zig.zon`, or `-Docct=<prefix>`; its MANIFEST's zig version must match), linking OCCT's toolkits and Windows's system libraries, the test |
+
+## What it depends on
+
+1. **Graven's basic geometry, `graven_geom` (the one real tie).** The core uses `Point`, `Segment` (`start`, `end`, `reversed`, `at`, `bounds`), `Box`, `Contour`, `Outline`, `arc`, `ellipseArc`, `arclength` (`segmentLength`, `Measure`, `Place`) and `boolean.contains` (point in outline). That is all of `lib/geom/root.zig` (774 lines) and `arclength.zig` (423), and a small part of `boolean.zig` (`contains`, `rootsAtY`); none of them imports anything but `std`. `occt/backend.zig` reaches the same types through `topo.geom`. Before a separate repository, the library needs its own curve types: either it takes these files (Graven's geom then re-exports them, a mechanical change), or it defines a small `Point`/`Segment` of its own and Graven converts at the boundary.
+2. **OCCT 8.0.1, as prebuilt static archives.** Named in Graven's `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`. These stay where they are while the OCCT rebuild for glibc 2.28 is in flight; they go with the library when it moves.
+3. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
+4. **The OCCT test's second backend.** `occt/test.zig` compares OCCT's booleans with Graven's exact backend (`graven_topo_exact`, passed in by `build.zig`'s `occtTest`). Outside Graven the comparison needs a reference backend of the library's own, or moves to Graven's tests.
+5. **Two small Graven-isms in the shim.** glTF output names its generator "Graven", and a comment speaks of Graven's units (mm, z up). A generator name passed in fixes both.
+
+Nothing else: no Graven document model, fonts, platform layer or GUI.
+
+## What in Graven uses it
+
+| User | Uses |
+| --- | --- |
+| `lib/topo_exact` | Graven's backend (exact 2D booleans over `geom.boolean`): stays in Graven |
+| `lib/sketch` | `Edge`, `closedWires`, `facesEvenOdd`: sketch profiles as named faces |
+| `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
+| `bridge/occt/fab.zig`, `view3d.zig` (graven-fab, the GUI's 3D views) | the shim directly (`os_solid_*`, `os_doc_*`, meshes, STEP): no Zig layer for solids yet |
+| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | the core, the OCCT backend's `sweep`, and the shim directly for solids |
+
+The topology layer is 2D only so far. Solids, shells and compounds (build123d's `Solid`, `Shell`, `Compound`) exist only as the shim's opaque `os_solid`, called from Graven's own code; a Zig 3D layer in the library would be the next piece if the library is to stand on its own.

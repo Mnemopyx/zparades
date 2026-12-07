@@ -21,14 +21,17 @@
 //! identity through the backends").
 //!
 //! Plain data, no objects: an operation takes slices and an allocator and
-//! returns new slices. Backends are chosen per operation (`Backend`); the
-//! one here is Graven's exact 2D geometry (`geom_backend.zig`). Units are
-//! the caller's (mm in documents); y points up.
+//! returns new slices. Backends are chosen per operation (`Backend`) and
+//! live outside this file: OCCT's in `occt/backend.zig` (part of this
+//! library), Graven's exact 2D geometry in Graven (`lib/topo_exact`). Units
+//! are the caller's (mm in documents); y points up.
+//!
+//! This folder is a library of its own inside Graven (the owner,
+//! 2026-12-07), gathered so it can later move to a repository of its own:
+//! README.md lists what it depends on.
 
 const std = @import("std");
 pub const geom = @import("graven_geom");
-
-pub const geom_backend = @import("geom_backend.zig");
 
 const Allocator = std.mem.Allocator;
 pub const Point = geom.Point;
@@ -553,10 +556,6 @@ pub const Backend = struct {
     }
 };
 
-/// Graven's own exact 2D geometry (`geom.boolean`): no OCCT.
-pub const exact: Backend = geom_backend.backend;
-
 test {
-    _ = geom_backend;
     _ = @import("tests.zig");
 }
