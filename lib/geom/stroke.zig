@@ -467,6 +467,7 @@ fn distToChord(p: Point, a0: Point, a1: Point) f64 {
 
 /// Whether segment `sg` has no extent.
 fn degenerate(sg: Segment, eps: f64) bool {
+    if (sg == .arc) return @abs(sg.arc.sweep) * sg.arc.radius() <= eps;
     const pts = sg.points();
     for (pts[1..]) |q| if (!near(q, pts[0], eps)) return false;
     return true;
@@ -701,6 +702,17 @@ fn sides(a: Allocator, sg: Segment, h: f64, tol: f64, l: *std.ArrayList(Segment)
             try r.append(a, .{ .line = .{ add(p[0], n, -h), add(p[1], n, -h) } });
             return true;
         },
+        .arc => |ar| if (ar.isCircle()) {
+            const rad = ar.radius();
+            if (!(rad > h)) return false;
+            const outer = scaleArc(ar, (rad + h) / rad);
+            const inner = scaleArc(ar, (rad - h) / rad);
+            // Turning left, its centre (and its inner side) is on its left.
+            const left = ar.ccw();
+            try l.append(a, .{ .arc = if (left) inner else outer });
+            try r.append(a, .{ .arc = if (left) outer else inner });
+            return true;
+        },
         .conic => |c| if (circleOf(c)) |cr| {
             if (!(cr.r > h)) return false;
             const outer = scaleConic(c, cr.c, (cr.r + h) / cr.r);
@@ -746,6 +758,14 @@ fn circleOf(c: Conic) ?Circle {
     const nn = leftOf(d0);
     const sgn: f64 = if (left) 1 else -1;
     return .{ .c = .{ .x = p0.x + nn.x * r * sgn, .y = p0.y + nn.y * r * sgn }, .r = r, .left = left };
+}
+
+fn scaleArc(ar: root.Arc, k: f64) root.Arc {
+    var q = ar;
+    q.u = .{ .x = ar.u.x * k, .y = ar.u.y * k };
+    q.v = .{ .x = ar.v.x * k, .y = ar.v.y * k };
+    for (&q.ends) |*p| p.* = .{ .x = ar.c.x + (p.x - ar.c.x) * k, .y = ar.c.y + (p.y - ar.c.y) * k };
+    return q;
 }
 
 fn scaleConic(c: Conic, o: Point, k: f64) Conic {

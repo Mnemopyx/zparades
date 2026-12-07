@@ -1427,14 +1427,14 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     try testing.expectApproxEqAbs(10, try value(&s, id, pa), 1e-6);
     try testing.expectApproxEqAbs(4, try value(&s, id, pb), 1e-6);
     {
-        // Drawn where it is: each conic's ends on it, turned.
+        // Drawn where it is: one arc, its end on it, turned.
         var segs: std.ArrayList(geom.Segment) = .empty;
         defer segs.deinit(gpa);
         try s.appendSegments(gpa, s.geometry.items[g], &segs);
         const e = s.geometry.items[g].kind.ellipse;
         for (segs.items) |sg| {
             var l: root.geometry.Local = .{ .s = s.store() };
-            const q = sg.conic.p[2];
+            const q = sg.end();
             try testing.expectApproxEqAbs(0, l.onEllipse(.{ .x = .c(q.x), .y = .c(q.y) }, e).v, 1e-6);
         }
     }
@@ -1457,7 +1457,8 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     var segs: std.ArrayList(geom.Segment) = .empty;
     defer segs.deinit(gpa);
     try s.appendSegments(gpa, s.geometry.items[h], &segs);
-    try testing.expectEqual(@as(usize, 2), segs.items.len);
+    try testing.expectEqual(@as(usize, 1), segs.items.len);
+    try testing.expect(segs.items[0] == .arc);
 }
 
 

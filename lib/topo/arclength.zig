@@ -81,6 +81,7 @@ const Curve = struct {
     fn exact(k: Curve) ?f64 {
         switch (k.seg) {
             .line => |p| return std.math.hypot(p[1].x - p[0].x, p[1].y - p[0].y),
+            .arc => |a| if (a.isCircle()) return a.radius() * @abs(a.sweep),
             else => {},
         }
         if (k.ell) |e| {
@@ -131,6 +132,7 @@ pub fn derivative(s: Segment, t: f64) Point {
             const ndy = d0 * c.p[0].y + d1 * c.p[1].y + d2 * c.p[2].y;
             break :blk .{ .x = (ndx * d - nx * dd) / (d * d), .y = (ndy * d - ny * dd) / (d * d) };
         },
+        .arc => |a| a.deriv(t),
     };
 }
 

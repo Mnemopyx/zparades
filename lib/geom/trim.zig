@@ -92,6 +92,10 @@ pub fn trimmed(a: std.mem.Allocator, segs: []const Segment, head: f64, tail: f64
 
 /// The direction (radians) `s` leaves its start in.
 pub fn leaving(s: Segment) f64 {
+    if (s == .arc) {
+        const d = s.arc.deriv(0);
+        return std.math.atan2(d.y, d.x);
+    }
     const p = s.points();
     for (p[1..]) |q| if (dist(p[0], q) > 1e-12) return std.math.atan2(q.y - p[0].y, q.x - p[0].x);
     return 0;
@@ -99,6 +103,10 @@ pub fn leaving(s: Segment) f64 {
 
 /// The direction (radians) `s` arrives at its end in.
 pub fn arriving(s: Segment) f64 {
+    if (s == .arc) {
+        const d = s.arc.deriv(1);
+        return std.math.atan2(d.y, d.x);
+    }
     const p = s.points();
     const e = p[p.len - 1];
     var k = p.len - 1;

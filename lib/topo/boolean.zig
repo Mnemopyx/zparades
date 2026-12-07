@@ -34,6 +34,7 @@ pub fn sub(s: Segment, t0: f64, t1: f64) Segment {
         .line => .{ .line = .{ s.at(t0), s.at(t1) } },
         .quad => |p| .{ .quad = subPoly(3, p, t0, t1) },
         .cubic => |p| .{ .cubic = subPoly(4, p, t0, t1) },
+        .arc => |a| .{ .arc = a.sub(t0, t1) },
         .conic => |c| blk: {
             // In homogeneous coordinates a conic is a quadratic: split that.
             const H = [3]f64;
@@ -358,6 +359,17 @@ fn rootsAtY(s: Segment, y: f64, out: *[3]f64) []f64 {
     // in the power basis, low degree first.
     var c: [4]f64 = .{ 0, 0, 0, 0 };
     switch (s) {
+        .arc => |a| {
+            var n: usize = 0;
+            var r: [3]f64 = undefined;
+            for (a.rootsAtY(y, &r)) |t| {
+                if (t > 0 and t < 1) {
+                    out[n] = t;
+                    n += 1;
+                }
+            }
+            return out[0..n];
+        },
         .line => |p| c = .{ p[0].y - y, p[1].y - p[0].y, 0, 0 },
         .quad => |p| c = .{ p[0].y - y, 2 * (p[1].y - p[0].y), p[0].y - 2 * p[1].y + p[2].y, 0 },
         .conic => |k| {
@@ -905,6 +917,7 @@ fn setEnds(s: *Segment, p0: Point, p1: Point) void {
             c.p[0] = p0;
             c.p[2] = p1;
         },
+        .arc => |*a| a.ends = .{ p0, p1 },
     }
 }
 

@@ -73,28 +73,16 @@ pub const Edge = struct {
     }
 
     /// An arc of the circle about `c` of radius `r`, from angle `from`
-    /// turning through `sweep` (radians, counter-clockwise when positive):
-    /// one to four exact conics (one at most a quarter turn), each named as
-    /// its share of the arc, appended to `out`. A full circle is `sweep`
-    /// 2π.
-    pub fn arc(a: Allocator, out: *std.ArrayList(Edge), c: Point, r: f64, from: f64, sweep: f64, name: Name) Allocator.Error!void {
-        var buf: [4]Segment = undefined;
-        try appendShared(a, out, curve.arc(c, r, from, sweep, &buf), name);
+    /// turning through `sweep` (radians, counter-clockwise when positive),
+    /// kept whole as one edge (`curve.Arc`). A full circle is `sweep` 2π.
+    pub fn arc(c: Point, r: f64, from: f64, sweep: f64, name: Name) Edge {
+        return .{ .curve = .{ .arc = .circle(c, r, from, sweep) }, .name = name };
     }
 
     /// An arc of the ellipse c + u cos t + v sin t, t from `from` through
     /// `sweep`, as `arc`.
-    pub fn ellipseArc(a: Allocator, out: *std.ArrayList(Edge), c: Point, u: Point, v: Point, from: f64, sweep: f64, name: Name) Allocator.Error!void {
-        var buf: [4]Segment = undefined;
-        try appendShared(a, out, curve.ellipseArc(c, u, v, from, sweep, &buf), name);
-    }
-
-    fn appendShared(a: Allocator, out: *std.ArrayList(Edge), segs: []const Segment, name: Name) Allocator.Error!void {
-        const n: f64 = @floatFromInt(segs.len);
-        for (segs, 0..) |s, i| {
-            const k: f64 = @floatFromInt(i);
-            try out.append(a, .{ .curve = s, .name = name.sub(k / n, (k + 1) / n) });
-        }
+    pub fn ellipseArc(c: Point, u: Point, v: Point, from: f64, sweep: f64, name: Name) Edge {
+        return .{ .curve = .{ .arc = .ellipse(c, u, v, from, sweep) }, .name = name };
     }
 
     pub fn start(e: Edge) Point {

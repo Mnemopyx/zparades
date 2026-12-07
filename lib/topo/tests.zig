@@ -26,7 +26,7 @@ fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !Wire {
 
 fn circle(a: Allocator, c: Point, r: f64, key: u64) !Wire {
     var es: std.ArrayList(Edge) = .empty;
-    try Edge.arc(a, &es, c, r, 0, 2 * std.math.pi, .{ .key = key });
+    try es.append(a, Edge.arc(c, r, 0, 2 * std.math.pi, .{ .key = key }));
     return Wire.init(a, es.items);
 }
 
@@ -72,17 +72,22 @@ test "topo: a wire joined end to end, closed, measured along its length and divi
     try testing.expectEqual(@as(usize, 2), (try open.vertices(a)).len);
 }
 
-test "topo: a circle's wire is four exact arcs, each named as its quarter, its length exact" {
+test "topo: a circle's wire is one arc, kept whole, its length and area exact" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const w = try circle(a, p(0, 0), 3, 7);
     try testing.expect(w.closed());
-    try testing.expectEqual(@as(usize, 4), w.len());
-    try testing.expectApproxEqAbs(2 * std.math.pi * 3, w.length(), 1e-9);
-    try testing.expectApproxEqAbs(std.math.pi * 9, w.signedArea(), 1e-9);
-    try testing.expectApproxEqAbs(@as(f64, 0.25), (try w.edges(a))[1].name.t0, 1e-15);
-    try testing.expectApproxEqAbs(@as(f64, 0.5), (try w.edges(a))[1].name.t1, 1e-15);
+    try testing.expectEqual(@as(usize, 1), w.len());
+    try testing.expect(w.segments[0] == .arc);
+    try testing.expectApproxEqAbs(2 * std.math.pi * 3, w.length(), 1e-12);
+    try testing.expectApproxEqAbs(std.math.pi * 9, w.signedArea(), 1e-12);
+    try testing.expectEqual(@as(u64, 7), w.name(0).key);
+    try testing.expect(w.name(0).whole());
+    // Its bounds are the circle's, exactly.
+    const b = w.bounds();
+    try testing.expectApproxEqAbs(@as(f64, -3), b.x0, 1e-15);
+    try testing.expectApproxEqAbs(@as(f64, 3), b.y1, 1e-15);
 }
 
 test "topo: a face turns its wires (outer counter-clockwise, holes clockwise)" {
@@ -108,7 +113,8 @@ test "topo: a face from an enclosed wire, whichever way it runs; an open wire bo
     const cw = try (try circle(a, p(0, 0), 2, 1)).reversed(a);
     const f = try Face.fromWire(a, cw);
     try testing.expectApproxEqAbs(std.math.pi * 4, f.area(), 1e-9);
-    const open = try Wire.init(a, (try cw.edges(a))[0..3]);
+    const sq = try (try rect(a, 0, 0, 1, 1, 0)).edges(a);
+    const open = try Wire.init(a, sq[0..3]);
     try testing.expectError(error.NotClosed, Face.fromWire(a, open));
 }
 

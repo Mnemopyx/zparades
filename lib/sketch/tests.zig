@@ -134,10 +134,11 @@ test "arcs, circles, angles and construction lines" {
     const an = try s.analyse(testing.allocator, arena.allocator());
     try testing.expectEqual(@as(usize, 0), an.dof);
     try testing.expect(an.fully_constrained);
-    // Output: the arc (one conic, a twelfth of a turn) and the circle (four);
-    // not the line.
+    // Output: the arc and the circle, each one arc kept whole; not the
+    // line.
     const out = try s.physical(arena.allocator());
-    try testing.expectEqual(@as(usize, 5), out.len);
+    try testing.expectEqual(@as(usize, 2), out.len);
+    try testing.expect(out[0] == .arc and out[1] == .arc);
     try testing.expectEqual(end.x, out[0].end().x);
     // Infinite lines stay construction.
     try testing.expectError(error.NotConstruction, s.setConstruction(line, false));
@@ -649,8 +650,8 @@ test "topo: a sketch's profiles as faces, every edge named after the geometry it
     var want = [4]u64{ r[0], r[1], r[2], r[3] };
     std.mem.sort(u64, &want, {}, std.sort.asc(u64));
     try testing.expectEqualSlices(u64, &want, &keys);
-    // The hole: the circle's four quarters, clockwise.
-    try testing.expectEqual(@as(usize, 4), fs[0].holes[0].len());
+    // The hole: the circle, one arc, clockwise.
+    try testing.expectEqual(@as(usize, 1), fs[0].holes[0].len());
     for ((try fs[0].holes[0].edges(a))) |e| try testing.expectEqual(@as(u64, c), e.name.key);
     try testing.expect(fs[0].holes[0].signedArea() < 0);
 }

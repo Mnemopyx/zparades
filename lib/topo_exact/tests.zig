@@ -29,7 +29,7 @@ fn rect(a: Allocator, x0: f64, y0: f64, x1: f64, y1: f64, key: u64) !Wire {
 
 fn circle(a: Allocator, c: Point, r: f64, key: u64) !Wire {
     var es: std.ArrayList(Edge) = .empty;
-    try Edge.arc(a, &es, c, r, 0, 2 * std.math.pi, .{ .key = key });
+    try es.append(a, Edge.arc(c, r, 0, 2 * std.math.pi, .{ .key = key }));
     return Wire.init(a, es.items);
 }
 
@@ -81,7 +81,7 @@ test "topo exact: fuse, cut and common keep exact areas, and every edge keeps it
     for ((try fused[0].outer.edges(a))) |e| try testing.expect((e.name.key >= 100 and e.name.key < 104) or (e.name.key >= 200 and e.name.key < 204));
 }
 
-test "topo exact: a circle cut from a square is a hole of exact arcs, named as parts of the circle" {
+test "topo exact: a circle cut from a square is a hole: the circle, one arc, named after it" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -90,11 +90,12 @@ test "topo exact: a circle cut from a square is a hole of exact arcs, named as p
     const r = try exact.backend.cut(a, &.{sq}, &.{disc});
     try testing.expectEqual(@as(usize, 1), r.len);
     try testing.expectEqual(@as(usize, 1), r[0].holes.len);
-    try testing.expectApproxEqAbs(100 - std.math.pi * 4, r[0].area(), 1e-9);
+    try testing.expectApproxEqAbs(100 - std.math.pi * 4, r[0].area(), 1e-12);
+    try testing.expectEqual(@as(usize, 1), r[0].holes[0].len());
     var covered: f64 = 0;
     for ((try r[0].holes[0].edges(a))) |e| {
         try testing.expectEqual(@as(u64, 50), e.name.key);
-        try testing.expect(e.curve == .conic);
+        try testing.expect(e.curve == .arc);
         // A hole runs clockwise: against the circle as drawn.
         try testing.expect(e.name.t1 < e.name.t0);
         covered += e.name.t0 - e.name.t1;

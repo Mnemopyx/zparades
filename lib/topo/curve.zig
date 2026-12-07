@@ -322,15 +322,206 @@ pub fn ellipseArc(centre: Point, u: Point, v: Point, from: f64, sweep: f64, out:
     return segs;
 }
 
+/// An arc of an ellipse kept whole, as drawn (the owner, 2026-12-07:
+/// edges keep how they were made, an arc is not split into quarter
+/// conics): c + u cos θ + v sin θ for θ from `from` turning through
+/// `sweep` (radians; counter-clockwise from u towards v when positive; at
+/// most a full turn). `u` and `v` are conjugate semi-diameters, equal and
+/// at right angles for a circle; an affine map maps them, so an arc stays
+/// exact through any placement. `ends` are its ends as joined to its
+/// neighbours (the formula's within rounding). Its parameter t runs
+/// evenly in θ: θ = from + t sweep.
+pub const Arc = struct {
+    c: Point,
+    u: Point,
+    v: Point,
+    from: f64,
+    sweep: f64,
+    ends: [2]Point,
+
+    /// An arc of the circle about `c` of radius `r`.
+    pub fn circle(c: Point, r: f64, from: f64, sweep: f64) Arc {
+        return ellipse(c, .{ .x = r, .y = 0 }, .{ .x = 0, .y = r }, from, sweep);
+    }
+
+    /// An arc of the ellipse c + u cos θ + v sin θ.
+    pub fn ellipse(c: Point, u: Point, v: Point, from: f64, sweep_in: f64) Arc {
+        const sweep = std.math.clamp(sweep_in, -2 * std.math.pi, 2 * std.math.pi);
+        var a: Arc = .{ .c = c, .u = u, .v = v, .from = from, .sweep = sweep, .ends = undefined };
+        a.ends = .{ a.onCurve(from), a.onCurve(from + sweep) };
+        if (@abs(@abs(sweep) - 2 * std.math.pi) < 1e-12) a.ends[1] = a.ends[0];
+        return a;
+    }
+
+    /// The point at angle θ (on the whole ellipse).
+    pub fn onCurve(a: Arc, th: f64) Point {
+        const co = @cos(th);
+        const si = @sin(th);
+        return .{ .x = a.c.x + a.u.x * co + a.v.x * si, .y = a.c.y + a.u.y * co + a.v.y * si };
+    }
+
+    pub fn angle(a: Arc, t: f64) f64 {
+        return a.from + t * a.sweep;
+    }
+
+    pub fn at(a: Arc, t: f64) Point {
+        if (t == 0) return a.ends[0];
+        if (t == 1) return a.ends[1];
+        return a.onCurve(a.angle(t));
+    }
+
+    /// Its velocity d/dt at `t`.
+    pub fn deriv(a: Arc, t: f64) Point {
+        const th = a.angle(t);
+        const co = @cos(th);
+        const si = @sin(th);
+        return .{ .x = (-a.u.x * si + a.v.x * co) * a.sweep, .y = (-a.u.y * si + a.v.y * co) * a.sweep };
+    }
+
+    /// Whether it is an arc of a circle (u and v equal and square).
+    pub fn isCircle(a: Arc) bool {
+        const lu = @sqrt(a.u.x * a.u.x + a.u.y * a.u.y);
+        const lv = @sqrt(a.v.x * a.v.x + a.v.y * a.v.y);
+        const dot = a.u.x * a.v.x + a.u.y * a.v.y;
+        return @abs(lu - lv) <= 1e-12 * @max(lu, 1) and @abs(dot) <= 1e-12 * @max(lu * lv, 1);
+    }
+
+    /// Its radius, when it is an arc of a circle; else the larger of
+    /// its semi-diameters' lengths.
+    pub fn radius(a: Arc) f64 {
+        return @max(@sqrt(a.u.x * a.u.x + a.u.y * a.u.y), @sqrt(a.v.x * a.v.x + a.v.y * a.v.y));
+    }
+
+    /// Whether it turns counter-clockwise (y up) as t grows.
+    pub fn ccw(a: Arc) bool {
+        return (a.u.cross(a.v) > 0) == (a.sweep > 0);
+    }
+
+    /// The part from `t0` to `t1` (`t1 < t0`: run the other way).
+    pub fn sub(a: Arc, t0: f64, t1: f64) Arc {
+        var r: Arc = .{ .c = a.c, .u = a.u, .v = a.v, .from = a.angle(t0), .sweep = (t1 - t0) * a.sweep, .ends = .{ a.at(t0), a.at(t1) } };
+        _ = &r;
+        return r;
+    }
+
+    pub fn reversed(a: Arc) Arc {
+        return .{ .c = a.c, .u = a.u, .v = a.v, .from = a.from + a.sweep, .sweep = -a.sweep, .ends = .{ a.ends[1], a.ends[0] } };
+    }
+
+    pub fn transformed(a: Arc, m: Affine) Arc {
+        const lin: Affine = .{ .a = m.a, .b = m.b, .c = m.c, .d = m.d };
+        return .{ .c = m.apply(a.c), .u = lin.apply(a.u), .v = lin.apply(a.v), .from = a.from, .sweep = a.sweep, .ends = .{ m.apply(a.ends[0]), m.apply(a.ends[1]) } };
+    }
+
+    /// As exact conics, each turning through at most a quarter turn (one
+    /// to four, into `out`), their outer ends exactly its `ends`.
+    pub fn conics(a: Arc, out: *[4]Segment) []Segment {
+        // A circle not mirrored is made as `arc` makes it, so a circle's
+        // conics are the same, bit for bit, as they were before arcs were
+        // kept whole.
+        const segs = if (a.isCircle() and a.u.cross(a.v) > 0)
+            arc(a.c, a.radius(), a.from + std.math.atan2(a.u.y, a.u.x), a.sweep, out)
+        else
+            ellipseArc(a.c, a.u, a.v, a.from, a.sweep, out);
+        segs[0].conic.p[0] = a.ends[0];
+        segs[segs.len - 1].conic.p[2] = a.ends[1];
+        return segs;
+    }
+
+    /// The parameter of the point of its ellipse nearest the direction of
+    /// `p` from its centre (exact for a point on it), within [0, 1] where
+    /// that angle is on the arc; else the nearer end's.
+    pub fn paramOf(a: Arc, p: Point) f64 {
+        // p - c = u cos θ + v sin θ: solve for (cos θ, sin θ).
+        const det = a.u.cross(a.v);
+        if (det == 0 or a.sweep == 0) return 0;
+        const d: Point = .{ .x = p.x - a.c.x, .y = p.y - a.c.y };
+        const co = d.cross(a.v) / det;
+        const si = a.u.cross(d) / det;
+        return a.paramAt(std.math.atan2(si, co));
+    }
+
+    /// Angle θ as a parameter: θ moved by whole turns into the arc's
+    /// range, then clamped to its nearer end.
+    pub fn paramAt(a: Arc, th: f64) f64 {
+        const tau = 2 * std.math.pi;
+        var d = (th - a.from) * std.math.sign(a.sweep);
+        d = d - tau * @floor(d / tau);
+        const span = @abs(a.sweep);
+        if (d <= span + 1e-12) return std.math.clamp(d / span, 0, 1);
+        // Past its end: the nearer end.
+        return if (d - span < tau - d) 1 else 0;
+    }
+
+    /// Steps to flatten it to within `tol` (chords' sagitta).
+    pub fn steps(a: Arc, tol: f64) usize {
+        // An ellipse is the unit circle mapped by [u v]: its chords stray
+        // at most the map's largest stretch times the circle's sagitta.
+        const r = if (a.isCircle()) a.radius() else @sqrt(a.u.x * a.u.x + a.u.y * a.u.y + a.v.x * a.v.x + a.v.y * a.v.y);
+        if (r <= tol) return 1;
+        const step = 2 * std.math.acos(1 - tol / r);
+        return @max(1, @min(1024, @as(usize, @intFromFloat(@ceil(@abs(a.sweep) / step)))));
+    }
+
+    /// This arc's share of a closed wire's signed area (Green's theorem,
+    /// closed form).
+    pub fn areaTerm(a: Arc) f64 {
+        const t0 = a.from;
+        const t1 = a.from + a.sweep;
+        const ds = @sin(t1) - @sin(t0);
+        const dc = @cos(t1) - @cos(t0);
+        return (a.c.x * (a.v.y * ds + a.u.y * dc) - a.c.y * (a.v.x * ds + a.u.x * dc) + a.u.cross(a.v) * a.sweep) / 2;
+    }
+
+    /// Its exact bounds.
+    pub fn bounds(a: Arc) Box {
+        var b = Box.empty.addPoint(a.ends[0]).addPoint(a.ends[1]);
+        // x extremes where -u.x sin θ + v.x cos θ = 0, y likewise.
+        for ([_]f64{ std.math.atan2(a.v.x, a.u.x), std.math.atan2(a.v.y, a.u.y) }) |th0| {
+            for ([_]f64{ th0, th0 + std.math.pi }) |th| {
+                const t = a.paramAt(th);
+                if (t > 0 and t < 1) b = b.addPoint(a.onCurve(a.angle(t)));
+            }
+        }
+        return b;
+    }
+
+    /// The parameters where it crosses height `y`, into `out`.
+    pub fn rootsAtY(a: Arc, y: f64, out: *[3]f64) []f64 {
+        // c.y + u.y cos θ + v.y sin θ = y: R cos(θ - φ) = y - c.y.
+        const r = @sqrt(a.u.y * a.u.y + a.v.y * a.v.y);
+        if (r == 0) return out[0..0];
+        const k = (y - a.c.y) / r;
+        if (k < -1 or k > 1) return out[0..0];
+        const phi = std.math.atan2(a.v.y, a.u.y);
+        const d = std.math.acos(k);
+        var n: usize = 0;
+        for ([_]f64{ phi + d, phi - d }) |th| {
+            const tau = 2 * std.math.pi;
+            var x = (th - a.from) * std.math.sign(a.sweep);
+            x = x - tau * @floor(x / tau);
+            const t = x / @abs(a.sweep);
+            if (t >= 0 and t <= 1) {
+                if (n == 1 and @abs(out[0] - t) < 1e-15) continue;
+                out[n] = t;
+                n += 1;
+            }
+        }
+        return out[0..n];
+    }
+};
+
 pub const Segment = union(enum) {
     line: [2]Point,
     quad: [3]Point,
     cubic: [4]Point,
     conic: Conic,
+    arc: Arc,
 
     pub fn start(s: Segment) Point {
         return switch (s) {
             .conic => |c| c.p[0],
+            .arc => |a| a.ends[0],
             inline else => |p| p[0],
         };
     }
@@ -338,6 +529,7 @@ pub const Segment = union(enum) {
     pub fn end(s: Segment) Point {
         return switch (s) {
             .conic => |c| c.p[2],
+            .arc => |a| a.ends[1],
             inline else => |p| p[p.len - 1],
         };
     }
@@ -350,13 +542,16 @@ pub const Segment = union(enum) {
             .quad => |p| quadAt(p, t),
             .cubic => |p| cubicAt(p, t),
             .conic => |c| c.at(t),
+            .arc => |a| a.at(t),
         };
     }
 
-    /// Its control points (for a conic, without the weight).
+    /// Its control points (for a conic, without the weight; for an arc,
+    /// only its ends: see `Arc`).
     pub fn points(s: *const Segment) []const Point {
         return switch (s.*) {
             .conic => |*c| &c.p,
+            .arc => |*a| &a.ends,
             inline else => |*p| p,
         };
     }
@@ -368,12 +563,14 @@ pub const Segment = union(enum) {
             .quad => |p| .{ .quad = .{ p[2], p[1], p[0] } },
             .cubic => |p| .{ .cubic = .{ p[3], p[2], p[1], p[0] } },
             .conic => |c| .{ .conic = .{ .p = .{ c.p[2], c.p[1], c.p[0] }, .w = c.w } },
+            .arc => |a| .{ .arc = a.reversed() },
         };
     }
 
     pub fn transformed(s: Segment, m: Affine) Segment {
         return switch (s) {
             .conic => |c| .{ .conic = .{ .p = .{ m.apply(c.p[0]), m.apply(c.p[1]), m.apply(c.p[2]) }, .w = c.w } },
+            .arc => |a| .{ .arc = a.transformed(m) },
             inline else => |p, tag| blk: {
                 var q = p;
                 for (&q) |*v| v.* = m.apply(v.*);
@@ -397,6 +594,7 @@ pub const Segment = union(enum) {
                 const tri = (p[0].cross(p[1]) + p[1].cross(p[2]) + p[2].cross(p[0])) / 2;
                 break :blk p[0].cross(p[2]) / 2 + Conic.segmentRatio(c.w) * tri;
             },
+            .arc => |a| a.areaTerm(),
         };
     }
 
@@ -405,6 +603,7 @@ pub const Segment = union(enum) {
         var b = Box.empty.addPoint(s.start()).addPoint(s.end());
         switch (s) {
             .line => {},
+            .arc => |a| return a.bounds(),
             .quad => |p| {
                 inline for (.{ "x", "y" }) |axis| {
                     const a = @field(p[0], axis);
@@ -489,6 +688,16 @@ pub const Segment = union(enum) {
         return b;
     }
 };
+
+/// `s` as segments without arcs: an arc as its exact conics (`Arc.conics`,
+/// into `buf`), anything else itself. For code that reads conics but not
+/// yet arcs.
+pub fn withoutArcs(s: *const Segment, buf: *[4]Segment) []const Segment {
+    return switch (s.*) {
+        .arc => |a| a.conics(buf),
+        else => s[0..1],
+    };
+}
 
 fn quadAt(p: [3]Point, t: f64) Point {
     const u = 1 - t;

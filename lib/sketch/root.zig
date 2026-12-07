@@ -984,6 +984,7 @@ pub const Sketch = struct {
     pub fn setStart(sg: *geom.Segment, p: Point) void {
         switch (sg.*) {
             .conic => |*c| c.p[0] = p,
+            .arc => |*a| a.ends[0] = p,
             inline else => |*q| q[0] = p,
         }
     }
@@ -991,6 +992,7 @@ pub const Sketch = struct {
     pub fn setEnd(sg: *geom.Segment, p: Point) void {
         switch (sg.*) {
             .conic => |*c| c.p[2] = p,
+            .arc => |*a| a.ends[1] = p,
             inline else => |*q| q[q.len - 1] = p,
         }
     }
@@ -1081,10 +1083,9 @@ pub const Sketch = struct {
     /// Geometry `g`'s curves in its own coordinates (its group's
     /// transform left out).
     pub fn appendLocalSegments(s: *const Sketch, a: Allocator, g: Geometry, out: *std.ArrayList(geom.Segment)) Allocator.Error!void {
-        var buf: [4]geom.Segment = undefined;
         switch (g.kind) {
             .segment => |sg| try out.append(a, .{ .line = .{ s.val(sg.a), s.val(sg.b) } }),
-            .circle => |c| try out.appendSlice(a, geom.arc(s.val(c.c), s.vars.items[c.r], 0, 2 * std.math.pi, &buf)),
+            .circle => |c| try out.append(a, .{ .arc = .circle(s.val(c.c), s.vars.items[c.r], 0, 2 * std.math.pi) }),
             .arc => |ar| {
                 const c = s.val(ar.c);
                 const p0 = s.val(ar.a);
@@ -1093,21 +1094,17 @@ pub const Sketch = struct {
                 var sweep = std.math.atan2(p1.y - c.y, p1.x - c.x) - a0;
                 if (sweep <= 0) sweep += 2 * std.math.pi;
                 const r = @sqrt((p0.x - c.x) * (p0.x - c.x) + (p0.y - c.y) * (p0.y - c.y));
-                const segs = geom.arc(c, r, a0, sweep, &buf);
+                var arc: geom.Arc = .circle(c, r, a0, sweep);
                 // Its ends exactly on its end points.
-                segs[0].conic.p[0] = p0;
-                segs[segs.len - 1].conic.p[2] = p1;
-                try out.appendSlice(a, segs);
+                arc.ends = .{ p0, p1 };
+                try out.append(a, .{ .arc = arc });
             },
             .ellipse => |e| {
                 const k = s.ellipseFrame(e);
-                const segs = geom.ellipseArc(k.c, k.u, k.v, k.t0, k.sweep, &buf);
-                if (e.ends) |en| {
-                    // Its ends exactly on its end points.
-                    segs[0].conic.p[0] = s.val(en[0]);
-                    segs[segs.len - 1].conic.p[2] = s.val(en[1]);
-                }
-                try out.appendSlice(a, segs);
+                var arc: geom.Arc = .ellipse(k.c, k.u, k.v, k.t0, k.sweep);
+                // Its ends exactly on its end points.
+                if (e.ends) |en| arc.ends = .{ s.val(en[0]), s.val(en[1]) };
+                try out.append(a, .{ .arc = arc });
             },
             .bezier => |bz| try out.append(a, .{ .cubic = s.bezierPoints(bz) }),
             .polar_grid => |pg| try s.polarGridSegments(a, pg, out),

@@ -22,6 +22,19 @@ pub fn lastError() []const u8 {
     return std.mem.span(c.os_last_error());
 }
 
+/// A wire's segments as the shim takes them: an arc as its exact conics
+/// (the shim has no arc kind yet).
+pub fn toSegs(a: Allocator, w: Wire) Allocator.Error![]c.os_segment {
+    var out: std.ArrayList(c.os_segment) = .empty;
+    for (w.segments) |*sg| {
+        var buf: [4]geom.Segment = undefined;
+        for (geom.withoutArcs(sg, &buf)) |p| try out.append(a, toSeg(p));
+    }
+    return out.toOwnedSlice(a);
+}
+
+/// One segment without arcs (`toSegs` takes arcs apart) as the shim
+/// takes it.
 pub fn toSeg(s: geom.Segment) c.os_segment {
     var o: c.os_segment = .{ .kind = 0, .pts = @splat(0), .w = 0 };
     var buf: [4]geom.Point = undefined;
@@ -47,6 +60,7 @@ pub fn toSeg(s: geom.Segment) c.os_segment {
             @memcpy(buf[0..3], &k.p);
             break :blk buf[0..3];
         },
+        .arc => unreachable,
     };
     for (pts, 0..) |q, k| {
         o.pts[2 * k] = q.x;
@@ -77,9 +91,20 @@ fn toFaces(a: Allocator, faces: []const Face, edges: *std.ArrayList(Edge)) Alloc
         const ws = try a.alloc(c.os_contour, 1 + f.holes.len);
         for (ws, 0..) |*w, i| {
             const wire = if (i == 0) f.outer else f.holes[i - 1];
-            const segs = try a.alloc(c.os_segment, wire.len());
-            for (wire.segments, segs) |sg, *s| s.* = toSeg(sg);
-            for (0..wire.len()) |k| try edges.append(a, wire.edge(k));
+            var list: std.ArrayList(c.os_segment) = .empty;
+            for (wire.segments, 0..) |*sg, k| {
+                var buf: [4]geom.Segment = undefined;
+                const parts = geom.withoutArcs(sg, &buf);
+                const e = wire.edge(k);
+                for (parts, 0..) |p, j| {
+                    try list.append(a, toSeg(p));
+                    // Each conic of an arc stands for its share of it.
+                    const n: f64 = @floatFromInt(parts.len);
+                    const fj: f64 = @floatFromInt(j);
+                    try edges.append(a, if (sg.* == .arc) .{ .curve = .{ .arc = sg.arc.sub(fj / n, (fj + 1) / n) }, .name = e.name.sub(fj / n, (fj + 1) / n) } else e);
+                }
+            }
+            const segs = list.items;
             w.* = .{ .segs = segs.ptr, .count = segs.len };
         }
         o.* = .{ .wires = ws.ptr, .n_wires = ws.len };
@@ -144,8 +169,7 @@ fn named(src: Edge, piece: geom.Segment) topo.Name {
 pub fn sweep(a: Allocator, profile: Face, spine: Wire) topo.Error!*c.os_solid {
     var ignored: std.ArrayList(Edge) = .empty;
     const pf = try toFaces(a, &.{profile}, &ignored);
-    const segs = try a.alloc(c.os_segment, spine.len());
-    for (spine.segments, segs) |sg, *s| s.* = toSeg(sg);
+    const segs = try toSegs(a, spine);
     const sp: c.os_contour = .{ .segs = segs.ptr, .count = segs.len };
     var out: ?*c.os_solid = null;
     if (c.os_solid_sweep(&pf[0], &sp, &out) != c.OS_OK) return error.Failed;

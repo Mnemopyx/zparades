@@ -131,7 +131,7 @@ pub fn roundRect(a: Allocator, cx: f64, cy: f64, w: f64, h: f64, r_in: f64, key:
     const centres = [4]Point{ .{ .x = x1 - r, .y = y0 + r }, .{ .x = x1 - r, .y = y1 - r }, .{ .x = x0 + r, .y = y1 - r }, .{ .x = x0 + r, .y = y0 + r } };
     for (0..4) |i| {
         if (!sides[i][0].eql(sides[i][1])) try es.append(a, .line(sides[i][0], sides[i][1], .{ .key = key + i }));
-        if (r > 0) try Edge.arc(a, &es, centres[i], r, -pi / 2.0 + pi / 2.0 * @as(f64, @floatFromInt(i)), pi / 2.0, .{ .key = key + 4 + i });
+        if (r > 0) try es.append(a, Edge.arc(centres[i], r, -pi / 2.0 + pi / 2.0 * @as(f64, @floatFromInt(i)), pi / 2.0, .{ .key = key + 4 + i }));
     }
     const e = es.items;
     for (e[1..], 1..) |*x, k| setEnds(&x.curve, e[k - 1].end(), x.end());
@@ -263,6 +263,7 @@ pub fn setEnds(s: *Segment, p0: Point, p1: Point) void {
             c.p[0] = p0;
             c.p[2] = p1;
         },
+        .arc => |*a| a.ends = .{ p0, p1 },
         inline else => |*q| {
             q[0] = p0;
             q[q.len - 1] = p1;
