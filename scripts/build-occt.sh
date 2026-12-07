@@ -6,8 +6,9 @@
 #   JOBS  parallel jobs (default: ninja's choice)
 #   CPU   zig -mcpu value (default: baseline, so the libraries run on any
 #         machine of this architecture; "native" tunes for this one only)
-#   TARGET  zig target to build for (default: this machine's), e.g.
-#         x86_64-windows-gnu to cross-build OCCT for Windows from Linux
+#   TARGET  zig target to build for (default: x86_64-linux-gnu.2.28 on 64-bit
+#         Linux, else this machine's), e.g. x86_64-windows-gnu to cross-build
+#         OCCT for Windows from Linux
 #
 # Needs git, cmake and ninja. Takes about 17 minutes on 4 cores (13 for
 # Windows, cross-built from Linux).
@@ -24,6 +25,12 @@ work=${2:-$PWD/occt-work}
 zig=${ZIG:-zig}
 cpu=${CPU:-baseline}
 target=${TARGET:-}
+# Linux x86-64 builds for glibc 2.28 (RHEL/Alma 8, Debian 10, Ubuntu 18.10 and
+# later) unless told otherwise: the archive then links into programs for any
+# glibc from 2.28 up. Zig supplies that glibc's headers and stubs.
+if [ -z "$target" ] && [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then
+    target=x86_64-linux-gnu.2.28
+fi
 tag=V8_0_1
 # RapidJSON (MIT, header only) for the glTF writer (TKDEGLTF), pinned.
 rapidjson_commit=297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
@@ -74,24 +81,26 @@ case $target in
     *-windows-*) cross="-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=${target%%-*}" ;;
 esac
 
-# All modules off; name only the toolkits needed. OCCT adds their dependencies.
-# XDE (TKXCAF) pulls in TKV3d and TKService, which build without FreeType, X11 or OpenGL.
-# TKOffset: general pipes (sweeps along any spine), offsets; TKFillet: solid
-# fillets and chamfers (with TKBool); TKDEGLTF, TKDEOBJ (over TKRWMesh): mesh
-# export with colours, the glTF writer through RapidJSON.
+# Every module that needs no third-party library beyond RapidJSON (header
+# only): foundation, modelling data and algorithms, visualization (TKV3d,
+# TKService, TKMeshVS: no OpenGL, so no TKOpenGl; no FreeType, X11 or Tk),
+# the application framework (OCAF, its binary and XML formats, TObj) and data
+# exchange (STEP, IGES, glTF, OBJ, VRML, STL, PLY, XCAF). Left out: Draw (the
+# test shell, Tcl/Tk), TBB, FFmpeg, FreeImage, VTK, Draco, OpenVR.
+# A static library unused by a program adds nothing to it.
 cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_C_COMPILER="$wrap/zig-cc" -DCMAKE_CXX_COMPILER="$wrap/zig-c++" \
     -DCMAKE_AR="$wrap/zig-ar" -DCMAKE_RANLIB="$wrap/zig-ranlib" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_LIBRARY_TYPE=Static \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DINSTALL_DIR_LAYOUT=Unix $cross \
-    -DBUILD_MODULE_FoundationClasses=OFF -DBUILD_MODULE_ModelingData=OFF \
-    -DBUILD_MODULE_ModelingAlgorithms=OFF -DBUILD_MODULE_Visualization=OFF \
-    -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_MODULE_DataExchange=OFF \
+    -DBUILD_MODULE_FoundationClasses=ON -DBUILD_MODULE_ModelingData=ON \
+    -DBUILD_MODULE_ModelingAlgorithms=ON -DBUILD_MODULE_Visualization=ON \
+    -DBUILD_MODULE_ApplicationFramework=ON -DBUILD_MODULE_DataExchange=ON \
     -DBUILD_MODULE_Draw=OFF \
-    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP;TKBO;TKPrim;TKOffset;TKFillet;TKDEGLTF;TKDEOBJ" \
     -DUSE_RAPIDJSON=ON -D3RDPARTY_RAPIDJSON_INCLUDE_DIR="$rapidjson/include" \
     -DUSE_FREETYPE=OFF -DUSE_TK=OFF -DUSE_XLIB=OFF -DUSE_OPENGL=OFF \
-    -DUSE_GLES2=OFF -DUSE_FREEIMAGE=OFF -DUSE_TBB=OFF
+    -DUSE_GLES2=OFF -DUSE_D3D=OFF -DUSE_FREEIMAGE=OFF -DUSE_FFMPEG=OFF \
+    -DUSE_OPENVR=OFF -DUSE_TBB=OFF -DUSE_VTK=OFF -DUSE_DRACO=OFF
 
 if [ -n "${JOBS:-}" ]; then
     ninja -C "$build" -j "$JOBS" install

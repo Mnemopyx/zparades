@@ -76,8 +76,9 @@ jobs:
 
       - name: Build OCCT (baseline CPU)
         run: |
-          # The runner's own target is built natively, as before; others cross.
-          case $TARGET in x86_64-linux-gnu) cross= ;; *) cross=$TARGET ;; esac
+          # Linux for glibc 2.28 (zig's headers and stubs, not the runner's
+          # 2.39), so the archive links into programs for any glibc from 2.28.
+          case $TARGET in x86_64-linux-gnu) cross=x86_64-linux-gnu.2.28 ;; *) cross=$TARGET ;; esac
           TARGET=$cross CPU=baseline scripts/build-occt.sh "$RUNNER_TEMP/occt-install" "$RUNNER_TEMP/occt-work"
 
       - name: Check the bridge against it
@@ -86,10 +87,8 @@ jobs:
             *-windows-*)
               "$ZIG" build install fab -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install"
               WINEDEBUG=-all wine zig-out/bin/occt-bridge-test.exe ;;
-            # Linux is built natively (glibc 2.39's headers): checked
-            # natively too, as -Dtarget=x86_64-linux-gnu means an older
-            # glibc that lacks __isoc23_strtol, mallinfo2 and the like.
-            x86_64-linux-gnu) "$ZIG" build occt-test -Docct="$RUNNER_TEMP/occt-install" ;;
+            # Linked for glibc 2.28, as it was built and as releases link it.
+            x86_64-linux-gnu) "$ZIG" build occt-test -Dtarget=x86_64-linux-gnu.2.28 -Docct="$RUNNER_TEMP/occt-install" ;;
             *) "$ZIG" build occt-test -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install" ;;
           esac
 
