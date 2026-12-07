@@ -179,6 +179,112 @@ pub fn main() !void {
     try solids(sdoc.?);
     try check(c.os_doc_write_step(sdoc.?, "fdm_test.step"));
     std.debug.print("wrote fdm_test.step\n", .{});
+    // The same parts for other programs, named and coloured.
+    try check(c.os_doc_write_gltf(sdoc.?, "fdm_test.glb", 0.05, 1));
+    try check(c.os_doc_write_gltf(sdoc.?, "fdm_test.gltf", 0.05, 0));
+    try check(c.os_doc_write_obj(sdoc.?, "fdm_test.obj", 0.05));
+    inline for (.{ "fdm_test.glb", "fdm_test.gltf", "fdm_test.bin", "fdm_test.obj", "fdm_test.mtl" }) |f| {
+        const st = std.Io.Dir.cwd().statFile(std.Options.debug_io, f, .{}) catch {
+            std.debug.print("{s}: not written\n", .{f});
+            return error.NotWritten;
+        };
+        if (st.size == 0) return error.NotWritten;
+        std.debug.print("wrote {s} ({d} bytes)\n", .{ f, st.size });
+    }
+    try pipes();
+    try rounded();
+}
+
+/// Sweeps along spines only OCCT's general pipe takes: a Bezier S-curve
+/// (open) and a closed ellipse made of conics, a 2 x 3 profile centred on
+/// the spine, so the volume is its area times the spine's length.
+fn pipes() !void {
+    const prof = [_]c.os_segment{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
+    const pw = [_]c.os_contour{contour(&prof)};
+    const pf: c.os_face2d = .{ .wires = &pw, .n_wires = 1 };
+    const s_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0 }};
+    var len: f64 = 0;
+    {
+        const n = 20000;
+        var prev = [2]f64{ 0, 0 };
+        for (1..n + 1) |i| {
+            const t: f64 = @as(f64, @floatFromInt(i)) / n;
+            const u = 1 - t;
+            const x = 3 * u * u * t * 20 + 3 * u * t * t * 20 + t * t * t * 40;
+            const y = 3 * u * t * t * 20 + t * t * t * 20;
+            len += std.math.hypot(x - prev[0], y - prev[1]);
+            prev = .{ x, y };
+        }
+    }
+    var s: ?*c.os_solid = null;
+    try check(c.os_solid_sweep(&pf, &contour(&s_curve), &s));
+    defer c.os_solid_free(s);
+    try expectNear("sweep along a Bezier", s.?, 6 * len, 1e-3);
+
+    // An ellipse 30 x 20 as four conic quarters (weight 1/sqrt 2).
+    const w = std.math.sqrt1_2;
+    const ell = [_]c.os_segment{
+        .{ .kind = c.OS_CONIC, .pts = .{ 15, 0, 15, 10, 0, 10, 0, 0 }, .w = w },
+        .{ .kind = c.OS_CONIC, .pts = .{ 0, 10, -15, 10, -15, 0, 0, 0 }, .w = w },
+        .{ .kind = c.OS_CONIC, .pts = .{ -15, 0, -15, -10, 0, -10, 0, 0 }, .w = w },
+        .{ .kind = c.OS_CONIC, .pts = .{ 0, -10, 15, -10, 15, 0, 0, 0 }, .w = w },
+    };
+    // Ramanujan's perimeter of an ellipse, a 15, b 10.
+    const a_: f64 = 15;
+    const b_: f64 = 10;
+    const h = (a_ - b_) * (a_ - b_) / ((a_ + b_) * (a_ + b_));
+    const perim = std.math.pi * (a_ + b_) * (1 + 3 * h / (10 + std.math.sqrt(4 - 3 * h)));
+    var e: ?*c.os_solid = null;
+    try check(c.os_solid_sweep(&pf, &contour(&ell), &e));
+    defer c.os_solid_free(e);
+    try expectNear("sweep round an ellipse", e.?, 6 * perim, 1e-3);
+}
+
+/// Its volume within `rel` of `expected`, and valid.
+fn expectNear(name: []const u8, s: *const c.os_solid, expected: f64, rel: f64) !void {
+    var v: f64 = 0;
+    var valid: c_int = 0;
+    try check(c.os_solid_props(s, &v, &valid));
+    std.debug.print("{s}: volume {d:.6} (expected {d:.6}, rel {e}), valid {d}\n", .{ name, v, expected, (v - expected) / expected, valid });
+    if (@abs(v - expected) > rel * expected) return error.VolumeMismatch;
+    if (valid != 1) return error.InvalidSolid;
+}
+
+/// A 10 x 10 x 2 block's four upright edges filleted (r 1) and chamfered
+/// (1), picked from os_solid_edges as the edges that run up.
+fn rounded() !void {
+    const sq = [_]c.os_segment{ line(0, 0, 10, 0), line(10, 0, 10, 10), line(10, 10, 0, 10), line(0, 10, 0, 0) };
+    const block = try extrude(&.{contour(&sq)}, 0, 2);
+    defer c.os_solid_free(block);
+    var info: [*c]c.os_edge_info = undefined;
+    var n: usize = 0;
+    try check(c.os_solid_edges(block, &info, &n));
+    defer c.os_mem_free(info);
+    var up: [4]c_uint = undefined;
+    var k: usize = 0;
+    for (0..n) |i| {
+        const ed = info[i];
+        if (@abs(ed.a[0] - ed.b[0]) < 1e-9 and @abs(ed.a[1] - ed.b[1]) < 1e-9 and k < 4) {
+            up[k] = @intCast(i);
+            k += 1;
+        }
+    }
+    if (n != 12 or k != 4) return error.WrongEdges;
+    var f: ?*c.os_solid = null;
+    try check(c.os_solid_fillet(block, &up, 4, 1, &f));
+    defer c.os_solid_free(f);
+    try expectSolid("block filleted", f.?, 200 - 4 * (1 - std.math.pi / 4.0) * 2);
+    var ch: ?*c.os_solid = null;
+    try check(c.os_solid_chamfer(block, &up, 4, 1, &ch));
+    defer c.os_solid_free(ch);
+    try expectSolid("block chamfered", ch.?, 200 - 4 * 0.5 * 2);
+    // Too large: refused, not a crash.
+    var big: ?*c.os_solid = null;
+    if (c.os_solid_fillet(block, &up, 4, 6, &big) == c.OS_OK) {
+        c.os_solid_free(big);
+        return error.ExpectedFailure;
+    }
+    std.debug.print("fillet too large -> {s}\n", .{std.mem.span(c.os_last_error())});
 }
 
 // lib/topo's two backends, Graven's exact geometry and OCCT, on the same
