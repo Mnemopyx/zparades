@@ -86,6 +86,10 @@ jobs:
             *-windows-*)
               "$ZIG" build install fab -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install"
               WINEDEBUG=-all wine zig-out/bin/occt-bridge-test.exe ;;
+            # Linux is built natively (glibc 2.39's headers): checked
+            # natively too, as -Dtarget=x86_64-linux-gnu means an older
+            # glibc that lacks __isoc23_strtol, mallinfo2 and the like.
+            x86_64-linux-gnu) "$ZIG" build occt-test -Docct="$RUNNER_TEMP/occt-install" ;;
             *) "$ZIG" build occt-test -Dtarget="$TARGET" -Docct="$RUNNER_TEMP/occt-install" ;;
           esac
 
