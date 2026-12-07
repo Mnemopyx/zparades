@@ -71,7 +71,7 @@ jobs:
           # Windows builds' bridge test runs under Wine (Ubuntu 24.04: the command is wine; wine64 is not on the path).
           case $TARGET in *-windows-*) sudo apt-get install -y wine wine64 ;; esac
           # The zig Graven builds with: the archive is tied to its libc++.
-          python3 -m pip install --user ziglang==0.17.0
+          python3 -m pip install --user ziglang==0.17.0.post0
           echo "ZIG=$(python3 -c 'import ziglang, os; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')" >> "$GITHUB_ENV"
 
       - name: Build OCCT (baseline CPU)
