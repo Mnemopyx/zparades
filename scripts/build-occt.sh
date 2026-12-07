@@ -25,6 +25,8 @@ zig=${ZIG:-zig}
 cpu=${CPU:-baseline}
 target=${TARGET:-}
 tag=V8_0_1
+# RapidJSON (MIT, header only) for the glTF writer (TKDEGLTF), pinned.
+rapidjson_commit=297637bc0a0f00dc504dbc1a47ebdaa577f8ae19
 recipe=$(sha256sum "$0" | cut -d' ' -f1)
 
 mkdir -p "$work"
@@ -34,6 +36,13 @@ wrap="$work/zig-wrappers"
 
 if [ ! -d "$src/.git" ]; then
     git clone --depth 1 --branch "$tag" https://github.com/Open-Cascade-SAS/occt "$src"
+fi
+
+rapidjson="$work/rapidjson"
+if [ ! -d "$rapidjson/.git" ]; then
+    git init -q "$rapidjson"
+    git -C "$rapidjson" fetch -q --depth 1 https://github.com/Tencent/rapidjson "$rapidjson_commit"
+    git -C "$rapidjson" checkout -q FETCH_HEAD
 fi
 
 # OCCT adds GCC's libstdc++ to its Linux thread libraries. Zig links libc++,
@@ -67,6 +76,9 @@ esac
 
 # All modules off; name only the toolkits needed. OCCT adds their dependencies.
 # XDE (TKXCAF) pulls in TKV3d and TKService, which build without FreeType, X11 or OpenGL.
+# TKOffset: general pipes (sweeps along any spine), offsets; TKFillet: solid
+# fillets and chamfers (with TKBool); TKDEGLTF, TKDEOBJ (over TKRWMesh): mesh
+# export with colours, the glTF writer through RapidJSON.
 cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_C_COMPILER="$wrap/zig-cc" -DCMAKE_CXX_COMPILER="$wrap/zig-c++" \
     -DCMAKE_AR="$wrap/zig-ar" -DCMAKE_RANLIB="$wrap/zig-ranlib" \
@@ -76,7 +88,8 @@ cmake -S "$src" -B "$build" -G Ninja \
     -DBUILD_MODULE_ModelingAlgorithms=OFF -DBUILD_MODULE_Visualization=OFF \
     -DBUILD_MODULE_ApplicationFramework=OFF -DBUILD_MODULE_DataExchange=OFF \
     -DBUILD_MODULE_Draw=OFF \
-    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP;TKBO;TKPrim" \
+    -DBUILD_ADDITIONAL_TOOLKITS="TKDESTEP;TKBO;TKPrim;TKOffset;TKFillet;TKDEGLTF;TKDEOBJ" \
+    -DUSE_RAPIDJSON=ON -D3RDPARTY_RAPIDJSON_INCLUDE_DIR="$rapidjson/include" \
     -DUSE_FREETYPE=OFF -DUSE_TK=OFF -DUSE_XLIB=OFF -DUSE_OPENGL=OFF \
     -DUSE_GLES2=OFF -DUSE_FREEIMAGE=OFF -DUSE_TBB=OFF
 
@@ -91,6 +104,7 @@ zig_version=$("$zig" version)
 [ -n "$target" ] || target=$("$zig" env | sed -n 's/^ *\.target = "\([^-.]*\)-\([^-.]*\)[^-]*-\([a-z]*\).*/\1-\2-\3/p')
 cat > "$prefix/MANIFEST" <<EOF
 occt=$tag
+rapidjson=$rapidjson_commit
 zig=$zig_version
 target=$target
 cpu=$cpu

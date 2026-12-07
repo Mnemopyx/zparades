@@ -56,6 +56,11 @@ for lib in "$prefix"/lib/*.a; do
 done
 cp "$manifest" "$root/MANIFEST"
 cp "$src/LICENSE_LGPL_21.txt" "$src/OCCT_LGPL_EXCEPTION.txt" "$root/"
+# RapidJSON (header only, compiled into TKDEGLTF): its licence beside OCCT's.
+rapidjson=$(field rapidjson)
+if [ -n "$rapidjson" ]; then
+    cp "$src/../rapidjson/license.txt" "$root/RAPIDJSON_LICENSE.txt"
+fi
 cat > "$root/SOURCE" <<EOF
 Open CASCADE Technology $version, built as static libraries with zig c++
 $zig_version for $target (cpu: baseline), stripped of debug information.
@@ -71,6 +76,14 @@ so that GCC's libstdc++ is not linked beside Zig's libc++.
 OCCT is licensed under the GNU LGPL 2.1 with the Open CASCADE exception:
 see LICENSE_LGPL_21.txt and OCCT_LGPL_EXCEPTION.txt.
 EOF
+if [ -n "$rapidjson" ]; then
+    cat >> "$root/SOURCE" <<EOF
+
+The glTF writer (TKDEGLTF) is compiled with RapidJSON, header only:
+https://github.com/Tencent/rapidjson, commit $rapidjson, under the MIT
+licence (RAPIDJSON_LICENSE.txt).
+EOF
+fi
 
 archive="$out/$name.tar.xz"
 # The files at the archive's root, with no folder around them: Zig's package
