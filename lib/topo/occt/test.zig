@@ -136,6 +136,7 @@ fn meshed() !void {
 pub fn main() !void {
     try topoBackends();
     try sweeps();
+    try sections();
     try meshed();
     var doc: ?*c.os_doc = null;
     try check(c.os_doc_new(&doc));
@@ -481,4 +482,55 @@ fn sweeps() !void {
         _ = std.c.fwrite(out.items.ptr, 1, out.items.len, f);
         _ = std.c.fclose(f);
     }
+}
+
+/// Exact sections and 2D faces cut into a solid along a plane's normal
+/// (the owner, 2026-12-08): a block 20 x 10 x 5 about the origin (z from
+/// 0), a hole r 2 down through it at (5, -2.5).
+fn sections() !void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const outline = [_]c.os_segment{ line(-10, -5, 10, -5), line(10, -5, 10, 5), line(10, 5, -10, 5), line(-10, 5, -10, -5) };
+    // The hole one whole arc (OCCT's own circle, so its sections are too).
+    const hole = [_]c.os_segment{.{ .kind = c.OS_ARC, .pts = .{ 7, -2.5, 7, -2.5, 0, 0, 0, 0 }, .w = 0, .arc = .{ 5, -2.5, 2, 0, 0, 2, 0, 2 * std.math.pi } }};
+    const block = try extrude(&.{ contour(&outline), contour(&hole) }, 0, 5);
+    defer c.os_solid_free(block);
+    // Across y at the hole's centre, looking along +y (x across, z up):
+    // two rectangles, 20 x 5 less the hole's 4.
+    const front: occt_topo.Plane = .{ .o = .{ 0, -2.5, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } };
+    const fs = try occt_topo.section(a, block, front);
+    var area: f64 = 0;
+    for (fs) |f| area += @abs(f.area());
+    std.debug.print("section across y: {d} faces, area {d:.6} (80)\n", .{ fs.len, area });
+    if (fs.len != 2 or @abs(area - 80) > 1e-6) return error.Section;
+    // Level at z 2.5: the block's outline with the hole, the hole an arc.
+    const level: occt_topo.Plane = .{ .o = .{ 0, 0, 2.5 }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } };
+    const ls = try occt_topo.section(a, block, level);
+    if (ls.len != 1 or ls[0].holes.len != 1) return error.Section;
+    const arcs = for (ls[0].holes[0].segments) |sg| {
+        if (sg != .arc) break false;
+    } else true;
+    const larea = @abs(ls[0].area());
+    std.debug.print("section level: {d} hole, arcs whole {}, area {d:.6} ({d:.6})\n", .{ ls[0].holes.len, arcs, larea, 200 - std.math.pi * 4 });
+    if (!arcs or @abs(larea - (200 - std.math.pi * 4)) > 1e-6) return error.Section;
+    // A circle r 1.5 drawn on a plane square to x, at y 2.5, z 2.5, swept
+    // through all and cut out: a hole along x, 20 long.
+    const side: occt_topo.Plane = .{ .o = .{ 0, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 1.5, 0, 2 * std.math.pi, .{ .key = 1 })});
+    const disc = try topo.Face.fromWire(a, ring);
+    const bored = try occt_topo.cutFaces(a, block, side, &.{disc}, -std.math.inf(f64), std.math.inf(f64));
+    defer c.os_solid_free(bored);
+    try expectSolid("2D circle cut through along x", bored, 5 * (200 - std.math.pi * 4) - 20 * std.math.pi * 2.25);
+    // Only 3 deep from the plane at x 7 inward (d -3 .. 0 along +x).
+    const end: occt_topo.Plane = .{ .o = .{ 10, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const blind = try occt_topo.cutFaces(a, block, end, &.{disc}, -3, 1);
+    defer c.os_solid_free(blind);
+    try expectSolid("2D circle cut 3 deep from the end", blind, 5 * (200 - std.math.pi * 4) - 3 * std.math.pi * 2.25);
+    // The bored block's section across x at 0: the bore a hole in it.
+    const across: occt_topo.Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const xs = try occt_topo.section(a, bored, across);
+    if (xs.len != 1 or xs[0].holes.len != 1) return error.Section;
+    std.debug.print("section of the bored block across x: area {d:.6} ({d:.6})\n", .{ @abs(xs[0].area()), 50 - std.math.pi * 2.25 });
+    if (@abs(@abs(xs[0].area()) - (50 - std.math.pi * 2.25)) > 1e-6) return error.Section;
 }

@@ -122,6 +122,12 @@ fn run(_: ?*anyopaque, a: Allocator, op: topo.Op, x: []const Face, y: []const Fa
     if (c.os_faces2d_boolean(code, fx.ptr, fx.len, fy.ptr, fy.len, &r) != c.OS_OK) return error.Failed;
     defer c.os_faces2d_free(&r);
 
+    return facesFrom(a, r, inputs.items);
+}
+
+/// The shim's faces as topology faces, each edge named after the input
+/// edge it came from (`inputs`, by the shim's `src`), else unnamed.
+fn facesFrom(a: Allocator, r: c.os_faces2d, inputs: []const Edge) topo.Error![]Face {
     const segs = r.segs[0..r.n_segs];
     const srcs = r.src[0..r.n_segs];
     const wire_first = r.wire_first[0..r.n_wires];
@@ -133,7 +139,7 @@ fn run(_: ?*anyopaque, a: Allocator, op: topo.Op, x: []const Face, y: []const Fa
         const es = try a.alloc(Edge, hi - lo);
         for (es, segs[lo..hi], srcs[lo..hi]) |*e, s, src| {
             const curve = fromSeg(s) orelse return error.Failed;
-            e.* = .{ .curve = curve, .name = if (src < 0) topo.Name.none else named(inputs.items[@intCast(src)], curve) };
+            e.* = .{ .curve = curve, .name = if (src < 0) topo.Name.none else named(inputs[@intCast(src)], curve) };
         }
         // Joined exactly (OCCT's ends agree within its tolerance).
         for (es[1..], 1..) |*e, k| topo.setEnds(&e.curve, es[k - 1].end(), e.end());
@@ -150,6 +156,43 @@ fn run(_: ?*anyopaque, a: Allocator, op: topo.Op, x: []const Face, y: []const Fa
         f.* = try Face.init(a, wires[lo], wires[lo + 1 .. hi]);
     }
     return out;
+}
+
+/// A plane in space: its origin, its x direction (u in it) and its normal
+/// (v = normal × u). Its 2D geometry is drawn in (u, v).
+pub const Plane = struct {
+    o: [3]f64,
+    x: [3]f64,
+    n: [3]f64,
+
+    pub const xy: Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } };
+
+    fn c_(p: Plane) c.os_plane {
+        return .{ .o = p.o, .x = p.x, .n = p.n };
+    }
+};
+
+/// The exact section of solid `s` by `plane`: its faces in the plane's
+/// (u, v), lines and arcs kept whole (other curves as Béziers within
+/// 1e-4 mm); none when the plane misses it.
+pub fn section(a: Allocator, s: *const c.os_solid, plane: Plane) topo.Error![]Face {
+    var r: c.os_faces2d = undefined;
+    const pl = plane.c_();
+    if (c.os_solid_section(s, &pl, &r) != c.OS_OK) return error.Failed;
+    defer c.os_faces2d_free(&r);
+    return facesFrom(a, r, &.{});
+}
+
+/// `faces`, drawn on `plane`, swept along its normal from `d0` to `d1`
+/// (infinite: through all) and cut out of `s`: 2D geometry projected into
+/// 3D as a cut. Free the result with `c.os_solid_free`.
+pub fn cutFaces(a: Allocator, s: *const c.os_solid, plane: Plane, faces: []const Face, d0: f64, d1: f64) topo.Error!*c.os_solid {
+    var ignored: std.ArrayList(Edge) = .empty;
+    const fs = try toFaces(a, faces, &ignored);
+    const pl = plane.c_();
+    var out: ?*c.os_solid = null;
+    if (c.os_solid_cut_faces(s, &pl, fs.ptr, fs.len, d0, d1, &out) != c.OS_OK) return error.Failed;
+    return out.?;
 }
 
 /// A piece's name: its source's key, the part of the source between the
