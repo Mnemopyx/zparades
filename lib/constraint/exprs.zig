@@ -60,6 +60,10 @@ pub const Table = struct {
     memo_rev: u64 = std.math.maxInt(u64),
 
     pub fn deinit(t: *Table, a: Allocator) void {
+        for (t.entries.items) |e| {
+            a.free(e.name);
+            freeResolved(a, e);
+        }
         t.entries.deinit(a);
         t.memo.deinit(a);
     }
@@ -72,7 +76,9 @@ pub const Table = struct {
         }
         const id: ExprId = @enumFromInt(t.entries.items.len);
         var e: Entry = .{ .name = try a.dupe(u8, name), .text = "" };
+        errdefer a.free(e.name);
         try t.resolve(a, &e, id, text, out);
+        errdefer freeResolved(a, e);
         try t.entries.append(a, e);
         t.memo_rev = std.math.maxInt(u64);
         return id;
@@ -85,6 +91,7 @@ pub const Table = struct {
         const e = t.get(id) orelse return error.NoSuchExpr;
         var n = e.*;
         try t.resolve(a, &n, id, text, out);
+        freeResolved(a, e.*);
         e.* = n;
         t.memo_rev = std.math.maxInt(u64);
     }
@@ -103,11 +110,23 @@ pub const Table = struct {
         return null;
     }
 
+    fn freeResolved(a: Allocator, e: Entry) void {
+        a.free(e.text);
+        a.free(e.names);
+        a.free(e.refs);
+    }
+
+    /// Gives `e` its own copy of `text_in` (trimmed), the names in it
+    /// (slices of that copy) and what each refers to; `e` is left as it
+    /// was when refused.
     fn resolve(t: *Table, a: Allocator, e: *Entry, self: ExprId, text_in: []const u8, out: Outside) Error!void {
-        const text = std.mem.trim(u8, text_in, " ");
+        const text = try a.dupe(u8, std.mem.trim(u8, text_in, " "));
+        errdefer a.free(text);
         var names: std.ArrayList([]const u8) = .empty;
+        errdefer names.deinit(a);
         try namesIn(a, text, &names);
         const refs = try a.alloc(Ref, names.items.len);
+        errdefer a.free(refs);
         for (names.items, refs) |nm, *r| {
             if (t.find(nm)) |id| {
                 if (id == self or t.reaches(id, self)) return error.Cycle;
@@ -125,8 +144,8 @@ pub const Table = struct {
             error.Domain => {},
             else => return err,
         };
-        e.text = try a.dupe(u8, text);
-        e.names = names.items;
+        e.text = text;
+        e.names = try names.toOwnedSlice(a);
         e.refs = refs;
     }
 

@@ -45,6 +45,7 @@ pub const enclosed = @import("enclosed.zig");
 pub const tessellation = @import("tessellation.zig");
 /// Paths marked in equal parts: grids along paths (wires).
 pub const wires = @import("wires.zig");
+pub const from_path = @import("from_path.zig");
 const wires_ = wires;
 
 const Allocator = std.mem.Allocator;
@@ -166,7 +167,56 @@ pub const Sketch = struct {
     /// that name); `image` the document's image (its ID) shown otherwise.
     picture_links: std.ArrayList(PictureLink) = .empty,
 
+    /// Values its expressions take from outside it: dotted names
+    /// (`sheet.row.column`, a sheet's cell) with the value the document
+    /// gave each when it last looked (`Model.syncSketchCells`). Made
+    /// again, never saved.
+    outside: std.ArrayList(OutsideValue) = .empty,
+
+    pub const unsaved = .{"outside"};
+
     pub const PictureLink = struct { group: GroupId, name: []const u8 = "", image: u64 = 0 };
+    pub const OutsideValue = struct { name: []const u8, value: f64 };
+
+    /// The dotted names its parameters' and dimensions' expressions use
+    /// (each once, in order of first use), slices of their texts.
+    pub fn outsideNames(s: *const Sketch, a: Allocator) Allocator.Error![]const []const u8 {
+        var out: std.ArrayList([]const u8) = .empty;
+        errdefer out.deinit(a);
+        for (s.params.items) |p| try dottedNames(a, &out, p.expr);
+        for (s.constraints.items) |c| try dottedNames(a, &out, c.expr);
+        for (s.geometry.items) |g| try dottedNames(a, &out, g.physical_when);
+        return out.toOwnedSlice(a);
+    }
+
+    fn dottedNames(a: Allocator, out: *std.ArrayList([]const u8), text: []const u8) Allocator.Error!void {
+        var i: usize = 0;
+        while (i < text.len) {
+            const c = text[i];
+            if (std.ascii.isDigit(c)) {
+                // A number (its '.' and exponent are not a name's).
+                while (i < text.len and (std.ascii.isAlphanumeric(text[i]) or text[i] == '.')) i += 1;
+                continue;
+            }
+            if (!(std.ascii.isAlphabetic(c) or c == '_')) {
+                i += 1;
+                continue;
+            }
+            const start = i;
+            while (i < text.len and expr.nameChar(text, i)) i += 1;
+            const name = text[start..i];
+            if (std.mem.indexOfScalar(u8, name, '.') == null) continue;
+            for (out.items) |n| {
+                if (std.mem.eql(u8, n, name)) break;
+            } else try out.append(a, name);
+        }
+    }
+
+    /// The value outside name `name` was given, if any.
+    pub fn outsideValue(s: *const Sketch, name: []const u8) ?f64 {
+        for (s.outside.items) |o| if (std.mem.eql(u8, o.name, name)) return if (std.math.isNan(o.value)) null else o.value;
+        return null;
+    }
 
     /// Picture `g`'s link, if it has one.
     pub fn pictureLink(s: *const Sketch, g: GroupId) ?*PictureLink {
@@ -198,6 +248,7 @@ pub const Sketch = struct {
         for (s.wires.items) |*w| w.pieces.deinit(a);
         s.wires.deinit(a);
         s.picture_links.deinit(a);
+        s.outside.deinit(a);
     }
 
     /// A copy in `a`, sharing nothing with this one (constraint names
@@ -213,6 +264,7 @@ pub const Sketch = struct {
             k.expr = try a.dupe(u8, k.expr);
         }
         for (s.params.items) |p| try c.params.append(a, .{ .name = try a.dupe(u8, p.name), .expr = try a.dupe(u8, p.expr) });
+        for (s.outside.items) |o| try c.outside.append(a, .{ .name = try a.dupe(u8, o.name), .value = o.value });
         for (c.geometry.items) |*g| g.physical_when = try a.dupe(u8, g.physical_when);
         for (s.connectors.items) |k| {
             var copy = k;
@@ -680,7 +732,7 @@ pub const Sketch = struct {
         for (s.params.items) |p| if (std.mem.eql(u8, p.name, name)) {
             return try expr.eval(p.expr, .{ .ctx = s, .get = lookup, .depth = depth + 1 });
         };
-        return null;
+        return s.outsideValue(name);
     }
 
     /// The value of expression `text` with this sketch's parameters.
@@ -1197,6 +1249,7 @@ test {
     _ = enclosed;
     _ = tessellation;
     _ = wires;
+    _ = from_path;
 }
 
 /// Where `q` is round the ellipse centre + u cos t + v sin t (u, v at
