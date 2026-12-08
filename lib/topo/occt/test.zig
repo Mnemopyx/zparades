@@ -5,7 +5,7 @@ const topo_exact = @import("graven_topo_exact");
 const occt_topo = @import("occt_topo");
 
 fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
-    return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0 };
+    return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0, .arc = @splat(0) };
 }
 
 /// A square from (x0, y0), `side` across, counter-clockwise.
@@ -21,7 +21,7 @@ fn circle(cx: f64, cy: f64, r: f64) [4]c.os_segment {
     const p = [5][2]f64{ .{ cx + r, cy }, .{ cx, cy + r }, .{ cx - r, cy }, .{ cx, cy - r }, .{ cx + r, cy } };
     const k = [4][2]f64{ .{ cx + r, cy + r }, .{ cx - r, cy + r }, .{ cx - r, cy - r }, .{ cx + r, cy - r } };
     var out: [4]c.os_segment = undefined;
-    for (0..4) |i| out[i] = .{ .kind = c.OS_CONIC, .pts = .{ p[i][0], p[i][1], k[i][0], k[i][1], p[i + 1][0], p[i + 1][1], 0, 0 }, .w = w };
+    for (0..4) |i| out[i] = .{ .kind = c.OS_CONIC, .pts = .{ p[i][0], p[i][1], k[i][0], k[i][1], p[i + 1][0], p[i + 1][1], 0, 0 }, .w = w, .arc = @splat(0) };
     return out;
 }
 
@@ -152,14 +152,14 @@ pub fn main() !void {
 
     // Cubic "D": exact area 48.
     const dshape = [_]c.os_segment{
-        .{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 8, 0, 8, 10, 0, 10 }, .w = 0 },
+        .{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 8, 0, 8, 10, 0, 10 }, .w = 0, .arc = @splat(0) },
         line(0, 10, 0, 0),
     };
     try addFace(d, "gold: cubic D", .{ 0.85, 0.65, 0.13 }, &.{.{ .segs = &dshape, .count = dshape.len }}, 48.0);
 
     // Quadratic arch: exact area 100/3.
     const arch = [_]c.os_segment{
-        .{ .kind = c.OS_QUAD, .pts = .{ 0, 0, 5, 10, 10, 0, 0, 0 }, .w = 0 },
+        .{ .kind = c.OS_QUAD, .pts = .{ 0, 0, 5, 10, 10, 0, 0, 0 }, .w = 0, .arc = @splat(0) },
         line(10, 0, 0, 0),
     };
     try addFace(d, "blue: quadratic arch", .{ 0.2, 0.4, 0.8 }, &.{.{ .segs = &arch, .count = arch.len }}, 100.0 / 3.0);
@@ -203,7 +203,7 @@ fn pipes() !void {
     const prof = [_]c.os_segment{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
     const pw = [_]c.os_contour{contour(&prof)};
     const pf: c.os_face2d = .{ .wires = &pw, .n_wires = 1 };
-    const s_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0 }};
+    const s_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0, .arc = @splat(0) }};
     var len: f64 = 0;
     {
         const n = 20000;
@@ -225,10 +225,10 @@ fn pipes() !void {
     // An ellipse 30 x 20 as four conic quarters (weight 1/sqrt 2).
     const w = std.math.sqrt1_2;
     const ell = [_]c.os_segment{
-        .{ .kind = c.OS_CONIC, .pts = .{ 15, 0, 15, 10, 0, 10, 0, 0 }, .w = w },
-        .{ .kind = c.OS_CONIC, .pts = .{ 0, 10, -15, 10, -15, 0, 0, 0 }, .w = w },
-        .{ .kind = c.OS_CONIC, .pts = .{ -15, 0, -15, -10, 0, -10, 0, 0 }, .w = w },
-        .{ .kind = c.OS_CONIC, .pts = .{ 0, -10, 15, -10, 15, 0, 0, 0 }, .w = w },
+        .{ .kind = c.OS_CONIC, .pts = .{ 15, 0, 15, 10, 0, 10, 0, 0 }, .w = w, .arc = @splat(0) },
+        .{ .kind = c.OS_CONIC, .pts = .{ 0, 10, -15, 10, -15, 0, 0, 0 }, .w = w, .arc = @splat(0) },
+        .{ .kind = c.OS_CONIC, .pts = .{ -15, 0, -15, -10, 0, -10, 0, 0 }, .w = w, .arc = @splat(0) },
+        .{ .kind = c.OS_CONIC, .pts = .{ 0, -10, 15, -10, 15, 0, 0, 0 }, .w = w, .arc = @splat(0) },
     };
     // Ramanujan's perimeter of an ellipse, a 15, b 10.
     const a_: f64 = 15;
@@ -356,6 +356,10 @@ fn topoBackends() !void {
         const ao = facesArea(got[1]);
         std.debug.print("topo {s}: area exact {d:.9}, OCCT {d:.9} (expected {d:.9}); faces {d}/{d}\n", .{ cs.name, ae, ao, cs.area, got[0].len, got[1].len });
         if (@abs(ae - cs.area) > 1e-6 or @abs(ao - cs.area) > 1e-6 or got[0].len != got[1].len) return error.TopoMismatch;
+        // The circles come back as arcs, kept whole, from both.
+        for (got) |fs| for (fs) |f| for (try f.edges(a)) |e| {
+            if ((e.name.key == 50 or e.name.key == 60) and e.curve != .arc) return error.TopoArcLost;
+        };
         // Every key covers as much of its source in both.
         var ce = try coverage(a, got[0]);
         var co = try coverage(a, got[1]);
