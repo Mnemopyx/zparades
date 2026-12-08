@@ -42,6 +42,10 @@ pub const Point = geom.Point;
 pub const Segment = geom.Segment;
 
 pub const wire = curve.wire;
+/// Paths built step by step, keeping how each edge was drawn and the
+/// values (constants or expression references) driving it.
+pub const builder = @import("builder.zig");
+pub const Builder = builder.Builder;
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;
@@ -339,5 +343,6 @@ pub const Backend = struct {
 
 test {
     _ = curve;
+    _ = builder;
     _ = @import("tests.zig");
 }
