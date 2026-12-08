@@ -7,7 +7,7 @@ A build123d-style topology layer in Zig over more than one geometry backend, and
 | File | What |
 | --- | --- |
 | `curve.zig` | The curves everything is made of: `Point`, `Segment` (line, quadratic and cubic Bézier, exact conic), `Wire` (from `wire.zig`), `Region` (wires and a fill rule; was `Outline`), `Box`, `Affine`, `Transform`, arcs and elliptical arcs as exact conics. Graven's `geom` re-exports them (moved from `lib/geom/root.zig`, 2026-12-07) |
-| `builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08) |
+| `builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08); Graven's expression table (`lib/constraint/exprs.zig`) serves its `Resolver`, Wasm extensions draw through it (`path_*` imports) |
 | `wire.zig` | `Name`, `Edge`, `Vertex`, `Wire`, `Measure`: the one path type, segments with optional parallel names (Graven's contours and the topology's wires became one, 2026-12-07) |
 | `boolean.zig` | Exact booleans of outlines (sub-curves exact, arcs kept as arcs, results traced to their sources), point-in-outline, clipping (moved from `lib/geom`) |
 | `arclength.zig` | Lengths along curves and places at lengths along a path (moved from `lib/geom`) |

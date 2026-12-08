@@ -38,6 +38,15 @@ pub fn validName(name: []const u8) bool {
     return true;
 }
 
+/// Whether `s[i]` continues a name: a letter, digit or underscore, or a
+/// '.' followed by a letter or underscore (dotted names such as
+/// `sheet.row.column` reach outside values).
+pub fn nameChar(s: []const u8, i: usize) bool {
+    const c = s[i];
+    if (std.ascii.isAlphanumeric(c) or c == '_') return true;
+    return c == '.' and i + 1 < s.len and (std.ascii.isAlphabetic(s[i + 1]) or s[i + 1] == '_');
+}
+
 const functions = [_][]const u8{ "sqrt", "abs", "min", "max", "sin", "cos", "tan" };
 
 const Parser = struct {
@@ -115,7 +124,7 @@ const Parser = struct {
         }
         if (std.ascii.isAlphabetic(c) or c == '_') {
             const start = p.i;
-            while (p.i < p.s.len and (std.ascii.isAlphanumeric(p.s[p.i]) or p.s[p.i] == '_')) p.i += 1;
+            while (p.i < p.s.len and nameChar(p.s, p.i)) p.i += 1;
             const name = p.s[start..p.i];
             if (p.eat('(')) return p.call(name);
             return (try p.lookup.get(p.lookup.ctx, name, p.lookup.depth)) orelse error.UnknownName;

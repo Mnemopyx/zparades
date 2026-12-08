@@ -8,6 +8,7 @@
 pub const dual = @import("dual.zig");
 pub const solve = @import("solve.zig");
 pub const expr = @import("expr.zig");
+pub const exprs = @import("exprs.zig");
 pub const units = @import("units.zig");
 pub const dimension = @import("dimension.zig");
 pub const geometry = @import("geometry.zig");
@@ -17,6 +18,7 @@ test {
     _ = dual;
     _ = solve;
     _ = expr;
+    _ = exprs;
     _ = units;
     _ = dimension;
     _ = geometry;
