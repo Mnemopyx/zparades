@@ -195,6 +195,37 @@ pub fn cutFaces(a: Allocator, s: *const c.os_solid, plane: Plane, faces: []const
     return out.?;
 }
 
+/// How a projection goes on once it meets a shell (`c.os_solids_project`).
+pub const ProjectMode = enum(c_int) { first_hit = 0, through = 1, single_wall = 2, follow = 3 };
+pub const Projected = struct {
+    /// Each solid after (free each with `c.os_solid_free`).
+    out: []*c.os_solid,
+    /// What was cut out of each (or built onto it), null where nothing.
+    kept: []?*c.os_solid,
+};
+
+/// `faces`, drawn on `plane`, projected into `solids` against its normal
+/// as `mode` says (`depth` mm: a first-hit pocket's or the patch's; inf:
+/// through the first piece; `raise`: built out, following the surface);
+/// `chosen` (through: the solids it passes through; null: all).
+pub fn project(a: Allocator, solids: []const *c.os_solid, chosen: ?[]const bool, plane: Plane, faces: []const Face, mode: ProjectMode, depth: f64, raise: bool) topo.Error!Projected {
+    var ignored: std.ArrayList(Edge) = .empty;
+    const fs = try toFaces(a, faces, &ignored);
+    const pl = plane.c_();
+    const ch: ?[]c_int = if (chosen) |cs| blk: {
+        const v = try a.alloc(c_int, cs.len);
+        for (v, cs) |*d, b| d.* = @intFromBool(b);
+        break :blk v;
+    } else null;
+    const out = try a.alloc(?*c.os_solid, solids.len);
+    const kept = try a.alloc(?*c.os_solid, solids.len);
+    const how: c.os_project = .{ .mode = @intFromEnum(mode), .depth = depth, .raise = @intFromBool(raise) };
+    if (c.os_solids_project(@ptrCast(solids.ptr), if (ch) |v| v.ptr else null, solids.len, &pl, fs.ptr, fs.len, &how, out.ptr, kept.ptr) != c.OS_OK) return error.Failed;
+    const res = try a.alloc(*c.os_solid, solids.len);
+    for (res, out) |*d, o| d.* = o.?;
+    return .{ .out = res, .kept = kept };
+}
+
 /// A piece's name: its source's key, the part of the source between the
 /// piece's ends (their parameters on the source's curve).
 fn named(src: Edge, piece: geom.Segment) topo.Name {

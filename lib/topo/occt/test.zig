@@ -137,6 +137,7 @@ pub fn main() !void {
     try topoBackends();
     try sweeps();
     try sections();
+    try projections();
     try meshed();
     var doc: ?*c.os_doc = null;
     try check(c.os_doc_new(&doc));
@@ -533,4 +534,77 @@ fn sections() !void {
     if (xs.len != 1 or xs[0].holes.len != 1) return error.Section;
     std.debug.print("section of the bored block across x: area {d:.6} ({d:.6})\n", .{ @abs(xs[0].area()), 50 - std.math.pi * 2.25 });
     if (@abs(@abs(xs[0].area()) - (50 - std.math.pi * 2.25)) > 1e-6) return error.Section;
+}
+
+fn volumeOf(s: *const c.os_solid) !f64 {
+    var v: f64 = 0;
+    var valid: c_int = 0;
+    try check(c.os_solid_props(s, &v, &valid));
+    if (valid != 1) return error.InvalidSolid;
+    return v;
+}
+
+/// Projection modes (the owner, 2026-12-08): a hollow box (20 cube about
+/// x and y 0, z 0 to 20, walls 2) and a block behind it (x -30 to -20); a
+/// disc r 2 drawn on a plane at x 15 facing +x, cast toward -x.
+fn projections() !void {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pi = std.math.pi;
+    const sq = [_]c.os_segment{ line(-10, -10, 10, -10), line(10, -10, 10, 10), line(10, 10, -10, 10), line(-10, 10, -10, -10) };
+    const outer = try extrude(&.{contour(&sq)}, 0, 20);
+    defer c.os_solid_free(outer);
+    const isq = [_]c.os_segment{ line(-8, -8, 8, -8), line(8, -8, 8, 8), line(8, 8, -8, 8), line(-8, 8, -8, -8) };
+    const cav = try extrude(&.{contour(&isq)}, 2, 18);
+    defer c.os_solid_free(cav);
+    var box: ?*c.os_solid = null;
+    try check(c.os_solid_cut(outer, cav, &box));
+    defer c.os_solid_free(box);
+    const bsq = [_]c.os_segment{ line(-30, -10, -20, -10), line(-20, -10, -20, 10), line(-20, 10, -30, 10), line(-30, 10, -30, -10) };
+    const back = try extrude(&.{contour(&bsq)}, 0, 20);
+    defer c.os_solid_free(back);
+    const plane: occt_topo.Plane = .{ .o = .{ 15, 0, 10 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 2, 0, 2 * pi, .{ .key = 1 })});
+    const disc = try topo.Face.fromWire(a, ring);
+    const solids_ = [_]*c.os_solid{ box.?, back };
+    const v0 = [2]f64{ try volumeOf(box.?), try volumeOf(back) };
+    const disc_area = pi * 4;
+    const Case = struct { name: []const u8, mode: occt_topo.ProjectMode, depth: f64 = std.math.inf(f64), raise: bool = false, chosen: ?[]const bool = null, dv: [2]f64 };
+    const cases = [_]Case{
+        .{ .name = "single wall", .mode = .single_wall, .dv = .{ -disc_area * 2, 0 } },
+        .{ .name = "through the box, stopped by the block", .mode = .through, .chosen = &.{ true, false }, .dv = .{ -disc_area * 4, 0 } },
+        .{ .name = "through both", .mode = .through, .dv = .{ -disc_area * 4, -disc_area * 10 } },
+        .{ .name = "first hit, 1 deep", .mode = .first_hit, .depth = 1, .dv = .{ -disc_area, 0 } },
+        .{ .name = "first hit, through its piece", .mode = .first_hit, .dv = .{ -disc_area * 2, 0 } },
+        .{ .name = "follow the surface, pocket 1", .mode = .follow, .depth = 1, .dv = .{ -disc_area, 0 } },
+        .{ .name = "follow the surface, built out 1", .mode = .follow, .depth = 1, .raise = true, .dv = .{ disc_area, 0 } },
+    };
+    for (cases) |k| {
+        const r = try occt_topo.project(a, &solids_, k.chosen, plane, &.{disc}, k.mode, k.depth, k.raise);
+        defer for (r.out, r.kept) |o, kp| {
+            c.os_solid_free(o);
+            if (kp) |x| c.os_solid_free(x);
+        };
+        for (0..2) |i| {
+            const v = try volumeOf(r.out[i]);
+            const kv: f64 = if (r.kept[i]) |x| try volumeOf(x) else 0;
+            std.debug.print("project, {s}: solid {d} changed {d:.6} (expected {d:.6}), kept {d:.6}\n", .{ k.name, i, v - v0[i], k.dv[i], kv });
+            if (@abs(v - v0[i] - k.dv[i]) > 1e-5) return error.VolumeMismatch;
+            if (@abs(kv - @abs(k.dv[i])) > 1e-5) return error.VolumeMismatch;
+        }
+    }
+    // Onto a curve: a cylinder r 10 upright at the origin, the disc
+    // following its surface 1 deep: about the disc's area, a little more
+    // (the patch is bent round, and the pocket widens inward less).
+    const cyl_c = [_]c.os_segment{.{ .kind = c.OS_ARC, .pts = .{ 10, 0, 10, 0, 0, 0, 0, 0 }, .w = 0, .arc = .{ 0, 0, 10, 0, 0, 10, 0, 2 * pi } }};
+    const cyl = try extrude(&.{contour(&cyl_c)}, 0, 20);
+    defer c.os_solid_free(cyl);
+    const r = try occt_topo.project(a, &.{cyl}, null, plane, &.{disc}, .follow, 1, false);
+    const cv = try volumeOf(r.out[0]);
+    const removed = try volumeOf(cyl) - cv;
+    std.debug.print("project onto a cylinder, following it 1 deep: removed {d:.4} (flat {d:.4})\n", .{ removed, disc_area });
+    if (!(removed > disc_area * 0.8 and removed < disc_area * 1.2)) return error.VolumeMismatch;
+    c.os_solid_free(r.out[0]);
+    if (r.kept[0]) |x| c.os_solid_free(x);
 }
