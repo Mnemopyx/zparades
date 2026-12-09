@@ -116,6 +116,10 @@ fn subPoly3(h: [3][3]f64, t0: f64, t1: f64) [3][3]f64 {
 const Flat = struct {
     pts: []Point,
     box: Box,
+    /// How far the curve strays from its chords (measured at their
+    /// middles): a point on the curve is at most about this far off the
+    /// polyline, so a search for one on it allows this much more.
+    dev: f64 = 0,
 
     fn steps(s: Segment) usize {
         if (s == .line) return 1;
@@ -134,7 +138,12 @@ const Flat = struct {
         pts[n] = s.end();
         var b = Box.empty;
         for (pts) |p| b = b.addPoint(p);
-        return .{ .pts = pts, .box = b };
+        var dev: f64 = 0;
+        if (s != .line) for (pts[0..n], pts[1..], 0..) |p0, p1, i| {
+            const m = s.at((@as(f64, @floatFromInt(i)) + 0.5) / @as(f64, @floatFromInt(n)));
+            dev = @max(dev, @abs(m.x - (p0.x + p1.x) / 2) + @abs(m.y - (p0.y + p1.y) / 2));
+        };
+        return .{ .pts = pts, .box = b, .dev = dev };
     }
 
     fn t(f: Flat, i: usize, u: f64) f64 {
@@ -653,7 +662,9 @@ fn combineFilled(a: Allocator, inputs: []const Region, rules: []const Rule, fill
     // Where segments meet: crossings, and ends lying on another segment.
     // Pairs are found by sweeping across x: segments sorted by their left
     // edge, each paired with those starting before it ends.
-    const margin = 1e-6 * scale;
+    var max_dev: f64 = 0;
+    for (segs.items) |sg| max_dev = @max(max_dev, sg.flat.dev);
+    const margin = 1e-6 * scale + 2 * max_dev;
     const order = try sa.alloc(u32, segs.items.len);
     for (order, 0..) |*o, i| o.* = @intCast(i);
     std.mem.sort(u32, order, segs.items, struct {
@@ -689,7 +700,7 @@ fn combineFilled(a: Allocator, inputs: []const Region, rules: []const Rule, fill
         // Ends on the other (touching, and runs along one another).
         for ([_]*Seg{ sa_, sb }, [_]*Seg{ sb, sa_ }) |x, y| {
             for ([_]Point{ x.s.start(), x.s.end() }) |p| {
-                const t0 = onFlat(y.flat, p, 1e-6 * scale) orelse continue;
+                const t0 = onFlat(y.flat, p, 1e-6 * scale + 2 * y.flat.dev) orelse continue;
                 const t = nearest(y.s, p, t0);
                 const at = y.s.at(t);
                 if (@abs(at.x - p.x) + @abs(at.y - p.y) > 1e-7 * scale) continue;
