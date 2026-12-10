@@ -461,6 +461,44 @@ pub const ops = struct {
     }
 };
 
+/// API and protection domains (the owner, 2026-12-10): native functions
+/// are grouped, and a caller from outside (MCP, an extension) is granted
+/// domains, never single functions. Zig code calls `ops` directly and is not
+/// checked; wrappers for outside callers are generated from `api`.
+pub const Domain = enum {
+    /// Planar geometry: faces and 2D booleans (no kernel, no files).
+    geometry_2d,
+    /// Solids through the 3D engine.
+    solids,
+};
+
+/// One native function offered to outside callers: its name there, its
+/// domain, the function.
+pub const Entry = struct { name: []const u8, domain: Domain, func: type };
+
+fn entry(comptime name: []const u8, comptime domain: Domain) Entry {
+    return .{ .name = name, .domain = domain, .func = struct {
+        pub const f = @field(ops, name);
+    } };
+}
+
+/// Every function in `ops`, by domain. A function missing here fails the
+/// build (`test "block: every op has a domain"`), so none is reachable from
+/// outside without one.
+pub const api = [_]Entry{
+    entry("face", .geometry_2d),
+    entry("boolean", .geometry_2d),
+    entry("extrude", .solids),
+    entry("cutSolid", .solids),
+    entry("sweep", .solids),
+};
+
+/// The domain of the function `name` (null: not offered outside).
+pub fn domainOf(comptime name: []const u8) ?Domain {
+    inline for (api) |e| if (comptime std.mem.eql(u8, e.name, name)) return e.domain;
+    return null;
+}
+
 /// What a reference to an operation making `k` gives once run.
 pub fn Result(comptime k: Kind) type {
     return switch (k) {
@@ -578,4 +616,11 @@ test "block: a direct call and a block run the same function, with the same resu
     for (direct) |f| x += f.area();
     for (b.get(r)) |f| y += f.area();
     try testing.expectEqual(x, y);
+}
+
+test "block: every op has a domain" {
+    inline for (comptime std.meta.declarations(ops)) |name| {
+        try testing.expect(domainOf(name) != null);
+    }
+    try testing.expectEqual(Domain.solids, domainOf("extrude").?);
 }
