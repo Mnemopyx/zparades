@@ -17,8 +17,18 @@
 //!     const lever = b.line(plate.corner(.top_right), "h", "30");
 //!     _ = b.circle(lever.end(), "h / 6");
 //!     try b.end();                       // error.Failed: b.failure() says where
+//!
+//! Changing parameters is a block too (the owner, 2026-12-10): after `end`,
+//! `set` records a change and nothing else. Whatever reads the sketch
+//! (`physical`, `where`, `sync`) first applies the changes recorded since,
+//! together, and solves again only if one of them changed a parameter; a
+//! change the sketch cannot take is undone as a whole (`rejected` says
+//! why) and the sketch stays as it was. So a display that draws from the
+//! block never solves by hand:
+//!
 //!     b.set("w", "80");
-//!     try b.solve();
+//!     b.set("a", "-20");
+//!     const segs = try b.physical(a);     // solved for both, once
 //!
 //! Each step adds its geometry with the constraints that make it what it
 //! says (a rectangle's corners joined, its sides level and upright, its
@@ -117,6 +127,16 @@ pub const Block = struct {
     next_src: ?std.builtin.SourceLocation = null,
     /// Whether the last solve held every constraint.
     solved: bool = false,
+    /// Whether `end` has made the sketch (after it, `set` records changes).
+    built: bool = false,
+    /// Parameter changes recorded since the sketch was last solved.
+    pending: std.ArrayList(Change) = .empty,
+    /// Why the last change block was undone (null: it was taken).
+    rejected: ?anyerror = null,
+    /// Counts the solves that changed the sketch: a display redraws when it moves.
+    generation: u64 = 0,
+
+    const Change = struct { name: []const u8, text: []const u8 };
 
     pub fn init(gpa: Allocator) Block {
         var b: Block = .{ .gpa = gpa, .arena = .init(gpa), .sketch = undefined };
@@ -157,13 +177,83 @@ pub const Block = struct {
         b.next_src = null;
     }
 
-    /// Changes a parameter; `solve` then moves the sketch to it.
+    /// Before `end`, the same as `param`. After it, records a change to
+    /// parameter `name`, applied (with the others recorded since) when the
+    /// sketch is next read.
     pub fn set(b: *Block, name: []const u8, text: []const u8) void {
-        b.param(name, text);
+        if (!b.built) return b.param(name, text);
+        const t = b.ar().dupe(u8, text) catch |e| return b.fails(null, null, e);
+        for (b.pending.items) |*c| if (std.mem.eql(u8, c.name, name)) {
+            c.text = t;
+            return;
+        };
+        const n = b.ar().dupe(u8, name) catch |e| return b.fails(null, null, e);
+        b.pending.append(b.ar(), .{ .name = n, .text = t }) catch |e| b.fails(null, null, e);
     }
 
-    /// A parameter's (or any expression's) value now.
-    pub fn value(b: *const Block, text: []const u8) ?f64 {
+    /// A parameter's expression as the sketch has it now.
+    fn paramText(b: *const Block, name: []const u8) ?[]const u8 {
+        for (b.sketch.params.items) |p| if (std.mem.eql(u8, p.name, name)) return p.expr;
+        return null;
+    }
+
+    /// Applies the changes recorded since the last read, and solves again if
+    /// any of them changed a parameter. A change block the sketch cannot take
+    /// (a name or expression it does not know, a sketch that does not solve)
+    /// is undone whole: `rejected` says why, and error.Failed is returned.
+    pub fn sync(b: *Block) error{Failed}!void {
+        if (b.fail != null) return error.Failed;
+        if (!b.built or b.pending.items.len == 0) return;
+        defer b.pending.clearRetainingCapacity();
+        var old: std.ArrayList(?[]const u8) = .empty;
+        var changed = false;
+        for (b.pending.items) |c| {
+            const was = b.paramText(c.name);
+            old.append(b.ar(), was) catch |e| return b.failAll(e);
+            if (was == null or !std.mem.eql(u8, was.?, c.text)) changed = true;
+        }
+        if (!changed) return;
+        b.rejected = null;
+        const err: ?anyerror = blk: {
+            for (b.pending.items) |c| {
+                if (b.paramText(c.name) == null) break :blk error.NoSuchParameter;
+                b.sketch.setParam(b.ar(), c.name, c.text) catch |e| break :blk e;
+                _ = b.sketch.paramValue(c.name) catch |e| break :blk e;
+            }
+            const res = b.sketch.solve(b.gpa) catch |e| break :blk e;
+            if (!res.solved) break :blk error.NotSolved;
+            break :blk null;
+        };
+        if (err) |e| {
+            // Undone whole: the parameters as they were, solved again.
+            for (b.pending.items, old.items) |c, was| if (was) |t| {
+                b.sketch.setParam(b.ar(), c.name, t) catch {};
+            };
+            b.rejected = e;
+            _ = b.sketch.solve(b.gpa) catch {};
+            b.solved = true;
+            return error.Failed;
+        }
+        b.solved = true;
+        b.generation += 1;
+    }
+
+    fn failAll(b: *Block, e: anyerror) error{Failed} {
+        b.fails(null, null, e);
+        return error.Failed;
+    }
+
+    /// The sketch's output geometry (see `Sketch.physical`), after applying
+    /// any recorded changes; a rejected change leaves it as it was.
+    pub fn physical(b: *Block, a: Allocator) Allocator.Error![]geom.Segment {
+        b.sync() catch {};
+        return b.sketch.physical(a);
+    }
+
+    /// A parameter's (or any expression's) value now (changes recorded
+    /// since are applied first).
+    pub fn value(b: *Block, text: []const u8) ?f64 {
+        b.sync() catch {};
         return b.sketch.evalExpr(text) catch null;
     }
 
@@ -196,8 +286,12 @@ pub const Block = struct {
 
     /// Makes the sketch from the steps and solves it; error.Failed when a
     /// step could not be made or the sketch does not solve (`failure`).
+    /// After that, ends a change block: applies the changes recorded since
+    /// (`sync`).
     pub fn end(b: *Block) error{Failed}!void {
         if (b.fail != null) return error.Failed;
+        if (b.built) return b.sync();
+        b.built = true;
         for (b.steps.items, 0..) |s, i| {
             const id: StepId = @enumFromInt(i);
             const g = b.make(s) catch |e| {
@@ -212,8 +306,7 @@ pub const Block = struct {
         return b.solve();
     }
 
-    /// Solves the sketch again (after `set`).
-    pub fn solve(b: *Block) error{Failed}!void {
+    fn solve(b: *Block) error{Failed}!void {
         if (b.fail != null) return error.Failed;
         const res = b.sketch.solve(b.gpa) catch |e| {
             b.fails(null, null, e);
@@ -221,6 +314,7 @@ pub const Block = struct {
         };
         b.solved = res.solved;
         if (!res.solved) return error.Failed;
+        b.generation += 1;
     }
 
     fn eval(b: *Block, text: []const u8) !f64 {
@@ -229,6 +323,7 @@ pub const Block = struct {
 
     /// Where point `p` is now (after `end`), or null if it names nothing.
     pub fn where(b: *Block, p: Pt) ?Point {
+        b.sync() catch {};
         return (b.point(p) catch return null).at;
     }
 
@@ -336,17 +431,31 @@ test "block: a plate, a hole and a lever, driven by parameters" {
     var tip = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(lever.step)][0], .role = .end });
     try std.testing.expectApproxEqAbs(60 + 30 * @cos(std.math.pi / 6.0), tip.x, 1e-9);
     try std.testing.expectApproxEqAbs(30 + 30 * @sin(std.math.pi / 6.0), tip.y, 1e-9);
+    // A change block: nothing moves until the sketch is read.
+    const gen = b.generation;
     b.set("w", "100");
     b.set("a", "-20");
-    try b.solve();
-    tip = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(lever.step)][0], .role = .end });
+    try std.testing.expectEqual(gen, b.generation);
+    tip = b.where(lever.end()).?;
+    try std.testing.expectEqual(gen + 1, b.generation);
     try std.testing.expectApproxEqAbs(100 + 50 * @cos(std.math.degreesToRadians(-20.0)), tip.x, 1e-9);
     try std.testing.expectApproxEqAbs(50 + 50 * @sin(std.math.degreesToRadians(-20.0)), tip.y, 1e-9);
-    const c = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(hole.step)][0], .role = .centre });
+    const c = b.where(hole.centre()).?;
     try std.testing.expectApproxEqAbs(@as(f64, 50), c.x, 1e-9);
     var arena: std.heap.ArenaAllocator = .init(ga);
     defer arena.deinit();
     try std.testing.expectEqual(@as(usize, 0), (try b.sketch.analyse(ga, arena.allocator())).dof);
+    // Setting what it already is solves nothing; a change it cannot take
+    // is undone whole.
+    b.set("w", "100");
+    _ = b.where(lever.end());
+    try std.testing.expectEqual(gen + 1, b.generation);
+    b.set("w", "70");
+    b.set("a", "nonsense");
+    try std.testing.expectError(error.Failed, b.end());
+    try std.testing.expectEqual(error.UnknownName, b.rejected.?);
+    try std.testing.expectApproxEqAbs(@as(f64, 100), b.value("w").?, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 50), b.where(hole.centre()).?.x, 1e-9);
 }
 
 test "block: a failure names its step and line" {

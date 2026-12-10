@@ -12,8 +12,9 @@
 //!
 //! The hole sits at the plate's middle with radius h / 4; the lever starts
 //! at the plate's top-right corner, h long, at a to the horizontal, with a
-//! round boss of radius h / 6 at its tip. Each change sets a parameter and
-//! solves the sketch again; the window draws what the sketch outputs.
+//! round boss of radius h / 6 at its tip. A key or a drag only records a
+//! parameter change in the block; drawing reads the block, which applies the
+//! changes and solves again only when a parameter changed.
 //! R resets, Escape quits.
 
 const std = @import("std");
@@ -26,18 +27,17 @@ const Point = zp.Point;
 /// The sketch, written as a block, and what the window needs of it.
 const Model = struct {
     b: sk.Block,
-    w: f64,
-    a: f64,
     lever: sk.block.Line,
-    solved: bool = false,
+    /// Degrees of freedom left, as of `seen`, the block's generation.
     dof: usize = 0,
+    seen: u64 = std.math.maxInt(u64),
 
-    fn init(gpa: std.mem.Allocator, w: f64, a: f64) !Model {
-        var m: Model = .{ .b = .init(gpa), .w = w, .a = a, .lever = undefined };
+    fn init(gpa: std.mem.Allocator, w0: f64, a0: f64) !Model {
+        var m: Model = .{ .b = .init(gpa), .lever = undefined };
         const b = &m.b;
 
         // The parameters: every dimension below is an expression over them.
-        m.setParams();
+        m.drive(w0, a0);
         b.param("h", "w / 2");
 
         // A plate, a hole at its middle, and a lever from its top-right
@@ -51,7 +51,6 @@ const Model = struct {
             if (b.failure()) |f| std.debug.print("the sketch failed: {f}\n", .{f});
             return e;
         };
-        m.analyse(gpa);
         return m;
     }
 
@@ -59,33 +58,35 @@ const Model = struct {
         m.b.deinit();
     }
 
-    fn setParams(m: *Model) void {
+    /// The parameters as the sketch has them (any change recorded since is
+    /// applied, and the sketch solved, when they are read).
+    fn w(m: *Model) f64 {
+        return m.b.value("w") orelse 0;
+    }
+    fn a(m: *Model) f64 {
+        return m.b.value("a") orelse 0;
+    }
+
+    /// Records a change of the parameters; nothing is solved here. Whatever
+    /// draws or reads the sketch next applies it (a change the sketch cannot
+    /// take is undone by the block, the last good values kept).
+    fn drive(m: *Model, w_: f64, a_: f64) void {
         var bw: [32]u8 = undefined;
         var ba: [32]u8 = undefined;
-        m.b.set("w", std.fmt.bufPrint(&bw, "{d}", .{m.w}) catch unreachable);
-        m.b.set("a", std.fmt.bufPrint(&ba, "{d}", .{m.a}) catch unreachable);
+        m.b.set("w", std.fmt.bufPrint(&bw, "{d}", .{std.math.clamp(w_, 10, 400)}) catch unreachable);
+        m.b.set("a", std.fmt.bufPrint(&ba, "{d}", .{@mod(a_ + 180, 360) - 180}) catch unreachable);
     }
 
-    /// Sets the parameters and solves again; a value the sketch cannot take
-    /// is refused, the last good one kept.
-    fn drive(m: *Model, gpa: std.mem.Allocator, w: f64, a: f64) void {
-        const was = .{ m.w, m.a };
-        m.w = std.math.clamp(w, 10, 400);
-        m.a = @mod(a + 180, 360) - 180;
-        m.setParams();
-        m.b.solve() catch {
-            m.w, m.a = was;
-            m.setParams();
-            m.b.solve() catch {};
-        };
-        m.analyse(gpa);
-    }
-
-    fn analyse(m: *Model, gpa: std.mem.Allocator) void {
-        var scratch: std.heap.ArenaAllocator = .init(gpa);
-        defer scratch.deinit();
-        m.solved = m.b.solved;
-        m.dof = if (m.b.sketch.analyse(gpa, scratch.allocator())) |an| an.dof else |_| 0;
+    /// Degrees of freedom left, analysed again when the sketch has moved.
+    fn freedom(m: *Model, gpa: std.mem.Allocator) usize {
+        m.b.sync() catch {};
+        if (m.seen != m.b.generation) {
+            var scratch: std.heap.ArenaAllocator = .init(gpa);
+            defer scratch.deinit();
+            m.dof = if (m.b.sketch.analyse(gpa, scratch.allocator())) |an| an.dof else |_| 0;
+            m.seen = m.b.generation;
+        }
+        return m.dof;
     }
 
     fn corner(m: *Model) Point {
@@ -136,7 +137,7 @@ fn frameOf(w: f64) Frame {
 fn drawSketch(gpa: std.mem.Allocator, ren: *c.SDL_Renderer, m: *Model, v: View) !void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
-    const segs = try m.b.sketch.physical(scratch.allocator());
+    const segs = try m.b.physical(scratch.allocator());
     var pts: std.ArrayList(c.SDL_FPoint) = .empty;
     for (segs) |seg| {
         pts.clearRetainingCapacity();
@@ -167,18 +168,18 @@ fn text(ren: *c.SDL_Renderer, x: f32, y: f32, scale: f32, comptime fmt: []const 
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
-    var w: f64 = 60;
-    var a: f64 = 30;
+    var w0: f64 = 60;
+    var a0: f64 = 30;
     var shot: ?[:0]const u8 = null;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     for (args[1..]) |arg| {
-        if (std.mem.startsWith(u8, arg, "w=")) w = try std.fmt.parseFloat(f64, arg[2..]);
-        if (std.mem.startsWith(u8, arg, "a=")) a = try std.fmt.parseFloat(f64, arg[2..]);
+        if (std.mem.startsWith(u8, arg, "w=")) w0 = try std.fmt.parseFloat(f64, arg[2..]);
+        if (std.mem.startsWith(u8, arg, "a=")) a0 = try std.fmt.parseFloat(f64, arg[2..]);
         // shot=<file.bmp>: draw one frame into that file and quit.
         if (std.mem.startsWith(u8, arg, "shot=")) shot = arg[5..];
     }
 
-    var m = try Model.init(gpa, w, a);
+    var m = try Model.init(gpa, w0, a0);
     defer m.deinit();
 
     if (!c.SDL_Init(c.SDL_INIT_VIDEO)) return error.SdlInit;
@@ -192,7 +193,7 @@ pub fn main(init: std.process.Init) !void {
 
     var dragging = false;
     // The width the view is fitted for: grows when the sketch outgrows it.
-    var fit_w = @max(m.w, 60) * 1.6;
+    var fit_w = @max(m.w(), 60) * 1.6;
     var running = true;
     while (running) {
         var ow: c_int = 0;
@@ -200,7 +201,10 @@ pub fn main(init: std.process.Init) !void {
         _ = c.SDL_GetCurrentRenderOutputSize(ren, &ow, &oh);
         const density: f64 = c.SDL_GetWindowPixelDensity(win);
         const top = 90 * density;
-        if (m.w > fit_w or m.w < fit_w / 4) fit_w = m.w * 1.6;
+        // Reading the parameters applies what was changed since the last frame.
+        const w = m.w();
+        const a = m.a();
+        if (w > fit_w or w < fit_w / 4) fit_w = w * 1.6;
         const v = View.fit(frameOf(fit_w), @floatFromInt(ow), @floatFromInt(oh), top);
 
         var ev: c.SDL_Event = undefined;
@@ -213,11 +217,11 @@ pub fn main(init: std.process.Init) !void {
                     const da: f64 = if (fine) 1 else 5;
                     switch (ev.key.key) {
                         c.SDLK_ESCAPE, c.SDLK_Q => running = false,
-                        c.SDLK_LEFT => m.drive(gpa, m.w - dw, m.a),
-                        c.SDLK_RIGHT => m.drive(gpa, m.w + dw, m.a),
-                        c.SDLK_UP => m.drive(gpa, m.w, m.a + da),
-                        c.SDLK_DOWN => m.drive(gpa, m.w, m.a - da),
-                        c.SDLK_R => m.drive(gpa, 60, 30),
+                        c.SDLK_LEFT => m.drive(m.w() - dw, m.a()),
+                        c.SDLK_RIGHT => m.drive(m.w() + dw, m.a()),
+                        c.SDLK_UP => m.drive(m.w(), m.a() + da),
+                        c.SDLK_DOWN => m.drive(m.w(), m.a() - da),
+                        c.SDLK_R => m.drive(60, 30),
                         else => {},
                     }
                 },
@@ -227,7 +231,7 @@ pub fn main(init: std.process.Init) !void {
                     // The lever turns to point at the pointer: a sets the angle.
                     const p = v.from(ev.motion.x * density, ev.motion.y * density);
                     const o = m.corner();
-                    m.drive(gpa, m.w, std.math.radiansToDegrees(std.math.atan2(p.y - o.y, p.x - o.x)));
+                    m.drive(m.w(), std.math.radiansToDegrees(std.math.atan2(p.y - o.y, p.x - o.x)));
                 },
                 else => {},
             }
@@ -245,34 +249,34 @@ pub fn main(init: std.process.Init) !void {
 
         const ts: f32 = @floatCast(2 * density);
         _ = c.SDL_SetRenderDrawColor(ren, 30, 30, 30, 255);
-        text(ren.?, @floatCast(20 * density), @floatCast(18 * density), ts, "w = {d:.1} mm   a = {d:.1} deg   h = w / 2 = {d:.2} mm", .{ m.w, m.a, m.w / 2 });
+        text(ren.?, @floatCast(20 * density), @floatCast(18 * density), ts, "w = {d:.1} mm   a = {d:.1} deg   h = w / 2 = {d:.2} mm", .{ w, a, w / 2 });
         _ = c.SDL_SetRenderDrawColor(ren, 110, 110, 110, 255);
         text(ren.?, @floatCast(20 * density), @floatCast(48 * density), ts, "Left/Right: w   Up/Down or drag: a   Shift: finer   R: reset", .{});
-        if (m.solved) {
+        if (m.b.rejected == null) {
             _ = c.SDL_SetRenderDrawColor(ren, 40, 130, 60, 255);
-            text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left", .{m.dof});
+            text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left", .{m.freedom(gpa)});
         } else {
             _ = c.SDL_SetRenderDrawColor(ren, 180, 40, 40, 255);
-            text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "not solved", .{});
+            text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "change undone: {s}", .{@errorName(m.b.rejected.?)});
         }
         // The two parameters beside what they drive.
         _ = c.SDL_SetRenderDrawColor(ren, 160, 90, 30, 255);
-        const below = v.to(pt(m.w / 2, 0));
-        text(ren.?, below.x - @as(f32, @floatCast(40 * density)), below.y + @as(f32, @floatCast(16 * density)), ts, "w {d:.1}", .{m.w});
+        const below = v.to(pt(w / 2, 0));
+        text(ren.?, below.x - @as(f32, @floatCast(40 * density)), below.y + @as(f32, @floatCast(16 * density)), ts, "w {d:.1}", .{w});
         // The angle: from the horizontal through the corner to the lever.
         const cp = v.to(m.corner());
-        const rr: f32 = @floatCast(m.w / 6 * v.scale);
+        const rr: f32 = @floatCast(w / 6 * v.scale);
         _ = c.SDL_RenderLine(ren, cp.x, cp.y, cp.x + rr * 1.3, cp.y);
         var arc: [33]c.SDL_FPoint = undefined;
         for (&arc, 0..) |*q, i| {
-            const th = std.math.degreesToRadians(m.a) * @as(f64, @floatFromInt(i)) / 32;
+            const th = std.math.degreesToRadians(a) * @as(f64, @floatFromInt(i)) / 32;
             q.* = .{ .x = cp.x + rr * @as(f32, @floatCast(@cos(th))), .y = cp.y - rr * @as(f32, @floatCast(@sin(th))) };
         }
         _ = c.SDL_RenderLines(ren, &arc, arc.len);
-        const mid = std.math.degreesToRadians(m.a / 2);
+        const mid = std.math.degreesToRadians(a / 2);
         const lx = cp.x + (rr + @as(f32, @floatCast(14 * density))) * @as(f32, @floatCast(@cos(mid)));
         const ly = cp.y - (rr + @as(f32, @floatCast(14 * density))) * @as(f32, @floatCast(@sin(mid))) - @as(f32, @floatCast(8 * density));
-        text(ren.?, lx, ly, ts, "a {d:.1}", .{m.a});
+        text(ren.?, lx, ly, ts, "a {d:.1}", .{a});
 
         if (shot) |path| {
             const surf = c.SDL_RenderReadPixels(ren, null) orelse return error.SdlRead;
