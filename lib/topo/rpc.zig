@@ -371,6 +371,16 @@ pub const Session = struct {
                     else => unreachable,
                 };
             },
+            []const block.FaceRef => {
+                const w = switch (arg) {
+                    .word => |w| w,
+                    else => return error.BadArgs,
+                };
+                var list: std.ArrayList(block.FaceRef) = .empty;
+                var it = std.mem.splitScalar(u8, w, ',');
+                while (it.next()) |t| try list.append(s.arena.allocator(), block.FaceRef.parse(std.mem.trim(u8, t, " ")) orelse return error.BadArgs);
+                return list.items;
+            },
             []const u8 => return switch (arg) {
                 .word => |w| w,
                 else => error.BadArgs,
@@ -494,6 +504,7 @@ fn writeSchema(comptime T: type, comptime dim: ?units.Dimension, w: *std.Io.Writ
         []const Wire, []const Solid => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
         bool => try w.writeAll("\"type\":\"boolean\""),
         []const u8 => try w.writeAll("\"type\":\"string\""),
+        []const block.FaceRef => try w.writeAll("\"type\":\"string\",\"pattern\":\"^[0-9]+:(top|bottom|side:[0-9]+|face:[0-9]+)(, *[0-9]+:(top|bottom|side:[0-9]+|face:[0-9]+))*$\""),
         f64 => try w.writeAll(if (dim == null)
             "\"type\":\"number\""
         else if (dim.? == .length)

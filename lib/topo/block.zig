@@ -106,6 +106,20 @@ pub const Solids = struct {
     /// The shape a STEP file at `path` holds (every root as one solid, in
     /// mm: the file's own length unit converted).
     readStep: ?*const fn (ctx: ?*anyopaque, path: []const u8) anyerror!Solid = null,
+    // Faces by provenance (the owner, 2026-12-10: references to topology
+    // by operation and role, so they survive edits and replay).
+    /// The operation the next solid made is for: the engine names each
+    /// face it makes after it (`FaceName`) and carries the names through
+    /// later operations (booleans, rounds) by the kernel's history. A
+    /// block calls this before running each operation.
+    tag: ?*const fn (ctx: ?*anyopaque, op: OpId) void = null,
+    /// Each face of `s`, in the engine's order: its name, or null (a face
+    /// no named operation made, or one history lost).
+    faceNames: ?*const fn (ctx: ?*anyopaque, a: Allocator, s: Solid) anyerror![]const ?FaceName = null,
+    /// A copy with every edge of the faces matching `refs` rounded to
+    /// radius `size`, or bevelled (`chamfer`); a reference matching no face
+    /// of `s`: `error.NoSuchFace`.
+    roundFaces: ?*const fn (ctx: ?*anyopaque, s: Solid, refs: []const FaceRef, size: f64, chamfer: bool) anyerror!Solid = null,
     /// Whether the kernel's checker finds the solid valid.
     valid: ?*const fn (ctx: ?*anyopaque, s: Solid) anyerror!bool = null,
 
@@ -120,6 +134,64 @@ pub const Plane = struct {
     o: [3]f64,
     x: [3]f64,
     n: [3]f64,
+};
+
+/// Which face an operation made, by what made it: an extrusion's or a
+/// sweep's caps, or the side swept from a 2D edge (named by the edge's
+/// `Name`: its key, and the part of that source it came from), or a STEP
+/// file's face by its index in the file.
+pub const Role = union(enum) {
+    /// Extrusion: the face at z0; sweep: at the spine's start.
+    bottom,
+    /// Extrusion: at z1; sweep: at the spine's end.
+    top,
+    /// The face swept from the 2D edge of that name.
+    side: root.Name,
+    /// A STEP file's face, by index.
+    file_face: u32,
+};
+
+/// A face's name, as an engine gives it: the operation that made it and
+/// its role there. Plain data, so stable across replays and edits (an
+/// operation's ID never changes).
+pub const FaceName = struct { op: OpId, role: Role };
+
+/// A reference to faces, as callers and saved programs hold one: by the
+/// making operation and role; a side by its source edge's key alone, so it
+/// matches every piece of that edge (an edit that splits the edge keeps
+/// the reference).
+pub const FaceRef = struct {
+    op: OpId,
+    role: RefRole,
+
+    pub const RefRole = union(enum) { bottom, top, side: u64, file_face: u32 };
+
+    pub fn matches(r: FaceRef, n: FaceName) bool {
+        if (r.op != n.op) return false;
+        return switch (r.role) {
+            .bottom => n.role == .bottom,
+            .top => n.role == .top,
+            .side => |k| n.role == .side and n.role.side.key == k,
+            .file_face => |i| n.role == .file_face and n.role.file_face == i,
+        };
+    }
+
+    /// As text, for remote callers: "op:top", "op:bottom", "op:side:key",
+    /// "op:face:i".
+    pub fn parse(t: []const u8) ?FaceRef {
+        var it = std.mem.splitScalar(u8, t, ':');
+        const op = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+        const role = it.next() orelse return null;
+        const rest = it.next();
+        const r: RefRole = if (std.mem.eql(u8, role, "top")) .top else if (std.mem.eql(u8, role, "bottom")) .bottom else if (std.mem.eql(u8, role, "side"))
+            .{ .side = std.fmt.parseInt(u64, rest orelse return null, 10) catch return null }
+        else if (std.mem.eql(u8, role, "face"))
+            .{ .file_face = std.fmt.parseInt(u32, rest orelse return null, 10) catch return null }
+        else
+            return null;
+        if (it.next() != null or ((r == .top or r == .bottom) and rest != null)) return null;
+        return .{ .op = @enumFromInt(op), .role = r };
+    }
 };
 
 /// A number unique within the caller's session (a path's key, which its
@@ -201,6 +273,9 @@ pub const Args = union(enum) {
     compound: []const OpId,
     /// A solid's edges in the plane z rounded or bevelled (solid).
     round_at: struct { solid: OpId, z: Value, size: Value, chamfer: bool },
+    /// A solid's edges on the faces a reference names rounded or bevelled
+    /// (solid).
+    round_faces: struct { solid: OpId, faces: []const FaceRef, size: Value, chamfer: bool },
     /// External geometry: a STEP file by path and the SHA-256 of what it
     /// held when recorded (solid). A file changed since fails
     /// (`error.FileChanged`) rather than giving other geometry silently.
@@ -210,7 +285,7 @@ pub const Args = union(enum) {
         return switch (args) {
             .path, .wire => .wire,
             .face, .fuse, .cut, .common => .faces,
-            .extrude, .cut_solid, .sweep, .compound, .round_at, .step => .solid,
+            .extrude, .cut_solid, .sweep, .compound, .round_at, .round_faces, .step => .solid,
         };
     }
 };
@@ -431,6 +506,21 @@ pub const Block = struct {
         return b.record(.solid, .{ .round_at = .{ .solid = b.own(s), .z = z, .size = size, .chamfer = chamfer } });
     }
 
+    /// Solid `s` with every edge of the faces `faces` name rounded to radius
+    /// `size`, or bevelled (`chamfer`): `b.roundFaces(body, &.{.{ .op =
+    /// pad.id, .role = .top }}, .of(1), false)` (the pad's top, wherever
+    /// later operations left it).
+    pub fn roundFaces(b: *Block, s: Ref(.solid), faces: []const FaceRef, size: Value, chamfer: bool) Ref(.solid) {
+        const fs = b.arena.allocator().dupe(FaceRef, faces) catch |e| return b.fail(Ref(.solid){ .id = undefined, .block = b.id }, .round_faces, b.src, e);
+        return b.record(.solid, .{ .round_faces = .{ .solid = b.own(s), .faces = fs, .size = size, .chamfer = chamfer } });
+    }
+
+    /// The names of the faces of `r`'s solid, once run (null where none).
+    pub fn faceNames(b: *Block, a: Allocator, r: Ref(.solid)) anyerror![]const ?FaceName {
+        const eng = b.ctx.solids orelse return error.NoSolids;
+        return (eng.faceNames orelse return error.Unsupported)(eng.ctx, a, b.get(r));
+    }
+
     /// External geometry: the STEP file at `file` (copied), which held
     /// `sha256` (`sha256Of` its bytes) when the caller chose it. The block
     /// reads it through `Context.files` and checks it is the same.
@@ -469,6 +559,7 @@ pub const Block = struct {
         if (b.failed != null) return error.Failed;
         while (b.done.items.len < n) {
             const op = b.ops.items[b.done.items.len];
+            if (b.ctx.solids) |eng| if (eng.tag) |tag| tag(eng.ctx, op.id);
             const d = b.run(op) catch |e| {
                 if (e == error.OutOfMemory) return error.OutOfMemory;
                 const f: Failure = .{
@@ -506,6 +597,7 @@ pub const Block = struct {
     fn fallback(b: *const Block, op: Op) Done {
         const from: ?OpId = switch (op.args) {
             .round_at => |ra| ra.solid,
+            .round_faces => |rf| rf.solid,
             .cut_solid => |xy| xy[0],
             else => null,
         };
@@ -596,6 +688,16 @@ pub const Block = struct {
                 if (!std.mem.eql(u8, &sha256Of(bytes), &st.sha256)) return error.FileChanged;
                 h.update(&st.sha256);
                 break :blk .{ .solid = try ops.readStep(eng, st.path) };
+            },
+            .round_faces => |rf| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const in = try b.input(rf.solid);
+                hashIn(&h, in);
+                for (rf.faces) |f| h.update(std.mem.asBytes(&f));
+                const size = try rf.size.get(r);
+                h.update(std.mem.asBytes(&size));
+                h.update(&.{@intFromBool(rf.chamfer)});
+                break :blk .{ .solid = try ops.roundFaces(eng, in.value.solid, rf.faces, size, rf.chamfer) };
             },
             .round_at => |ra| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -747,6 +849,10 @@ pub const ops = struct {
     pub fn roundAt(eng: Solids, s: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid {
         if (!(size > 0)) return error.Degenerate;
         return (eng.roundAt orelse return error.Unsupported)(eng.ctx, s, z, size, chamfer);
+    }
+    pub fn roundFaces(eng: Solids, s: Solid, faces: []const FaceRef, size: f64, chamfer: bool) anyerror!Solid {
+        if (!(size > 0)) return error.Degenerate;
+        return (eng.roundFaces orelse return error.Unsupported)(eng.ctx, s, faces, size, chamfer);
     }
     /// The shape a STEP file holds, in mm (no check of its contents: the
     /// block's `step` operation checks them against what was recorded).
@@ -1143,6 +1249,18 @@ pub const api = [_]Binding{
             .{ .name = "chamfer", .description = "true: bevel; false: round." },
         },
     }),
+    bind("roundFaces", .{
+        .name = "solids.round_faces",
+        .domain = .solids,
+        .title = "Round a face's edges",
+        .description = "A copy with every edge of the named faces rounded or bevelled. Faces are named by the operation that made them and their role: \"op:top\", \"op:bottom\", \"op:side:key\" (swept from the 2D edge with that key), \"op:face:i\" (a STEP file's).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "faces", .description = "The faces, by name." },
+            .{ .name = "size", .description = "Radius, or distance back for a chamfer; above 0.", .dimension = .length },
+            .{ .name = "chamfer", .description = "true: bevel; false: round." },
+        },
+    }),
     bind("readStep", .{
         .name = "solids.read_step",
         .domain = .files,
@@ -1303,4 +1421,112 @@ test "block: every op is bound" {
         try testing.expect(bindingOf(name) != null);
     }
     try testing.expectEqual(Domain.solids, bindingOf("extrude").?.domain);
+}
+
+/// A stand-in 3D engine for the tests: a solid is only its faces' names,
+/// made and carried as an engine with the kernel's history would.
+const NameEngine = struct {
+    gpa: Allocator,
+    op: OpId = @enumFromInt(0),
+    made: std.ArrayList(*std.ArrayList(?FaceName)) = .empty,
+
+    fn solids(e: *NameEngine) Solids {
+        return .{ .ctx = e, .kernel = "names only", .extrude = extrude, .cut = cut, .sweep = sweep, .volume = volume, .release = release, .why = why, .tag = tag, .faceNames = faceNames, .roundFaces = roundFaces };
+    }
+    fn of(ctx: ?*anyopaque) *NameEngine {
+        return @ptrCast(@alignCast(ctx.?));
+    }
+    fn new(e: *NameEngine) !*std.ArrayList(?FaceName) {
+        const l = try e.gpa.create(std.ArrayList(?FaceName));
+        l.* = .empty;
+        try e.made.append(e.gpa, l);
+        return l;
+    }
+    fn list(s: Solid) *std.ArrayList(?FaceName) {
+        return @ptrCast(@alignCast(s.ptr));
+    }
+    fn tag(ctx: ?*anyopaque, op: OpId) void {
+        of(ctx).op = op;
+    }
+    fn extrude(ctx: ?*anyopaque, faces: []const Face, _: f64, _: f64) anyerror!Solid {
+        const e = of(ctx);
+        const l = try e.new();
+        try l.append(e.gpa, .{ .op = e.op, .role = .bottom });
+        try l.append(e.gpa, .{ .op = e.op, .role = .top });
+        for (faces) |f| for ([_][]const Wire{ &.{f.outer}, f.holes }) |ws| for (ws) |w| for (w.segments, 0..) |_, i| {
+            const n: root.Name = if (w.names) |ns| ns[i] else .none;
+            try l.append(e.gpa, if (n.isNone()) null else .{ .op = e.op, .role = .{ .side = n } });
+        };
+        return .{ .ptr = l };
+    }
+    fn cut(ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid {
+        // The body's faces, then the tool's (its walls now the body's).
+        const e = of(ctx);
+        const l = try e.new();
+        try l.appendSlice(e.gpa, list(x).items);
+        try l.appendSlice(e.gpa, list(y).items);
+        return .{ .ptr = l };
+    }
+    fn sweep(_: ?*anyopaque, _: []const Face, _: Wire) anyerror!Solid {
+        return error.Unsupported;
+    }
+    fn roundFaces(ctx: ?*anyopaque, s: Solid, refs: []const FaceRef, _: f64, _: bool) anyerror!Solid {
+        const e = of(ctx);
+        for (refs) |r| {
+            for (list(s).items) |n| {
+                if (n != null and r.matches(n.?)) break;
+            } else return error.NoSuchFace;
+        }
+        const l = try e.new();
+        try l.appendSlice(e.gpa, list(s).items);
+        return .{ .ptr = l };
+    }
+    fn faceNames(_: ?*anyopaque, a: Allocator, s: Solid) anyerror![]const ?FaceName {
+        return a.dupe(?FaceName, list(s).items);
+    }
+    fn volume(_: ?*anyopaque, _: Solid) anyerror!f64 {
+        return 0;
+    }
+    fn release(_: ?*anyopaque, _: Solid) void {}
+    fn why(_: ?*anyopaque) []const u8 {
+        return "";
+    }
+    fn deinit(e: *NameEngine) void {
+        for (e.made.items) |l| {
+            l.deinit(e.gpa);
+            e.gpa.destroy(l);
+        }
+        e.made.deinit(e.gpa);
+    }
+};
+
+test "block: faces named by the operation and role that made them, referred to through later operations" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var eng: NameEngine = .{ .gpa = testing.allocator };
+    defer eng.deinit();
+    var b: Block = .init(testing.allocator, .{ .solids = eng.solids() });
+    defer b.deinit();
+    const plate = b.extrude(b.face(b.wire(try root.roundRect(a, 0, 0, 20, 10, 0, 100)), &.{}), .of(0), .of(3));
+    const boss = b.extrude(b.face(b.wire(try root.roundRect(a, 0, 0, 4, 4, 0, 200)), &.{}), .of(1), .of(4));
+    const cut = b.cutSolid(plate, boss);
+    const side_key = (try root.roundRect(a, 0, 0, 20, 10, 0, 100)).names.?[0].key;
+    const rounded = b.roundFaces(cut, &.{ .{ .op = plate.id, .role = .top }, .{ .op = plate.id, .role = .{ .side = side_key } } }, .of(0.5), false);
+    try b.end();
+    const names = try b.faceNames(a, rounded);
+    // The plate's caps and four sides, the boss's: by op and role.
+    try testing.expectEqual(12, names.len);
+    try testing.expectEqual(FaceName{ .op = plate.id, .role = .top }, names[1].?);
+    try testing.expectEqual(boss.id, names[7].?.op);
+    try testing.expectEqual(FaceRef.parse("0:side:7"), FaceRef{ .op = @enumFromInt(0), .role = .{ .side = 7 } });
+    try testing.expectEqual(null, FaceRef.parse("0:top:1"));
+
+    // A reference to a face no operation made: refused at its op.
+    var c: Block = .init(testing.allocator, .{ .solids = eng.solids() });
+    defer c.deinit();
+    const p2 = c.extrude(c.face(c.wire(try root.roundRect(a, 0, 0, 20, 10, 0, 100)), &.{}), .of(0), .of(3));
+    _ = c.roundFaces(p2, &.{.{ .op = p2.id, .role = .{ .side = 12345 } }}, .of(0.5), false);
+    try testing.expectError(error.Failed, c.end());
+    try testing.expectEqual(error.NoSuchFace, c.failure().?.err);
 }
