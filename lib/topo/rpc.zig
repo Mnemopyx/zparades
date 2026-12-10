@@ -13,11 +13,12 @@
 //!     const wasm: Interface = .{ .name = "wasm", .exposes = .initMany(&.{ .geometry_2d, .solids }) };
 //!     var s: Session = .init(gpa, wasm, .initOne(.geometry_2d), .{});
 //!     const w = try s.putWire(outline);
-//!     const f = try s.call("face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
+//!     const f = try s.call("geom.face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
 
 const std = @import("std");
 const root = @import("root.zig");
 const block = @import("block.zig");
+const units = @import("units.zig");
 
 const Allocator = std.mem.Allocator;
 const Wire = root.Wire;
@@ -42,7 +43,9 @@ pub const Arg = union(enum) {
     handle: Handle,
     handles: []const Handle,
     num: f64,
-    /// An enum's value by name (`"cut"` for a boolean's operation).
+    /// An enum's value by name (`"cut"` for a boolean's operation), or a
+    /// number with its unit (`"3 mm"`, `"0.125in"`, `"90°"`: any unit STEP
+    /// carries; a bare number is in base units, mm or degrees).
     word: []const u8,
 };
 
@@ -161,34 +164,76 @@ pub const Session = struct {
             if (std.mem.eql(u8, e.name, name)) {
                 if (!s.interface.exposes.contains(e.domain)) return error.NotExposed;
                 if (!s.granted.contains(e.domain)) return error.NotGranted;
-                return s.invoke(e.func.f, args);
+                return s.invoke(e, args);
             }
         }
         return error.UnknownFunction;
     }
 
+    /// Calls `name` with arguments by name, as a JSON object (an MCP
+    /// `tools/call`'s `arguments`): handles as their text (`handleText`),
+    /// lists of them as arrays, numbers as numbers or strings with a unit,
+    /// enum values as strings.
+    pub fn callJson(s: *Session, name: []const u8, args: std.json.Value) Error!Handle {
+        const obj = switch (args) {
+            .object => |o| o,
+            else => return error.BadArgs,
+        };
+        inline for (block.api) |e| {
+            if (std.mem.eql(u8, e.name, name)) {
+                var list: [e.params.len]Arg = undefined;
+                inline for (e.params, 0..) |p, i| {
+                    const v = obj.get(p.name) orelse return error.BadArgs;
+                    list[i] = try s.argOfJson(v);
+                }
+                if (obj.count() != e.params.len) return error.BadArgs;
+                return s.call(name, &list);
+            }
+        }
+        return error.UnknownFunction;
+    }
+
+    fn argOfJson(s: *Session, v: std.json.Value) Error!Arg {
+        return switch (v) {
+            .integer => |n| .{ .num = @floatFromInt(n) },
+            .float => |x| .{ .num = x },
+            .string => |t| if (parseHandle(t)) |h| .{ .handle = h } else .{ .word = t },
+            .array => |arr| blk: {
+                const hs = try s.arena.allocator().alloc(Handle, arr.items.len);
+                for (arr.items, hs) |item, *h| h.* = switch (item) {
+                    .string => |t| parseHandle(t) orelse return error.BadArgs,
+                    else => return error.BadArgs,
+                };
+                break :blk .{ .handles = hs };
+            },
+            else => error.BadArgs,
+        };
+    }
+
     /// The generated wrapper: each parameter filled from the session (an
     /// allocator, the backend, the 3D engine) or from the next argument by
     /// its type; the result stored as a handle.
-    fn invoke(s: *Session, comptime f: anytype, args: []const Arg) Error!Handle {
+    fn invoke(s: *Session, comptime e: block.Binding, args: []const Arg) Error!Handle {
+        const f = e.func.f_;
         const F = @TypeOf(f);
         const params = @typeInfo(F).@"fn".param_types;
         var tuple: std.meta.ArgsTuple(F) = undefined;
-        var next: usize = 0;
+        if (args.len != e.params.len) return error.BadArgs;
+        comptime var next: usize = 0;
         inline for (params, 0..) |p, i| {
             const T = p.?;
-            tuple[i] = switch (T) {
-                Allocator => s.arena.allocator(),
-                root.Backend => s.ctx.backend,
-                Solids => s.ctx.solids orelse return error.NoSolids,
-                else => blk: {
-                    if (next >= args.len) return error.BadArgs;
-                    defer next += 1;
-                    break :blk try s.from(T, args[next]);
-                },
-            };
+            if (comptime block.hostFilled(T)) {
+                tuple[i] = switch (T) {
+                    Allocator => s.arena.allocator(),
+                    root.Backend => s.ctx.backend,
+                    Solids => s.ctx.solids orelse return error.NoSolids,
+                    else => unreachable,
+                };
+            } else {
+                tuple[i] = try s.from(T, e.params[next].dimension, args[next]);
+                next += 1;
+            }
         }
-        if (next != args.len) return error.BadArgs;
         const out = @call(.auto, f, tuple) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             s.why = err;
@@ -202,10 +247,17 @@ pub const Session = struct {
         });
     }
 
-    fn from(s: *Session, comptime T: type, arg: Arg) Error!T {
+    fn from(s: *Session, comptime T: type, comptime dim: ?units.Dimension, arg: Arg) Error!T {
         switch (T) {
             f64 => return switch (arg) {
                 .num => |n| n,
+                .word => |w| blk: {
+                    const d = dim orelse return error.BadArgs;
+                    const base: units.Unit = if (d == .length) .mm else .deg;
+                    const q = units.Quantity.parse(w, base) orelse return error.BadArgs;
+                    if (q.needsReference() or q.unit == .u) return error.BadArgs;
+                    break :blk q.resolve(null) orelse error.BadArgs;
+                },
                 else => error.BadArgs,
             },
             Wire, []const Face, Solid => {
@@ -244,6 +296,89 @@ pub const Session = struct {
     }
 };
 
+/// A handle as text for remote callers that speak JSON ("h" then 16 hex
+/// digits). Not yet opaque or tied to a grant: MCP's own handles get
+/// those (blueprint, "Remote calls").
+pub fn handleText(buf: *[17]u8, h: Handle) []const u8 {
+    return std.fmt.bufPrint(buf, "h{x:0>16}", .{h}) catch unreachable;
+}
+
+fn parseHandle(t: []const u8) ?Handle {
+    if (t.len != 17 or t[0] != 'h') return null;
+    return std.fmt.parseInt(u64, t[1..], 16) catch null;
+}
+
+/// The MCP tool definitions (`tools/list`'s `tools`) of what `session` may
+/// call: each binding whose domain is exposed and granted, in the order of
+/// `block.api`, its input schema from its parameters' types and names.
+pub fn writeTools(session: *const Session, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.writeByte('[');
+    var first = true;
+    inline for (block.api) |e| {
+        if (session.interface.exposes.contains(e.domain) and session.granted.contains(e.domain)) {
+            if (!first) try w.writeByte(',');
+            first = false;
+            try writeTool(e, w);
+        }
+    }
+    try w.writeByte(']');
+}
+
+fn writeTool(comptime e: block.Binding, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.writeAll("{\"name\":");
+    try std.json.Stringify.encodeJsonString(e.name, .{}, w);
+    try w.writeAll(",\"title\":");
+    try std.json.Stringify.encodeJsonString(e.title, .{}, w);
+    try w.writeAll(",\"description\":");
+    try std.json.Stringify.encodeJsonString(e.description, .{}, w);
+    try w.writeAll(",\"inputSchema\":{\"type\":\"object\",\"properties\":{");
+    const types = @typeInfo(@TypeOf(e.func.f_)).@"fn".param_types;
+    comptime var next = 0;
+    inline for (types) |t| {
+        if (comptime block.hostFilled(t.?)) continue;
+        const p = e.params[next];
+        if (next > 0) try w.writeByte(',');
+        next += 1;
+        try std.json.Stringify.encodeJsonString(p.name, .{}, w);
+        try w.writeAll(":{");
+        try writeSchema(t.?, p.dimension, w);
+        try w.writeAll(",\"description\":");
+        try std.json.Stringify.encodeJsonString(p.description, .{}, w);
+        try w.writeByte('}');
+    }
+    try w.writeAll("},\"required\":[");
+    inline for (e.params, 0..) |p, i| {
+        if (i > 0) try w.writeByte(',');
+        try std.json.Stringify.encodeJsonString(p.name, .{}, w);
+    }
+    try w.writeAll("],\"additionalProperties\":false}}");
+}
+
+fn writeSchema(comptime T: type, comptime dim: ?units.Dimension, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    const handle = "\"type\":\"string\",\"pattern\":\"^h[0-9a-f]{16}$\"";
+    switch (T) {
+        Wire, []const Face, Solid => try w.writeAll(handle),
+        []const Wire => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
+        f64 => try w.writeAll(if (dim == null)
+            "\"type\":\"number\""
+        else if (dim.? == .length)
+            "\"type\":[\"number\",\"string\"],\"$comment\":\"mm, or a number with any length unit a STEP file may carry (m, cm, mm, µm, in, ft, mil, …)\""
+        else
+            "\"type\":[\"number\",\"string\"],\"$comment\":\"degrees, or a number with rad, mrad, µrad or °\""),
+        else => switch (@typeInfo(T)) {
+            .@"enum" => {
+                try w.writeAll("\"type\":\"string\",\"enum\":[");
+                inline for (comptime std.meta.fieldNames(T), 0..) |nm, i| {
+                    if (i > 0) try w.writeByte(',');
+                    try w.writeAll("\"" ++ nm ++ "\"");
+                }
+                try w.writeByte(']');
+            },
+            else => @compileError("no schema for " ++ @typeName(T)),
+        },
+    }
+}
+
 const testing = std.testing;
 
 test "rpc: a face and a cut by name through handles, as the native calls give" {
@@ -255,9 +390,9 @@ test "rpc: a face and a cut by name through handles, as the native calls give" {
     defer s.deinit();
     const big = try s.putWire(try root.roundRect(a, 0, 0, 10, 10, 0, 100));
     const small = try s.putWire(try root.roundRect(a, 0, 0, 4, 4, 0, 200));
-    const fb = try s.call("face", &.{ .{ .handle = big }, .{ .handles = &.{} } });
-    const fs = try s.call("face", &.{ .{ .handle = small }, .{ .handles = &.{} } });
-    const cut = try s.call("boolean", &.{ .{ .word = "cut" }, .{ .handle = fb }, .{ .handle = fs } });
+    const fb = try s.call("geom.face", &.{ .{ .handle = big }, .{ .handles = &.{} } });
+    const fs = try s.call("geom.face", &.{ .{ .handle = small }, .{ .handles = &.{} } });
+    const cut = try s.call("geom.boolean", &.{ .{ .word = "cut" }, .{ .handle = fb }, .{ .handle = fs } });
     var area: f64 = 0;
     for (try s.faces(cut)) |f| area += f.area();
     try testing.expectApproxEqAbs(84, area, 1e-9);
@@ -272,21 +407,49 @@ test "rpc: domains not granted or not exposed are refused; stale handles too" {
     var s: Session = .init(testing.allocator, only2d, .full, .{});
     defer s.deinit();
     const w = try s.putWire(try root.roundRect(a, 0, 0, 10, 10, 0, 100));
-    const f = try s.call("face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
-    try testing.expectError(error.NotExposed, s.call("extrude", &.{ .{ .handle = f }, .{ .num = 0 }, .{ .num = 1 } }));
+    const f = try s.call("geom.face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
+    try testing.expectError(error.NotExposed, s.call("solids.extrude", &.{ .{ .handle = f }, .{ .num = 0 }, .{ .num = 1 } }));
 
     const both: Interface = .{ .name = "wasm", .exposes = .full };
     var t: Session = .init(testing.allocator, both, .initOne(.geometry_2d), .{});
     defer t.deinit();
     const w2 = try t.putWire(try root.roundRect(a, 0, 0, 10, 10, 0, 100));
-    const f2 = try t.call("face", &.{ .{ .handle = w2 }, .{ .handles = &.{} } });
-    try testing.expectError(error.NotGranted, t.call("extrude", &.{ .{ .handle = f2 }, .{ .num = 0 }, .{ .num = 1 } }));
+    const f2 = try t.call("geom.face", &.{ .{ .handle = w2 }, .{ .handles = &.{} } });
+    try testing.expectError(error.NotGranted, t.call("solids.extrude", &.{ .{ .handle = f2 }, .{ .num = 0 }, .{ .num = 1 } }));
     try testing.expectError(error.UnknownFunction, t.call("format_disk", &.{}));
-    try testing.expectError(error.BadArgs, t.call("face", &.{.{ .num = 1 }}));
+    try testing.expectError(error.BadArgs, t.call("geom.face", &.{.{ .num = 1 }}));
     try t.release(w2);
-    try testing.expectError(error.BadHandle, t.call("face", &.{ .{ .handle = w2 }, .{ .handles = &.{} } }));
+    try testing.expectError(error.BadHandle, t.call("geom.face", &.{ .{ .handle = w2 }, .{ .handles = &.{} } }));
     // An open wire: the function fails, and says why.
     const open = try t.putWire(.{ .segments = &.{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } } }} });
-    try testing.expectError(error.Failed, t.call("face", &.{ .{ .handle = open }, .{ .handles = &.{} } }));
+    try testing.expectError(error.Failed, t.call("geom.face", &.{ .{ .handle = open }, .{ .handles = &.{} } }));
     try testing.expectEqual(error.NotClosed, t.why.?);
+}
+
+test "rpc: arguments by name as JSON, lengths with units; tool definitions for what is granted" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: Session = .init(testing.allocator, .{ .name = "mcp", .exposes = .full }, .initOne(.geometry_2d), .{});
+    defer s.deinit();
+    const big = try s.putWire(try root.roundRect(a, 0, 0, 10, 10, 0, 100));
+    var hb: [17]u8 = undefined;
+    const text = try std.fmt.allocPrint(a, "{{\"outer\":\"{s}\",\"holes\":[]}}", .{handleText(&hb, big)});
+    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
+    const f = try s.callJson("geom.face", parsed);
+    try testing.expectApproxEqAbs(100, (try s.faces(f))[0].area(), 1e-9);
+
+    // Tools: only geometry_2d's two, with their schemas.
+    var out: std.Io.Writer.Allocating = .init(a);
+    try writeTools(&s, &out.writer);
+    const tools = try std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{});
+    try testing.expectEqual(2, tools.array.items.len);
+    try testing.expectEqualStrings("geom.boolean", tools.array.items[1].object.get("name").?.string);
+    const op = tools.array.items[1].object.get("inputSchema").?.object.get("properties").?.object.get("op").?;
+    try testing.expectEqual(3, op.object.get("enum").?.array.items.len);
+
+    // A length in inches through a solid session's wrapper: units read.
+    var t: Session = .init(testing.allocator, .{ .name = "x", .exposes = .full }, .full, .{});
+    defer t.deinit();
+    try testing.expectError(error.NoSolids, t.call("solids.extrude", &.{ .{ .handle = 0 }, .{ .num = 0 }, .{ .word = "1in" } }));
 }

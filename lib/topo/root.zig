@@ -69,6 +69,8 @@ pub const exact = @import("exact.zig");
 /// library's builder: lazy typed references, one `try` at the end).
 pub const block = @import("block.zig");
 pub const Block = block.Block;
+/// Typed units (mm and degrees as base), every unit STEP carries.
+pub const units = @import("units.zig");
 /// Remote calls (MCP, extensions): wrappers generated from `block.api`,
 /// handles, domains checked per interface and client.
 pub const rpc = @import("rpc.zig");
@@ -382,6 +384,7 @@ test {
     _ = tessellate;
     _ = exact;
     _ = block;
+    _ = units;
     _ = rpc;
     _ = @import("tests.zig");
 }

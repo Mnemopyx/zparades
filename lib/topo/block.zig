@@ -32,6 +32,7 @@ const std = @import("std");
 const root = @import("root.zig");
 const builder = @import("builder.zig");
 const exact = @import("exact.zig");
+const units = @import("units.zig");
 
 const Allocator = std.mem.Allocator;
 const Wire = root.Wire;
@@ -472,30 +473,130 @@ pub const Domain = enum {
     solids,
 };
 
-/// One native function offered to outside callers: its name there, its
-/// domain, the function.
-pub const Entry = struct { name: []const u8, domain: Domain, func: type };
-
-fn entry(comptime name: []const u8, comptime domain: Domain) Entry {
-    return .{ .name = name, .domain = domain, .func = struct {
-        pub const f = @field(ops, name);
-    } };
-}
-
-/// Every function in `ops`, by domain. A function missing here fails the
-/// build (`test "block: every op has a domain"`), so none is reachable from
-/// outside without one.
-pub const api = [_]Entry{
-    entry("face", .geometry_2d),
-    entry("boolean", .geometry_2d),
-    entry("extrude", .solids),
-    entry("cutSolid", .solids),
-    entry("sweep", .solids),
+/// One parameter of a bound function, as outside callers see it.
+pub const Param = struct {
+    name: []const u8,
+    description: []const u8 = "",
+    /// For a number: what it measures. Natively it is in base units (mm,
+    /// degrees); a remote caller may give it in any unit of its dimension
+    /// (every unit STEP carries: `units`).
+    dimension: ?units.Dimension = null,
 };
 
-/// The domain of the function `name` (null: not offered outside).
-pub fn domainOf(comptime name: []const u8) ?Domain {
-    inline for (api) |e| if (comptime std.mem.eql(u8, e.name, name)) return e.domain;
+/// A binding (the owner, 2026-12-10): a native function, positional as it
+/// is, given an external name and a name for each of its sequential
+/// parameters as outside callers see them (those the host fills, an
+/// allocator, the 2D backend, the 3D engine, are not named). Remote
+/// wrappers, MCP tool definitions and their schemas are generated from it.
+pub const Binding = struct {
+    /// The external name (MCP's rules: A-Z a-z 0-9 _ - ., at most 128).
+    name: []const u8,
+    /// The native function's name in `ops`.
+    native: []const u8,
+    func: type,
+    domain: Domain,
+    title: []const u8,
+    description: []const u8,
+    params: []const Param,
+};
+
+/// Whether a parameter of type `T` is filled by the host, never by a caller.
+pub fn hostFilled(comptime T: type) bool {
+    return T == Allocator or T == Backend or T == Solids;
+}
+
+/// Binds `ops.<native>` (checked at compile time: one `Param` per
+/// parameter the host does not fill, and a valid external name).
+pub fn bind(comptime native: []const u8, comptime b: struct {
+    name: []const u8,
+    domain: Domain,
+    title: []const u8,
+    description: []const u8,
+    params: []const Param,
+}) Binding {
+    const f = @field(ops, native);
+    comptime var n = 0;
+    inline for (@typeInfo(@TypeOf(f)).@"fn".param_types) |t| {
+        if (!hostFilled(t.?)) n += 1;
+    }
+    if (n != b.params.len) @compileError(b.name ++ ": a name is wanted for each parameter a caller gives");
+    if (b.name.len == 0 or b.name.len > 128) @compileError(b.name ++ ": an external name is 1 to 128 characters");
+    for (b.name) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or c == '.'))
+        @compileError(b.name ++ ": an external name holds only A-Z a-z 0-9 _ - .");
+    return .{
+        .name = b.name,
+        .native = native,
+        .func = struct {
+            pub const f_ = f;
+        },
+        .domain = b.domain,
+        .title = b.title,
+        .description = b.description,
+        .params = b.params,
+    };
+}
+
+/// Every function in `ops`, bound. A function with no binding fails the
+/// tests (`test "block: every op is bound"`), so none is reachable from
+/// outside without a domain.
+pub const api = [_]Binding{
+    bind("face", .{
+        .name = "geom.face",
+        .domain = .geometry_2d,
+        .title = "Face from wires",
+        .description = "The face a closed outer wire bounds, less closed hole wires inside it.",
+        .params = &.{
+            .{ .name = "outer", .description = "The outer wire (closed)." },
+            .{ .name = "holes", .description = "Wires of holes inside it (closed); may be empty." },
+        },
+    }),
+    bind("boolean", .{
+        .name = "geom.boolean",
+        .domain = .geometry_2d,
+        .title = "2D boolean of faces",
+        .description = "Fuse, cut or common of two sets of faces, exact (arcs kept as arcs, edges keep their source names).",
+        .params = &.{
+            .{ .name = "op", .description = "fuse, cut or common." },
+            .{ .name = "a", .description = "The first faces." },
+            .{ .name = "b", .description = "The second faces (cut: taken away from the first)." },
+        },
+    }),
+    bind("extrude", .{
+        .name = "solids.extrude",
+        .domain = .solids,
+        .title = "Extrude faces",
+        .description = "A solid: faces swept straight up from z0 to z1.",
+        .params = &.{
+            .{ .name = "faces", .description = "The faces (one so far)." },
+            .{ .name = "z0", .description = "Bottom.", .dimension = .length },
+            .{ .name = "z1", .description = "Top, above the bottom.", .dimension = .length },
+        },
+    }),
+    bind("cutSolid", .{
+        .name = "solids.cut",
+        .domain = .solids,
+        .title = "Cut a solid",
+        .description = "A solid with another cut out of it.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid cut." },
+            .{ .name = "tool", .description = "The solid taken away." },
+        },
+    }),
+    bind("sweep", .{
+        .name = "solids.sweep",
+        .domain = .solids,
+        .title = "Sweep a profile",
+        .description = "A solid: a profile face carried along a spine wire in z = 0, held square to it (u to the right of travel, v up).",
+        .params = &.{
+            .{ .name = "profile", .description = "The profile (one face)." },
+            .{ .name = "spine", .description = "The spine wire." },
+        },
+    }),
+};
+
+/// The binding of `ops.<native>` (null: not offered outside).
+pub fn bindingOf(comptime native: []const u8) ?Binding {
+    inline for (api) |b| if (comptime std.mem.eql(u8, b.native, native)) return b;
     return null;
 }
 
@@ -618,9 +719,9 @@ test "block: a direct call and a block run the same function, with the same resu
     try testing.expectEqual(x, y);
 }
 
-test "block: every op has a domain" {
+test "block: every op is bound" {
     inline for (comptime std.meta.declarations(ops)) |name| {
-        try testing.expect(domainOf(name) != null);
+        try testing.expect(bindingOf(name) != null);
     }
-    try testing.expectEqual(Domain.solids, domainOf("extrude").?);
+    try testing.expectEqual(Domain.solids, bindingOf("extrude").?.domain);
 }

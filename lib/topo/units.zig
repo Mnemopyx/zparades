@@ -15,6 +15,12 @@
 //!   property has one (`Context.u`);
 //! - mil, a thousandth of an inch;
 //! - angles: deg (also °).
+//! - every length and plane-angle unit a STEP file may carry (the owner,
+//!   2026-12-10): the metre with each SI prefix (Em … am: m, km, dm, cm,
+//!   µm, nm …), the conversion-based units OCCT reads (inch, foot, mile,
+//!   mil, microinch), radians with SI prefixes (rad, mrad, µrad) and
+//!   degrees. Symbols match case first ("Mm" megametre, "mm"
+//!   millimetre), then without case.
 //! A bare number is in the field's own unit (the one its label names).
 
 const std = @import("std");
@@ -33,6 +39,29 @@ pub const Unit = enum {
     u,
     percent,
     deg,
+    // STEP's lengths (ISO 10303-41: the metre with SI prefixes, and the
+    // conversion-based units OCCT reads) and plane angles.
+    m,
+    km,
+    hm,
+    dam,
+    dm,
+    um,
+    nm,
+    pm,
+    fm,
+    am,
+    Mm,
+    Gm,
+    Tm,
+    Pm,
+    Em,
+    ft,
+    mi,
+    uin,
+    rad,
+    mrad,
+    urad,
 
     pub fn def(u: Unit) UnitDef {
         for (table) |d| if (d.unit == u) return d;
@@ -74,8 +103,8 @@ pub fn baseIn(unit: Unit, ctx: Context) ?f64 {
 /// unit pop-up lists them (`u` last: offered where the context has one).
 pub fn ofDimension(dim: Dimension) []const Unit {
     return switch (dim) {
-        .length => &.{ .mm, .cm, .in, .pt, .pc, .mil, .u },
-        .angle => &.{.deg},
+        .length => &.{ .mm, .cm, .m, .um, .in, .ft, .mil, .pt, .pc, .u },
+        .angle => &.{ .deg, .rad },
     };
 }
 
@@ -94,6 +123,27 @@ pub const table = [_]UnitDef{
     .{ .unit = .u, .dimension = .length, .symbols = &.{"u"}, .base = 0 },
     .{ .unit = .percent, .dimension = null, .symbols = &.{"%"}, .base = 0.01 },
     .{ .unit = .deg, .dimension = .angle, .symbols = &.{ "deg", "°" }, .base = 1 },
+    .{ .unit = .m, .dimension = .length, .symbols = &.{"m"}, .base = 1e3 },
+    .{ .unit = .km, .dimension = .length, .symbols = &.{"km"}, .base = 1e6 },
+    .{ .unit = .hm, .dimension = .length, .symbols = &.{"hm"}, .base = 1e5 },
+    .{ .unit = .dam, .dimension = .length, .symbols = &.{"dam"}, .base = 1e4 },
+    .{ .unit = .dm, .dimension = .length, .symbols = &.{"dm"}, .base = 1e2 },
+    .{ .unit = .um, .dimension = .length, .symbols = &.{ "µm", "um", "μm" }, .base = 1e-3 },
+    .{ .unit = .nm, .dimension = .length, .symbols = &.{"nm"}, .base = 1e-6 },
+    .{ .unit = .pm, .dimension = .length, .symbols = &.{"pm"}, .base = 1e-9 },
+    .{ .unit = .fm, .dimension = .length, .symbols = &.{"fm"}, .base = 1e-12 },
+    .{ .unit = .am, .dimension = .length, .symbols = &.{"am"}, .base = 1e-15 },
+    .{ .unit = .Mm, .dimension = .length, .symbols = &.{"Mm"}, .base = 1e9 },
+    .{ .unit = .Gm, .dimension = .length, .symbols = &.{"Gm"}, .base = 1e12 },
+    .{ .unit = .Tm, .dimension = .length, .symbols = &.{"Tm"}, .base = 1e15 },
+    .{ .unit = .Pm, .dimension = .length, .symbols = &.{"Pm"}, .base = 1e18 },
+    .{ .unit = .Em, .dimension = .length, .symbols = &.{"Em"}, .base = 1e21 },
+    .{ .unit = .ft, .dimension = .length, .symbols = &.{ "ft", "′", "'" }, .base = 12 * mm_per_in },
+    .{ .unit = .mi, .dimension = .length, .symbols = &.{"mi"}, .base = 63360 * mm_per_in },
+    .{ .unit = .uin, .dimension = .length, .symbols = &.{ "µin", "uin", "μin" }, .base = mm_per_in * 1e-6 },
+    .{ .unit = .rad, .dimension = .angle, .symbols = &.{"rad"}, .base = 180.0 / std.math.pi },
+    .{ .unit = .mrad, .dimension = .angle, .symbols = &.{"mrad"}, .base = 180.0 / std.math.pi * 1e-3 },
+    .{ .unit = .urad, .dimension = .angle, .symbols = &.{ "µrad", "urad", "μrad" }, .base = 180.0 / std.math.pi * 1e-6 },
 };
 
 /// The unit a field's label names after its comma ("Width, mm" → mm), if
@@ -106,6 +156,7 @@ pub fn ofLabel(label: []const u8) ?Unit {
 
 /// The unit written `sym` (any of its symbols).
 pub fn bySymbol(sym: []const u8) ?Unit {
+    for (table) |d| for (d.symbols) |s| if (std.mem.eql(u8, s, sym)) return d.unit;
     for (table) |d| for (d.symbols) |s| if (std.ascii.eqlIgnoreCase(s, sym)) return d.unit;
     return null;
 }
@@ -126,9 +177,16 @@ pub const Quantity = struct {
         if (t.len == 0) return null;
         const relative = t[0] == '+' or t[0] == '-';
         var unit = default;
-        // The longest symbol at the end names the unit.
+        // The longest symbol at the end names the unit, matched with its
+        // case first ("Mm" megametre, "mm" millimetre), then without.
         var best: usize = 0;
         for (table) |d| for (d.symbols) |s| {
+            if (s.len > best and t.len > s.len and std.mem.endsWith(u8, t, s)) {
+                best = s.len;
+                unit = d.unit;
+            }
+        };
+        if (best == 0) for (table) |d| for (d.symbols) |s| {
             if (s.len > best and t.len > s.len and std.ascii.endsWithIgnoreCase(t, s)) {
                 best = s.len;
                 unit = d.unit;
@@ -182,6 +240,19 @@ pub fn fromBaseIn(base: f64, unit: Unit, ctx: Context) ?f64 {
     const b = baseIn(unit, ctx) orelse return null;
     if (b == 0) return null;
     return base / b;
+}
+
+test "quantities: STEP's units, case first" {
+    const t = std.testing;
+    try t.expectApproxEqAbs(1000, Quantity.parse("1m", .mm).?.resolve(null).?, 1e-12);
+    try t.expectApproxEqAbs(1e9, Quantity.parse("1Mm", .mm).?.resolve(null).?, 1e-3);
+    try t.expectApproxEqAbs(1, Quantity.parse("1MM", .mm).?.resolve(null).?, 1e-12);
+    try t.expectApproxEqAbs(0.002, Quantity.parse("2 µm", .mm).?.resolve(null).?, 1e-15);
+    try t.expectApproxEqAbs(304.8, Quantity.parse("1ft", .mm).?.resolve(null).?, 1e-9);
+    try t.expectApproxEqAbs(1609344, Quantity.parse("1mi", .mm).?.resolve(null).?, 1e-6);
+    try t.expectApproxEqAbs(0.0000254, Quantity.parse("1uin", .mm).?.resolve(null).?, 1e-15);
+    try t.expectApproxEqAbs(180, Quantity.parse("3.141592653589793rad", .deg).?.resolve(null).?, 1e-9);
+    try t.expect(Quantity.parse("1rad", .mm) == null); // an angle where a length is wanted
 }
 
 test "quantities: units, relative values and shares" {

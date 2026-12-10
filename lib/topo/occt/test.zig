@@ -748,8 +748,8 @@ fn blocks() !void {
     var sess: rpc.Session = .init(gpa, .{ .name = "test", .exposes = .full }, .full, .{ .solids = eng.solids() });
     defer sess.deinit();
     const w = try sess.putWire(try topo.roundRect(a, 0, 0, 10, 10, 0, 400));
-    const fh = try sess.call("face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
-    const sh = try sess.call("extrude", &.{ .{ .handle = fh }, .{ .num = 0 }, .{ .num = 3 } });
+    const fh = try sess.call("geom.face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
+    const sh = try sess.call("solids.extrude", &.{ .{ .handle = fh }, .{ .num = 0 }, .{ .num = 3 } });
     const rv = try eng.solids().volumeOf(try sess.solid(sh));
     std.debug.print("remote extrude through rpc: volume {d:.9} (300)\n", .{rv});
     if (@abs(rv - 300) > 1e-9) return error.VolumeMismatch;

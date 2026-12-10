@@ -31,7 +31,7 @@
 
 const std = @import("std");
 const geometry = @import("geometry.zig");
-const units = @import("units.zig");
+const units = @import("graven_topo").units;
 const topo = @import("graven_topo");
 const geom = topo.curve;
 
