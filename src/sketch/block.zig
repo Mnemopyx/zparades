@@ -1,0 +1,363 @@
+//! Sketch blocks: a parametric sketch written as a program (the owner,
+//! 2026-12-10: block-based construction, the human-friendly way to make
+//! geometry). Each call records a step and returns a lazy reference to
+//! what it makes, typed by kind, so no statement needs a `try`; `try
+//! b.end()` makes the sketch from the steps, solves it, and reports the
+//! first failure with the step and, when given (`b.at(@src())`), the source
+//! line that recorded it. Every number is an expression over the block's
+//! parameters (`param`), so the program is the driving data: change a
+//! parameter (`set`) and `solve` again, and the same geometry follows.
+//!
+//!     var b: Block = .init(gpa);
+//!     defer b.deinit();
+//!     b.param("w", "60");
+//!     b.param("h", "w / 2");
+//!     const plate = b.rectangle(.origin, "w", "h");
+//!     _ = b.circle(.xy("w / 2", "h / 2"), "h / 4");
+//!     const lever = b.line(plate.corner(.top_right), "h", "30");
+//!     _ = b.circle(lever.end(), "h / 6");
+//!     try b.end();                       // error.Failed: b.failure() says where
+//!     b.set("w", "80");
+//!     try b.solve();
+//!
+//! Each step adds its geometry with the constraints that make it what it
+//! says (a rectangle's corners joined, its sides level and upright, its
+//! width and height driven), placed first where its expressions put it, so
+//! the solver starts from the answer. The sketch underneath (`b.sketch`)
+//! is an ordinary `Sketch`: everything else in this module works on it.
+
+const std = @import("std");
+const root = @import("root.zig");
+const geom = @import("geom.zig");
+
+const Allocator = std.mem.Allocator;
+const Sketch = root.Sketch;
+const GeomId = root.GeomId;
+const Point = geom.Point;
+
+/// A step's place in its block's program.
+pub const StepId = enum(u32) { _ };
+
+/// A point a step refers to: the sketch's origin, a place given by two
+/// expressions (from the origin), or a point of what an earlier step made.
+pub const Pt = union(enum) {
+    origin,
+    place: [2][]const u8,
+    of: struct { step: StepId, role: Role },
+
+    pub fn xy(x: []const u8, y: []const u8) Pt {
+        return .{ .place = .{ x, y } };
+    }
+};
+
+/// The named points of what steps make.
+pub const Role = enum { start, end, centre, bottom_left, bottom_right, top_right, top_left };
+
+/// A rectangle, upright, by its bottom-left corner, width and height.
+pub const Rect = struct {
+    step: StepId,
+    pub fn corner(r: Rect, which: enum { bottom_left, bottom_right, top_right, top_left }) Pt {
+        return .{ .of = .{ .step = r.step, .role = switch (which) {
+            inline else => |w| @field(Role, @tagName(w)),
+        } } };
+    }
+};
+
+/// A straight segment from a point, by its length and its angle (degrees,
+/// counter-clockwise from the horizontal).
+pub const Line = struct {
+    step: StepId,
+    pub fn start(l: Line) Pt {
+        return .{ .of = .{ .step = l.step, .role = .start } };
+    }
+    pub fn end(l: Line) Pt {
+        return .{ .of = .{ .step = l.step, .role = .end } };
+    }
+};
+
+/// A circle by its centre and radius.
+pub const Circle = struct {
+    step: StepId,
+    pub fn centre(c: Circle) Pt {
+        return .{ .of = .{ .step = c.step, .role = .centre } };
+    }
+};
+
+/// One recorded step: plain data (expressions as text, points by step).
+pub const Step = union(enum) {
+    rectangle: struct { corner: Pt, width: []const u8, height: []const u8 },
+    line: struct { from: Pt, length: []const u8, angle: []const u8 },
+    circle: struct { centre: Pt, radius: []const u8 },
+};
+
+/// Why a block failed: the step (none: a parameter), where it was recorded,
+/// and the error.
+pub const Failure = struct {
+    step: ?StepId,
+    src: ?std.builtin.SourceLocation,
+    err: anyerror,
+
+    pub fn format(f: Failure, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (f.step) |s| try w.print("step {d}", .{@intFromEnum(s)}) else try w.writeAll("parameters");
+        if (f.src) |s| try w.print(" at {s}:{d}", .{ s.file, s.line });
+        try w.print(": {s}", .{@errorName(f.err)});
+    }
+};
+
+pub const Block = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    /// The sketch the steps make (empty until `end`).
+    sketch: Sketch,
+    steps: std.ArrayList(Step) = .empty,
+    srcs: std.ArrayList(?std.builtin.SourceLocation) = .empty,
+    /// Per step, the geometry it made (filled by `end`).
+    made: std.ArrayList([4]GeomId) = .empty,
+    fail: ?Failure = null,
+    next_src: ?std.builtin.SourceLocation = null,
+    /// Whether the last solve held every constraint.
+    solved: bool = false,
+
+    pub fn init(gpa: Allocator) Block {
+        var b: Block = .{ .gpa = gpa, .arena = .init(gpa), .sketch = undefined };
+        b.sketch = Sketch.init(b.arena.allocator()) catch |e| blk: {
+            b.fail = .{ .step = null, .src = null, .err = e };
+            break :blk undefined;
+        };
+        return b;
+    }
+
+    pub fn deinit(b: *Block) void {
+        b.arena.deinit();
+    }
+
+    fn ar(b: *Block) Allocator {
+        return b.arena.allocator();
+    }
+
+    /// The first failure, if any.
+    pub fn failure(b: *const Block) ?Failure {
+        return b.fail;
+    }
+
+    /// The next step records this source line (for `failure`).
+    pub fn at(b: *Block, src: std.builtin.SourceLocation) *Block {
+        b.next_src = src;
+        return b;
+    }
+
+    fn fails(b: *Block, step: ?StepId, src: ?std.builtin.SourceLocation, e: anyerror) void {
+        if (b.fail == null) b.fail = .{ .step = step, .src = src, .err = e };
+    }
+
+    /// Adds parameter `name` (an expression over the others), or changes it.
+    pub fn param(b: *Block, name: []const u8, text: []const u8) void {
+        if (b.fail != null) return;
+        b.sketch.setParam(b.ar(), name, text) catch |e| b.fails(null, b.next_src, e);
+        b.next_src = null;
+    }
+
+    /// Changes a parameter; `solve` then moves the sketch to it.
+    pub fn set(b: *Block, name: []const u8, text: []const u8) void {
+        b.param(name, text);
+    }
+
+    /// A parameter's (or any expression's) value now.
+    pub fn value(b: *const Block, text: []const u8) ?f64 {
+        return b.sketch.evalExpr(text) catch null;
+    }
+
+    fn record(b: *Block, s: Step) StepId {
+        const id: StepId = @enumFromInt(b.steps.items.len);
+        const src = b.next_src;
+        b.next_src = null;
+        if (b.fail != null) return id;
+        b.steps.append(b.ar(), s) catch |e| return b.failed(id, src, e);
+        b.srcs.append(b.ar(), src) catch |e| return b.failed(id, src, e);
+        return id;
+    }
+
+    fn failed(b: *Block, id: StepId, src: ?std.builtin.SourceLocation, e: anyerror) StepId {
+        b.fails(id, src, e);
+        return id;
+    }
+
+    pub fn rectangle(b: *Block, corner: Pt, width: []const u8, height: []const u8) Rect {
+        return .{ .step = b.record(.{ .rectangle = .{ .corner = corner, .width = width, .height = height } }) };
+    }
+
+    pub fn line(b: *Block, from: Pt, length: []const u8, angle: []const u8) Line {
+        return .{ .step = b.record(.{ .line = .{ .from = from, .length = length, .angle = angle } }) };
+    }
+
+    pub fn circle(b: *Block, centre: Pt, radius: []const u8) Circle {
+        return .{ .step = b.record(.{ .circle = .{ .centre = centre, .radius = radius } }) };
+    }
+
+    /// Makes the sketch from the steps and solves it; error.Failed when a
+    /// step could not be made or the sketch does not solve (`failure`).
+    pub fn end(b: *Block) error{Failed}!void {
+        if (b.fail != null) return error.Failed;
+        for (b.steps.items, 0..) |s, i| {
+            const id: StepId = @enumFromInt(i);
+            const g = b.make(s) catch |e| {
+                b.fails(id, b.srcs.items[i], e);
+                return error.Failed;
+            };
+            b.made.append(b.ar(), g) catch |e| {
+                b.fails(id, b.srcs.items[i], e);
+                return error.Failed;
+            };
+        }
+        return b.solve();
+    }
+
+    /// Solves the sketch again (after `set`).
+    pub fn solve(b: *Block) error{Failed}!void {
+        if (b.fail != null) return error.Failed;
+        const res = b.sketch.solve(b.gpa) catch |e| {
+            b.fails(null, null, e);
+            return error.Failed;
+        };
+        b.solved = res.solved;
+        if (!res.solved) return error.Failed;
+    }
+
+    fn eval(b: *Block, text: []const u8) !f64 {
+        return b.sketch.evalExpr(text);
+    }
+
+    /// Where point `p` is now (after `end`), or null if it names nothing.
+    pub fn where(b: *Block, p: Pt) ?Point {
+        return (b.point(p) catch return null).at;
+    }
+
+    /// Where a point is now, and the sketch point it is (null: a free place).
+    fn point(b: *Block, p: Pt) !struct { at: Point, ref: ?root.PointRef } {
+        return switch (p) {
+            .origin => .{ .at = .{ .x = 0, .y = 0 }, .ref = .{ .geom = root.origin } },
+            .place => |t| .{ .at = .{ .x = try b.eval(t[0]), .y = try b.eval(t[1]) }, .ref = null },
+            .of => |o| blk: {
+                const i = @intFromEnum(o.step);
+                if (i >= b.made.items.len) return error.LaterStep;
+                const g = b.made.items[i];
+                const ref: root.PointRef = switch (o.role) {
+                    .start => .{ .geom = g[0], .role = .start },
+                    .end => .{ .geom = g[0], .role = .end },
+                    .centre => .{ .geom = g[0], .role = .centre },
+                    // A rectangle's sides: bottom, right, top, left.
+                    .bottom_left => .{ .geom = g[0], .role = .start },
+                    .bottom_right => .{ .geom = g[1], .role = .start },
+                    .top_right => .{ .geom = g[2], .role = .start },
+                    .top_left => .{ .geom = g[3], .role = .start },
+                };
+                break :blk .{ .at = try b.sketch.point(ref), .ref = ref };
+            },
+        };
+    }
+
+    /// Holds sketch point `q` at `p`: joined to the point it names, or at
+    /// its place from the origin.
+    fn hold(b: *Block, q: root.PointRef, p: Pt) !void {
+        const s = &b.sketch;
+        const a = b.ar();
+        switch (p) {
+            .place => |t| {
+                try b.dim(.{ .distance_x = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[0]);
+                try b.dim(.{ .distance_y = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[1]);
+            },
+            else => _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ q, (try b.point(p)).ref.? } } }),
+        }
+    }
+
+    /// A driving dimension whose value is expression `text`.
+    fn dim(b: *Block, kind: @FieldType(root.Constraint, "kind"), text: []const u8) !void {
+        const id = try b.sketch.addConstraint(b.ar(), .{ .kind = kind });
+        try b.sketch.setExpr(b.ar(), id, text);
+    }
+
+    fn make(b: *Block, step: Step) ![4]GeomId {
+        const s = &b.sketch;
+        const a = b.ar();
+        const none: GeomId = root.origin;
+        switch (step) {
+            .rectangle => |r| {
+                const p0 = (try b.point(r.corner)).at;
+                const w = try b.eval(r.width);
+                const h = try b.eval(r.height);
+                const c = [4]Point{ p0, .{ .x = p0.x + w, .y = p0.y }, .{ .x = p0.x + w, .y = p0.y + h }, .{ .x = p0.x, .y = p0.y + h } };
+                var sides: [4]GeomId = undefined;
+                for (&sides, 0..) |*g, i| g.* = try s.addSegment(a, c[i], c[(i + 1) % 4], false);
+                for (0..4) |i| _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ .{ .geom = sides[i], .role = .end }, .{ .geom = sides[(i + 1) % 4], .role = .start } } } });
+                _ = try s.addConstraint(a, .{ .kind = .{ .horizontal = .{ .geom = sides[0] } } });
+                _ = try s.addConstraint(a, .{ .kind = .{ .horizontal = .{ .geom = sides[2] } } });
+                _ = try s.addConstraint(a, .{ .kind = .{ .vertical = .{ .geom = sides[1] } } });
+                _ = try s.addConstraint(a, .{ .kind = .{ .vertical = .{ .geom = sides[3] } } });
+                try b.hold(.{ .geom = sides[0], .role = .start }, r.corner);
+                try b.dim(.{ .distance_x = .{ .a = .{ .geom = sides[0], .role = .start }, .b = .{ .geom = sides[0], .role = .end }, .value = w } }, r.width);
+                try b.dim(.{ .distance_y = .{ .a = .{ .geom = sides[1], .role = .start }, .b = .{ .geom = sides[1], .role = .end }, .value = h } }, r.height);
+                return sides;
+            },
+            .line => |l| {
+                const p0 = (try b.point(l.from)).at;
+                const len = try b.eval(l.length);
+                const ang = std.math.degreesToRadians(try b.eval(l.angle));
+                const p1: Point = .{ .x = p0.x + len * @cos(ang), .y = p0.y + len * @sin(ang) };
+                const g = try s.addSegment(a, p0, p1, false);
+                try b.hold(.{ .geom = g, .role = .start }, l.from);
+                try b.dim(.{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = len } }, l.length);
+                try b.dim(.{ .angle = .{ .a = root.h_axis, .b = g, .value = ang } }, l.angle);
+                return .{ g, none, none, none };
+            },
+            .circle => |cs| {
+                const c = (try b.point(cs.centre)).at;
+                const r = try b.eval(cs.radius);
+                const g = try s.addCircle(a, c, r, false);
+                try b.hold(.{ .geom = g, .role = .centre }, cs.centre);
+                try b.dim(.{ .radius = .{ .g = g, .value = r } }, cs.radius);
+                return .{ g, none, none, none };
+            },
+        }
+    }
+};
+
+test "block: a plate, a hole and a lever, driven by parameters" {
+    const ga = std.testing.allocator;
+    var b: Block = .init(ga);
+    defer b.deinit();
+    b.param("w", "60");
+    b.param("a", "30");
+    b.param("h", "w / 2");
+    const plate = b.rectangle(.origin, "w", "h");
+    const hole = b.circle(.xy("w / 2", "h / 2"), "h / 4");
+    const lever = b.line(plate.corner(.top_right), "h", "a");
+    _ = b.circle(lever.end(), "h / 6");
+    try b.end();
+    var tip = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(lever.step)][0], .role = .end });
+    try std.testing.expectApproxEqAbs(60 + 30 * @cos(std.math.pi / 6.0), tip.x, 1e-9);
+    try std.testing.expectApproxEqAbs(30 + 30 * @sin(std.math.pi / 6.0), tip.y, 1e-9);
+    b.set("w", "100");
+    b.set("a", "-20");
+    try b.solve();
+    tip = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(lever.step)][0], .role = .end });
+    try std.testing.expectApproxEqAbs(100 + 50 * @cos(std.math.degreesToRadians(-20.0)), tip.x, 1e-9);
+    try std.testing.expectApproxEqAbs(50 + 50 * @sin(std.math.degreesToRadians(-20.0)), tip.y, 1e-9);
+    const c = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(hole.step)][0], .role = .centre });
+    try std.testing.expectApproxEqAbs(@as(f64, 50), c.x, 1e-9);
+    var arena: std.heap.ArenaAllocator = .init(ga);
+    defer arena.deinit();
+    try std.testing.expectEqual(@as(usize, 0), (try b.sketch.analyse(ga, arena.allocator())).dof);
+}
+
+test "block: a failure names its step and line" {
+    var b: Block = .init(std.testing.allocator);
+    defer b.deinit();
+    b.param("w", "60");
+    _ = b.rectangle(.origin, "w", "w / 2");
+    _ = b.at(@src()).circle(.xy("w", "nowhere"), "3");
+    try std.testing.expectError(error.Failed, b.end());
+    const f = b.failure().?;
+    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(f.step.?));
+    try std.testing.expect(f.src != null);
+    try std.testing.expectEqual(error.UnknownName, f.err);
+}

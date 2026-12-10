@@ -1,8 +1,10 @@
 //! A parametric sketch driven live: a plate with a hole and a lever.
 //!
-//! The sketch is held by constraints only (coincident corners, horizontal
-//! and vertical sides, distances, an angle, radii), and its dimensions are
-//! expressions over two parameters:
+//! The sketch is written as a block (`zparades_sketch.Block`): a few steps,
+//! each returning a reference the next can use, no `try` until `end`. Each
+//! step adds the constraints that make it what it says (coincident corners,
+//! level and upright sides, distances, an angle, radii), and every
+//! dimension is an expression over two parameters:
 //!
 //!     w   the plate's width (mm)          Left / Right, or w=<mm> to start
 //!     a   the lever's angle (degrees)     Up / Down, a drag of the lever's tip, or a=<deg>
@@ -20,123 +22,79 @@ const sk = @import("zparades_sketch");
 const c = @import("sdl");
 
 const Point = zp.Point;
-const Sketch = sk.Sketch;
 
-/// The sketch and what the window needs of it.
+/// The sketch, written as a block, and what the window needs of it.
 const Model = struct {
-    arena: std.heap.ArenaAllocator,
-    s: Sketch,
+    b: sk.Block,
     w: f64,
     a: f64,
-    /// The lever: from the plate's top-right corner.
-    lever: sk.GeomId,
+    lever: sk.block.Line,
     solved: bool = false,
     dof: usize = 0,
 
     fn init(gpa: std.mem.Allocator, w: f64, a: f64) !Model {
-        var m: Model = .{ .arena = .init(gpa), .s = undefined, .w = w, .a = a, .lever = 0 };
-        const ar = m.arena.allocator();
-        m.s = try Sketch.init(ar);
-        const s = &m.s;
+        var m: Model = .{ .b = .init(gpa), .w = w, .a = a, .lever = undefined };
+        const b = &m.b;
 
-        // Drawn roughly, as a person would; the constraints put it right.
-        const b = try s.addSegment(ar, pt(0.5, -0.4), pt(58, 0.6), false);
-        const r = try s.addSegment(ar, pt(58.4, 0.2), pt(59.6, 31), false);
-        const t = try s.addSegment(ar, pt(59.2, 29.5), pt(0.3, 30.4), false);
-        const l = try s.addSegment(ar, pt(-0.6, 30.1), pt(0.2, 0.7), false);
-        const sides = [4]sk.GeomId{ b, r, t, l };
-        for (0..4) |i| _ = try s.addConstraint(ar, .{ .kind = .{ .coincident = .{ end(sides[i]), start(sides[(i + 1) % 4]) } } });
-        _ = try s.addConstraint(ar, .{ .kind = .{ .horizontal = .{ .geom = b } } });
-        _ = try s.addConstraint(ar, .{ .kind = .{ .horizontal = .{ .geom = t } } });
-        _ = try s.addConstraint(ar, .{ .kind = .{ .vertical = .{ .geom = r } } });
-        _ = try s.addConstraint(ar, .{ .kind = .{ .vertical = .{ .geom = l } } });
-        _ = try s.addConstraint(ar, .{ .kind = .{ .coincident = .{ start(b), .{ .geom = sk.origin } } } });
+        // The parameters: every dimension below is an expression over them.
+        m.setParams();
+        b.param("h", "w / 2");
 
-        // The parameters, and the dimensions as expressions over them.
-        try m.setParams();
-        try s.setParam(ar, "h", "w / 2");
-        try dim(s, ar, .{ .distance_x = .{ .a = start(b), .b = end(b), .value = w } }, "w");
-        try dim(s, ar, .{ .distance_y = .{ .a = start(r), .b = end(r), .value = w / 2 } }, "h");
+        // A plate, a hole at its middle, and a lever from its top-right
+        // corner with a boss at its tip.
+        const plate = b.rectangle(.origin, "w", "h");
+        _ = b.circle(.xy("w / 2", "h / 2"), "h / 4");
+        m.lever = b.line(plate.corner(.top_right), "h", "a");
+        _ = b.circle(m.lever.end(), "h / 6");
 
-        // The hole: at the middle, a quarter of the height in radius.
-        const hole = try s.addCircle(ar, pt(29, 16), 7, false);
-        try dim(s, ar, .{ .distance_x = .{ .a = .{ .geom = sk.origin }, .b = centre(hole), .value = w / 2 } }, "w / 2");
-        try dim(s, ar, .{ .distance_y = .{ .a = .{ .geom = sk.origin }, .b = centre(hole), .value = w / 4 } }, "h / 2");
-        try dim(s, ar, .{ .radius = .{ .g = hole, .value = w / 8 } }, "h / 4");
-
-        // The lever: from the top-right corner, h long, at angle a.
-        const lever = try s.addSegment(ar, pt(60, 30), pt(84, 46), false);
-        _ = try s.addConstraint(ar, .{ .kind = .{ .coincident = .{ start(lever), end(r) } } });
-        try dim(s, ar, .{ .distance = .{ .a = start(lever), .b = end(lever), .value = w / 2 } }, "h");
-        try dim(s, ar, .{ .angle = .{ .a = sk.h_axis, .b = lever, .value = std.math.degreesToRadians(a) } }, "a");
-        m.lever = lever;
-
-        // A boss at its tip.
-        const boss = try s.addCircle(ar, pt(85, 47), 4, false);
-        _ = try s.addConstraint(ar, .{ .kind = .{ .coincident = .{ centre(boss), end(lever) } } });
-        try dim(s, ar, .{ .radius = .{ .g = boss, .value = w / 12 } }, "h / 6");
-
-        try m.solve(gpa);
+        b.end() catch |e| {
+            if (b.failure()) |f| std.debug.print("the sketch failed: {f}\n", .{f});
+            return e;
+        };
+        m.analyse(gpa);
         return m;
     }
 
     fn deinit(m: *Model) void {
-        m.arena.deinit();
+        m.b.deinit();
     }
 
-    fn setParams(m: *Model) !void {
-        const ar = m.arena.allocator();
-        var buf: [32]u8 = undefined;
-        try m.s.setParam(ar, "w", try std.mem.print(&buf, "{d}", .{m.w}));
-        try m.s.setParam(ar, "a", try std.mem.print(&buf, "{d}", .{m.a}));
+    fn setParams(m: *Model) void {
+        var bw: [32]u8 = undefined;
+        var ba: [32]u8 = undefined;
+        m.b.set("w", std.fmt.bufPrint(&bw, "{d}", .{m.w}) catch unreachable);
+        m.b.set("a", std.fmt.bufPrint(&ba, "{d}", .{m.a}) catch unreachable);
     }
 
     /// Sets the parameters and solves again; a value the sketch cannot take
     /// is refused, the last good one kept.
-    fn drive(m: *Model, gpa: std.mem.Allocator, w: f64, a: f64) !void {
+    fn drive(m: *Model, gpa: std.mem.Allocator, w: f64, a: f64) void {
         const was = .{ m.w, m.a };
         m.w = std.math.clamp(w, 10, 400);
         m.a = @mod(a + 180, 360) - 180;
-        try m.setParams();
-        try m.solve(gpa);
-        if (!m.solved) {
+        m.setParams();
+        m.b.solve() catch {
             m.w, m.a = was;
-            try m.setParams();
-            try m.solve(gpa);
-        }
+            m.setParams();
+            m.b.solve() catch {};
+        };
+        m.analyse(gpa);
     }
 
-    fn solve(m: *Model, gpa: std.mem.Allocator) !void {
-        const res = try m.s.solve(gpa);
+    fn analyse(m: *Model, gpa: std.mem.Allocator) void {
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
-        const an = try m.s.analyse(gpa, scratch.allocator());
-        m.solved = res.solved;
-        m.dof = an.dof;
+        m.solved = m.b.solved;
+        m.dof = if (m.b.sketch.analyse(gpa, scratch.allocator())) |an| an.dof else |_| 0;
     }
 
-    fn corner(m: *const Model) Point {
-        return m.s.point(start(m.lever)) catch .{ .x = 0, .y = 0 };
+    fn corner(m: *Model) Point {
+        return m.b.where(m.lever.start()) orelse pt(0, 0);
     }
 };
 
 fn pt(x: f64, y: f64) Point {
     return .{ .x = x, .y = y };
-}
-fn start(g: sk.GeomId) sk.PointRef {
-    return .{ .geom = g, .role = .start };
-}
-fn end(g: sk.GeomId) sk.PointRef {
-    return .{ .geom = g, .role = .end };
-}
-fn centre(g: sk.GeomId) sk.PointRef {
-    return .{ .geom = g, .role = .centre };
-}
-
-/// A driving dimension whose value is the expression `text`.
-fn dim(s: *Sketch, a: std.mem.Allocator, kind: @FieldType(sk.Constraint, "kind"), expression: []const u8) !void {
-    const id = try s.addConstraint(a, .{ .kind = kind });
-    try s.setExpr(a, id, expression);
 }
 
 const Frame = struct { min: Point, max: Point };
@@ -175,10 +133,10 @@ fn frameOf(w: f64) Frame {
     return .{ .min = pt(-reach * 0.2, -reach), .max = pt(w + reach, h + reach) };
 }
 
-fn drawSketch(gpa: std.mem.Allocator, ren: *c.SDL_Renderer, m: *const Model, v: View) !void {
+fn drawSketch(gpa: std.mem.Allocator, ren: *c.SDL_Renderer, m: *Model, v: View) !void {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
-    const segs = try m.s.physical(scratch.allocator());
+    const segs = try m.b.sketch.physical(scratch.allocator());
     var pts: std.ArrayList(c.SDL_FPoint) = .empty;
     for (segs) |seg| {
         pts.clearRetainingCapacity();
@@ -255,11 +213,11 @@ pub fn main(init: std.process.Init) !void {
                     const da: f64 = if (fine) 1 else 5;
                     switch (ev.key.key) {
                         c.SDLK_ESCAPE, c.SDLK_Q => running = false,
-                        c.SDLK_LEFT => try m.drive(gpa, m.w - dw, m.a),
-                        c.SDLK_RIGHT => try m.drive(gpa, m.w + dw, m.a),
-                        c.SDLK_UP => try m.drive(gpa, m.w, m.a + da),
-                        c.SDLK_DOWN => try m.drive(gpa, m.w, m.a - da),
-                        c.SDLK_R => try m.drive(gpa, 60, 30),
+                        c.SDLK_LEFT => m.drive(gpa, m.w - dw, m.a),
+                        c.SDLK_RIGHT => m.drive(gpa, m.w + dw, m.a),
+                        c.SDLK_UP => m.drive(gpa, m.w, m.a + da),
+                        c.SDLK_DOWN => m.drive(gpa, m.w, m.a - da),
+                        c.SDLK_R => m.drive(gpa, 60, 30),
                         else => {},
                     }
                 },
@@ -269,7 +227,7 @@ pub fn main(init: std.process.Init) !void {
                     // The lever turns to point at the pointer: a sets the angle.
                     const p = v.from(ev.motion.x * density, ev.motion.y * density);
                     const o = m.corner();
-                    try m.drive(gpa, m.w, std.math.radiansToDegrees(std.math.atan2(p.y - o.y, p.x - o.x)));
+                    m.drive(gpa, m.w, std.math.radiansToDegrees(std.math.atan2(p.y - o.y, p.x - o.x)));
                 },
                 else => {},
             }

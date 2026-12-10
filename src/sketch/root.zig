@@ -46,6 +46,10 @@ pub const tessellation = @import("tessellation.zig");
 /// Paths marked in equal parts: grids along paths (wires).
 pub const wires = @import("wires.zig");
 pub const from_path = @import("from_path.zig");
+/// Sketches written as programs: steps recorded, lazy references, one
+/// check at the end (`Block`).
+pub const block = @import("block.zig");
+pub const Block = block.Block;
 const wires_ = wires;
 
 const Allocator = std.mem.Allocator;
@@ -1238,6 +1242,7 @@ test {
     _ = solver;
     _ = expr;
     _ = @import("tests.zig");
+    _ = @import("block.zig");
     _ = arrays;
     _ = polygon;
     _ = caption;
