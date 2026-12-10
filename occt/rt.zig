@@ -6,19 +6,19 @@
 const std = @import("std");
 const d = @import("direct.zig");
 
-extern fn graven_occt_try(f: *const fn (?*anyopaque) callconv(.c) void, ctx: ?*anyopaque) callconv(.c) c_int;
-extern fn graven_occt_message() callconv(.c) [*:0]const u8;
-extern fn graven_occt_check_slots() callconv(.c) c_int;
+extern fn zparades_occt_try(f: *const fn (?*anyopaque) callconv(.c) void, ctx: ?*anyopaque) callconv(.c) c_int;
+extern fn zparades_occt_message() callconv(.c) [*:0]const u8;
+extern fn zparades_occt_check_slots() callconv(.c) c_int;
 
 /// The message of the last exception caught on this thread.
 pub fn message() []const u8 {
-    return std.mem.span(graven_occt_message());
+    return std.mem.span(zparades_occt_message());
 }
 
 /// How many vtable slots direct.zig calls through are wrong (0; checked
 /// against the compiler's own member pointers).
 pub fn checkSlots() c_int {
-    return graven_occt_check_slots();
+    return zparades_occt_check_slots();
 }
 
 /// Calls f(args...) inside the C++ catch frame: what it throws comes back
@@ -35,7 +35,7 @@ pub fn guard(comptime R: type, f: anytype, args: anytype) d.Error!R {
         }
     };
     var ctx: Ctx = .{ .f = f, .args = args };
-    const code = graven_occt_try(Ctx.run, &ctx);
+    const code = zparades_occt_try(Ctx.run, &ctx);
     if (code != 0) return d.errors[@intCast(code - 1)];
     return ctx.ret;
 }

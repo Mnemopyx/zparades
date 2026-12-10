@@ -1,6 +1,6 @@
-//! What of OCCT 8.0.1 Graven binds directly (`zig build occt-bind`
+//! What of OCCT 8.0.1 zparades binds directly (`zig build occt-bind`
 //! regenerates `../direct.zig` and `../direct.cpp` from it). Only what
-//! Graven needs: 2D curves into wires and faces, extrusions, cuts and
+//! zparades needs: 2D curves into wires and faces, extrusions, cuts and
 //! sweeps, and volumes to check them by.
 //!
 //! A class is named as C++ spells it (`NCollection_Array1<gp_Pnt>` for a

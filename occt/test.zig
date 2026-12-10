@@ -196,8 +196,8 @@ pub fn main() !void {
         if (fs.faces.len == 0) return error.NoFaces;
     }
     // The same parts for other programs, named and coloured.
-    try sdoc.writeGltf("fdm_test.glb", 0.05, true, "Graven");
-    try sdoc.writeGltf("fdm_test.gltf", 0.05, false, "Graven");
+    try sdoc.writeGltf("fdm_test.glb", 0.05, true, "zparades");
+    try sdoc.writeGltf("fdm_test.gltf", 0.05, false, "zparades");
     try sdoc.writeObj("fdm_test.obj", 0.05);
     inline for (.{ "fdm_test.glb", "fdm_test.gltf", "fdm_test.bin", "fdm_test.obj", "fdm_test.mtl" }) |f| {
         const st = std.Io.Dir.cwd().statFile(std.Options.debug_io, f, .{}) catch {
@@ -821,7 +821,7 @@ fn blocks() !void {
     // Each top edge loses (1 - π/4) mm² along its 10 mm, the corners less.
     std.debug.print("engine through rpc: top edges filleted, volume {d:.6} (box 1000)\n", .{tv});
     if (!(tv < 1000 and tv > 1000 - 4 * 10 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
-    // A block as Graven's fabrication plans will be: two faces extruded as
+    // A block as an app's fabrication plans might be: two faces extruded as
     // one, a compound with a third solid, its top edges at z = 4 filleted.
     {
         var fb: topo.Block = .init(gpa, .{ .solids = eng2.solids() });
@@ -838,7 +838,7 @@ fn blocks() !void {
         std.debug.print("fab-like block: 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
         if (!(fv < 1200 and fv > 1200 - 3 * 40 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
     }
-    // Optional operations, as graven-fab skips a face or a rounding that
+    // Optional operations, as an app might skip a face or a rounding that
     // fails and goes on: a flat extrusion left out of the compound, a
     // rounding too large giving its solid back unchanged.
     {

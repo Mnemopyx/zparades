@@ -307,201 +307,201 @@ template const TDF_Label & NCollection_Sequence<TDF_Label>::Value(const int) con
 template NCollection_Sequence<TDF_Label>::~NCollection_Sequence();
 
 // Thunks: what has no symbol (inline, implicit).
-extern "C" void graven_occt_t0(gp_Dir *self, const double a0, const double a1, const double a2) { new (self) gp_Dir(a0, a1, a2); }
-extern "C" void graven_occt_t1(gp_Trsf *self) { new (self) gp_Trsf(); }
-extern "C" void graven_occt_t2(gp_Trsf *self, const gp_Vec *a0) { return self->SetTranslation(*a0); }
-extern "C" double graven_occt_t3(const gp_Trsf *self, const int a0, const int a1) { return self->Value(a0, a1); }
-extern "C" void graven_occt_t4(Bnd_Box *self) { new (self) Bnd_Box(); }
-extern "C" bool graven_occt_t5(const Bnd_Box *self) { return self->IsVoid(); }
-extern "C" double graven_occt_t6(const Bnd_Box *self) { return self->SquareExtent(); }
-extern "C" bool graven_occt_t7(const TopoDS_Shape *self) { return self->IsNull(); }
-extern "C" bool graven_occt_t8(const TopoDS_Shape *self, const TopoDS_Shape *a0) { return self->IsSame(*a0); }
-extern "C" bool graven_occt_t9(const TopoDS_Shape *self) { return self->Closed(); }
-extern "C" TopAbs_ShapeEnum graven_occt_t10(const TopoDS_Shape *self) { return self->ShapeType(); }
-extern "C" TopAbs_Orientation graven_occt_t11(const TopoDS_Shape *self) { return self->Orientation(); }
-extern "C" void graven_occt_t12(TopoDS_Shape *self, TopAbs_Orientation a0) { return self->Orientation(a0); }
-extern "C" void graven_occt_t13(TopoDS_Shape *ret, const TopoDS_Shape *self, TopAbs_Orientation a0) { new (ret) TopoDS_Shape(self->Oriented(a0)); }
-extern "C" void graven_occt_t14(TopoDS_Shape *self) { return self->Reverse(); }
-extern "C" void graven_occt_t15(TopoDS_Shape *ret, const TopoDS_Shape *self) { new (ret) TopoDS_Shape(*self); }
-extern "C" void graven_occt_t16(TopoDS_Edge *self) { self->~TopoDS_Edge(); }
-extern "C" void graven_occt_t17(TopoDS_Edge *ret, const TopoDS_Edge *self) { new (ret) TopoDS_Edge(*self); }
-extern "C" void graven_occt_t18(TopoDS_Wire *self) { self->~TopoDS_Wire(); }
-extern "C" void graven_occt_t19(TopoDS_Wire *ret, const TopoDS_Wire *self) { new (ret) TopoDS_Wire(*self); }
-extern "C" void graven_occt_t20(TopoDS_Face *self) { self->~TopoDS_Face(); }
-extern "C" void graven_occt_t21(TopoDS_Face *ret, const TopoDS_Face *self) { new (ret) TopoDS_Face(*self); }
-extern "C" void graven_occt_t22(TopoDS_Compound *self) { self->~TopoDS_Compound(); }
-extern "C" void graven_occt_t23(TopoDS_Compound *ret, const TopoDS_Compound *self) { new (ret) TopoDS_Compound(*self); }
-extern "C" void graven_occt_t24(TopLoc_Location *self) { new (self) TopLoc_Location(); }
-extern "C" void graven_occt_t25(TopLoc_Location *ret, const TopLoc_Location *self) { new (ret) TopLoc_Location(*self); }
-extern "C" void graven_occt_t26(BRep_Builder *self) { new (self) BRep_Builder(); }
-extern "C" void graven_occt_t27(BRep_Builder *self) { self->~BRep_Builder(); }
-extern "C" bool graven_occt_t28(const TopExp_Explorer *self) { return self->More(); }
-extern "C" int graven_occt_t29(const NCollection_BaseList *self) { return self->Extent(); }
-extern "C" void graven_occt_t30(NCollection_TListIterator<TopoDS_Shape> *self) { self->~NCollection_TListIterator(); }
-extern "C" int graven_occt_t31(const NCollection_BaseMap *self) { return self->Extent(); }
-extern "C" void graven_occt_t32(Message_ProgressRange *self) { new (self) Message_ProgressRange(); }
-extern "C" void graven_occt_t33(gp_Pnt *ret, const Geom_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
-extern "C" const gp_Ax2 * graven_occt_t34(const Geom_Conic *self) { return &self->Position(); }
-extern "C" void graven_occt_t35(TopoDS_Face *ret, const ShapeFix_Face *self) { new (ret) TopoDS_Face(self->Face()); }
-extern "C" void graven_occt_t36(BRepAlgoAPI_BuilderAlgo *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetArguments(*a0); }
-extern "C" void graven_occt_t37(opencascade::handle<BRepTools_History> *ret, const BRepAlgoAPI_BuilderAlgo *self) { new (ret) opencascade::handle<BRepTools_History>(self->History()); }
-extern "C" void graven_occt_t38(BRepAlgoAPI_BooleanOperation *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetTools(*a0); }
-extern "C" const TopoDS_Shape * graven_occt_t39(const ShapeUpgrade_UnifySameDomain *self) { return &self->Shape(); }
-extern "C" opencascade::handle<BRepTools_History> * graven_occt_t40(ShapeUpgrade_UnifySameDomain *self) { return &self->History(); }
-extern "C" bool graven_occt_t41(const BRepCheck_Analyzer *self) { return self->IsValid(); }
-extern "C" void graven_occt_t42(BRepOffsetAPI_MakeThickSolid *self) { self->~BRepOffsetAPI_MakeThickSolid(); }
-extern "C" bool graven_occt_t43(const BRepExtrema_DistShapeShape *self) { return self->IsDone(); }
-extern "C" void graven_occt_t44(BRepGProp_Face *self, const TopoDS_Face *a0, const bool a1) { new (self) BRepGProp_Face(*a0, a1); }
-extern "C" void graven_occt_t45(gp_Pnt *ret, const Adaptor3d_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
-extern "C" void graven_occt_t46(GeomLProp_SLPropsBase<BRepAdaptor_Surface> *self) { self->~GeomLProp_SLPropsBase(); }
-extern "C" bool graven_occt_t47(const GCPnts_QuasiUniformDeflection *self) { return self->IsDone(); }
-extern "C" int graven_occt_t48(const GCPnts_QuasiUniformDeflection *self) { return self->NbPoints(); }
-extern "C" int graven_occt_t49(const Poly_Triangulation *self) { return self->NbNodes(); }
-extern "C" int graven_occt_t50(const Poly_Triangulation *self) { return self->NbTriangles(); }
-extern "C" void graven_occt_t51(gp_Pnt *ret, const Poly_Triangulation *self, int a0) { new (ret) gp_Pnt(self->Node(a0)); }
-extern "C" const Poly_Triangle * graven_occt_t52(const Poly_Triangulation *self, int a0) { return &self->Triangle(a0); }
-extern "C" int graven_occt_t53(const Poly_PolygonOnTriangulation *self) { return self->NbNodes(); }
-extern "C" int graven_occt_t54(const Poly_PolygonOnTriangulation *self, int a0) { return self->Node(a0); }
-extern "C" bool graven_occt_t55(const BRepMesh_DiscretRoot *self) { return self->IsDone(); }
-extern "C" void graven_occt_t56(STEPControl_Reader *self) { self->~STEPControl_Reader(); }
-extern "C" void graven_occt_t57(TDF_Label *self) { self->~TDF_Label(); }
-extern "C" void graven_occt_t58(TDF_Label *ret, const TDF_Label *self) { new (ret) TDF_Label(*self); }
-extern "C" int graven_occt_t59(const NCollection_BaseSequence *self) { return self->Length(); }
-extern "C" void graven_occt_t60(Quantity_Color *self) { self->~Quantity_Color(); }
-extern "C" void graven_occt_t61(STEPCAFControl_Writer *self, const bool a0) { return self->SetColorMode(a0); }
-extern "C" void graven_occt_t62(STEPCAFControl_Writer *self, const bool a0) { return self->SetNameMode(a0); }
-extern "C" void graven_occt_t63(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetInputLengthUnit(a0); }
-extern "C" void graven_occt_t64(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetOutputLengthUnit(a0); }
-extern "C" void graven_occt_t65(RWMesh_CoordinateSystemConverter *self, RWMesh_CoordinateSystem a0) { return self->SetInputCoordinateSystem(a0); }
-extern "C" RWMesh_CoordinateSystemConverter * graven_occt_t66(RWGltf_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
-extern "C" void graven_occt_t67(RWGltf_CafWriter *self, RWGltf_WriterTrsfFormat a0) { return self->SetTransformationFormat(a0); }
-extern "C" RWMesh_CoordinateSystemConverter * graven_occt_t68(RWObj_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
-extern "C" void graven_occt_t69(GProp_GProps *self) { self->~GProp_GProps(); }
+extern "C" void zparades_occt_t0(gp_Dir *self, const double a0, const double a1, const double a2) { new (self) gp_Dir(a0, a1, a2); }
+extern "C" void zparades_occt_t1(gp_Trsf *self) { new (self) gp_Trsf(); }
+extern "C" void zparades_occt_t2(gp_Trsf *self, const gp_Vec *a0) { return self->SetTranslation(*a0); }
+extern "C" double zparades_occt_t3(const gp_Trsf *self, const int a0, const int a1) { return self->Value(a0, a1); }
+extern "C" void zparades_occt_t4(Bnd_Box *self) { new (self) Bnd_Box(); }
+extern "C" bool zparades_occt_t5(const Bnd_Box *self) { return self->IsVoid(); }
+extern "C" double zparades_occt_t6(const Bnd_Box *self) { return self->SquareExtent(); }
+extern "C" bool zparades_occt_t7(const TopoDS_Shape *self) { return self->IsNull(); }
+extern "C" bool zparades_occt_t8(const TopoDS_Shape *self, const TopoDS_Shape *a0) { return self->IsSame(*a0); }
+extern "C" bool zparades_occt_t9(const TopoDS_Shape *self) { return self->Closed(); }
+extern "C" TopAbs_ShapeEnum zparades_occt_t10(const TopoDS_Shape *self) { return self->ShapeType(); }
+extern "C" TopAbs_Orientation zparades_occt_t11(const TopoDS_Shape *self) { return self->Orientation(); }
+extern "C" void zparades_occt_t12(TopoDS_Shape *self, TopAbs_Orientation a0) { return self->Orientation(a0); }
+extern "C" void zparades_occt_t13(TopoDS_Shape *ret, const TopoDS_Shape *self, TopAbs_Orientation a0) { new (ret) TopoDS_Shape(self->Oriented(a0)); }
+extern "C" void zparades_occt_t14(TopoDS_Shape *self) { return self->Reverse(); }
+extern "C" void zparades_occt_t15(TopoDS_Shape *ret, const TopoDS_Shape *self) { new (ret) TopoDS_Shape(*self); }
+extern "C" void zparades_occt_t16(TopoDS_Edge *self) { self->~TopoDS_Edge(); }
+extern "C" void zparades_occt_t17(TopoDS_Edge *ret, const TopoDS_Edge *self) { new (ret) TopoDS_Edge(*self); }
+extern "C" void zparades_occt_t18(TopoDS_Wire *self) { self->~TopoDS_Wire(); }
+extern "C" void zparades_occt_t19(TopoDS_Wire *ret, const TopoDS_Wire *self) { new (ret) TopoDS_Wire(*self); }
+extern "C" void zparades_occt_t20(TopoDS_Face *self) { self->~TopoDS_Face(); }
+extern "C" void zparades_occt_t21(TopoDS_Face *ret, const TopoDS_Face *self) { new (ret) TopoDS_Face(*self); }
+extern "C" void zparades_occt_t22(TopoDS_Compound *self) { self->~TopoDS_Compound(); }
+extern "C" void zparades_occt_t23(TopoDS_Compound *ret, const TopoDS_Compound *self) { new (ret) TopoDS_Compound(*self); }
+extern "C" void zparades_occt_t24(TopLoc_Location *self) { new (self) TopLoc_Location(); }
+extern "C" void zparades_occt_t25(TopLoc_Location *ret, const TopLoc_Location *self) { new (ret) TopLoc_Location(*self); }
+extern "C" void zparades_occt_t26(BRep_Builder *self) { new (self) BRep_Builder(); }
+extern "C" void zparades_occt_t27(BRep_Builder *self) { self->~BRep_Builder(); }
+extern "C" bool zparades_occt_t28(const TopExp_Explorer *self) { return self->More(); }
+extern "C" int zparades_occt_t29(const NCollection_BaseList *self) { return self->Extent(); }
+extern "C" void zparades_occt_t30(NCollection_TListIterator<TopoDS_Shape> *self) { self->~NCollection_TListIterator(); }
+extern "C" int zparades_occt_t31(const NCollection_BaseMap *self) { return self->Extent(); }
+extern "C" void zparades_occt_t32(Message_ProgressRange *self) { new (self) Message_ProgressRange(); }
+extern "C" void zparades_occt_t33(gp_Pnt *ret, const Geom_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
+extern "C" const gp_Ax2 * zparades_occt_t34(const Geom_Conic *self) { return &self->Position(); }
+extern "C" void zparades_occt_t35(TopoDS_Face *ret, const ShapeFix_Face *self) { new (ret) TopoDS_Face(self->Face()); }
+extern "C" void zparades_occt_t36(BRepAlgoAPI_BuilderAlgo *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetArguments(*a0); }
+extern "C" void zparades_occt_t37(opencascade::handle<BRepTools_History> *ret, const BRepAlgoAPI_BuilderAlgo *self) { new (ret) opencascade::handle<BRepTools_History>(self->History()); }
+extern "C" void zparades_occt_t38(BRepAlgoAPI_BooleanOperation *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetTools(*a0); }
+extern "C" const TopoDS_Shape * zparades_occt_t39(const ShapeUpgrade_UnifySameDomain *self) { return &self->Shape(); }
+extern "C" opencascade::handle<BRepTools_History> * zparades_occt_t40(ShapeUpgrade_UnifySameDomain *self) { return &self->History(); }
+extern "C" bool zparades_occt_t41(const BRepCheck_Analyzer *self) { return self->IsValid(); }
+extern "C" void zparades_occt_t42(BRepOffsetAPI_MakeThickSolid *self) { self->~BRepOffsetAPI_MakeThickSolid(); }
+extern "C" bool zparades_occt_t43(const BRepExtrema_DistShapeShape *self) { return self->IsDone(); }
+extern "C" void zparades_occt_t44(BRepGProp_Face *self, const TopoDS_Face *a0, const bool a1) { new (self) BRepGProp_Face(*a0, a1); }
+extern "C" void zparades_occt_t45(gp_Pnt *ret, const Adaptor3d_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
+extern "C" void zparades_occt_t46(GeomLProp_SLPropsBase<BRepAdaptor_Surface> *self) { self->~GeomLProp_SLPropsBase(); }
+extern "C" bool zparades_occt_t47(const GCPnts_QuasiUniformDeflection *self) { return self->IsDone(); }
+extern "C" int zparades_occt_t48(const GCPnts_QuasiUniformDeflection *self) { return self->NbPoints(); }
+extern "C" int zparades_occt_t49(const Poly_Triangulation *self) { return self->NbNodes(); }
+extern "C" int zparades_occt_t50(const Poly_Triangulation *self) { return self->NbTriangles(); }
+extern "C" void zparades_occt_t51(gp_Pnt *ret, const Poly_Triangulation *self, int a0) { new (ret) gp_Pnt(self->Node(a0)); }
+extern "C" const Poly_Triangle * zparades_occt_t52(const Poly_Triangulation *self, int a0) { return &self->Triangle(a0); }
+extern "C" int zparades_occt_t53(const Poly_PolygonOnTriangulation *self) { return self->NbNodes(); }
+extern "C" int zparades_occt_t54(const Poly_PolygonOnTriangulation *self, int a0) { return self->Node(a0); }
+extern "C" bool zparades_occt_t55(const BRepMesh_DiscretRoot *self) { return self->IsDone(); }
+extern "C" void zparades_occt_t56(STEPControl_Reader *self) { self->~STEPControl_Reader(); }
+extern "C" void zparades_occt_t57(TDF_Label *self) { self->~TDF_Label(); }
+extern "C" void zparades_occt_t58(TDF_Label *ret, const TDF_Label *self) { new (ret) TDF_Label(*self); }
+extern "C" int zparades_occt_t59(const NCollection_BaseSequence *self) { return self->Length(); }
+extern "C" void zparades_occt_t60(Quantity_Color *self) { self->~Quantity_Color(); }
+extern "C" void zparades_occt_t61(STEPCAFControl_Writer *self, const bool a0) { return self->SetColorMode(a0); }
+extern "C" void zparades_occt_t62(STEPCAFControl_Writer *self, const bool a0) { return self->SetNameMode(a0); }
+extern "C" void zparades_occt_t63(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetInputLengthUnit(a0); }
+extern "C" void zparades_occt_t64(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetOutputLengthUnit(a0); }
+extern "C" void zparades_occt_t65(RWMesh_CoordinateSystemConverter *self, RWMesh_CoordinateSystem a0) { return self->SetInputCoordinateSystem(a0); }
+extern "C" RWMesh_CoordinateSystemConverter * zparades_occt_t66(RWGltf_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
+extern "C" void zparades_occt_t67(RWGltf_CafWriter *self, RWGltf_WriterTrsfFormat a0) { return self->SetTransformationFormat(a0); }
+extern "C" RWMesh_CoordinateSystemConverter * zparades_occt_t68(RWObj_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
+extern "C" void zparades_occt_t69(GProp_GProps *self) { self->~GProp_GProps(); }
 
 // The catch frame: runs fn(ctx), which makes the direct calls, and
 // turns what it throws into a code (1-based index into direct.zig's
 // `errors`, most derived exception first). The message is kept for
-// graven_occt_message.
-static thread_local std::string graven_occt_msg;
-extern "C" const char *graven_occt_message(void) { return graven_occt_msg.c_str(); }
-extern "C" int graven_occt_try(void (*fn)(void *), void *ctx) {
+// zparades_occt_message.
+static thread_local std::string zparades_occt_msg;
+extern "C" const char *zparades_occt_message(void) { return zparades_occt_msg.c_str(); }
+extern "C" int zparades_occt_try(void (*fn)(void *), void *ctx) {
     try {
         fn(ctx);
         return 0;
     }
-    catch (const Aspect_AspectFillAreaDefinitionError &e) { graven_occt_msg = e.what(); return 1; }
-    catch (const Aspect_AspectLineDefinitionError &e) { graven_occt_msg = e.what(); return 2; }
-    catch (const Aspect_AspectMarkerDefinitionError &e) { graven_occt_msg = e.what(); return 3; }
-    catch (const Aspect_DisplayConnectionDefinitionError &e) { graven_occt_msg = e.what(); return 4; }
-    catch (const Aspect_GraphicDeviceDefinitionError &e) { graven_occt_msg = e.what(); return 5; }
-    catch (const Aspect_IdentDefinitionError &e) { graven_occt_msg = e.what(); return 6; }
-    catch (const Aspect_WindowDefinitionError &e) { graven_occt_msg = e.what(); return 7; }
-    catch (const Aspect_WindowError &e) { graven_occt_msg = e.what(); return 8; }
-    catch (const Graphic3d_GroupDefinitionError &e) { graven_occt_msg = e.what(); return 9; }
-    catch (const Graphic3d_MaterialDefinitionError &e) { graven_occt_msg = e.what(); return 10; }
-    catch (const Graphic3d_PriorityDefinitionError &e) { graven_occt_msg = e.what(); return 11; }
-    catch (const Graphic3d_StructureDefinitionError &e) { graven_occt_msg = e.what(); return 12; }
-    catch (const V3d_BadValue &e) { graven_occt_msg = e.what(); return 13; }
-    catch (const Prs3d_InvalidAngle &e) { graven_occt_msg = e.what(); return 14; }
-    catch (const Resource_NoSuchResource &e) { graven_occt_msg = e.what(); return 15; }
-    catch (const Standard_DimensionMismatch &e) { graven_occt_msg = e.what(); return 16; }
-    catch (const Standard_NegativeValue &e) { graven_occt_msg = e.what(); return 17; }
-    catch (const Standard_NullValue &e) { graven_occt_msg = e.what(); return 18; }
-    catch (const Standard_OutOfRange &e) { graven_occt_msg = e.what(); return 19; }
-    catch (const Transfer_TransferDeadLoop &e) { graven_occt_msg = e.what(); return 20; }
-    catch (const Units_NoSuchType &e) { graven_occt_msg = e.what(); return 21; }
-    catch (const Units_NoSuchUnit &e) { graven_occt_msg = e.what(); return 22; }
-    catch (const WNT_ClassDefinitionError &e) { graven_occt_msg = e.what(); return 23; }
-    catch (const math_NotSquare &e) { graven_occt_msg = e.what(); return 24; }
-    catch (const BRepExtrema_UnCompatibleShape &e) { graven_occt_msg = e.what(); return 25; }
-    catch (const Expr_InvalidAssignment &e) { graven_occt_msg = e.what(); return 26; }
-    catch (const Expr_InvalidFunction &e) { graven_occt_msg = e.what(); return 27; }
-    catch (const Expr_InvalidOperand &e) { graven_occt_msg = e.what(); return 28; }
-    catch (const Expr_NotAssigned &e) { graven_occt_msg = e.what(); return 29; }
-    catch (const Expr_NotEvaluable &e) { graven_occt_msg = e.what(); return 30; }
-    catch (const GProp_UndefinedAxis &e) { graven_occt_msg = e.what(); return 31; }
-    catch (const GccEnt_BadQualifier &e) { graven_occt_msg = e.what(); return 32; }
-    catch (const Geom2dGcc_IsParallel &e) { graven_occt_msg = e.what(); return 33; }
-    catch (const Geom2d_UndefinedDerivative &e) { graven_occt_msg = e.what(); return 34; }
-    catch (const Geom2d_UndefinedValue &e) { graven_occt_msg = e.what(); return 35; }
-    catch (const Geom_UndefinedDerivative &e) { graven_occt_msg = e.what(); return 36; }
-    catch (const Geom_UndefinedValue &e) { graven_occt_msg = e.what(); return 37; }
-    catch (const Interface_CheckFailure &e) { graven_occt_msg = e.what(); return 38; }
-    catch (const Interface_InterfaceMismatch &e) { graven_occt_msg = e.what(); return 39; }
-    catch (const OSD_Exception_ACCESS_VIOLATION &e) { graven_occt_msg = e.what(); return 40; }
-    catch (const OSD_Exception_ARRAY_BOUNDS_EXCEEDED &e) { graven_occt_msg = e.what(); return 41; }
-    catch (const OSD_Exception_CTRL_BREAK &e) { graven_occt_msg = e.what(); return 42; }
-    catch (const OSD_Exception_ILLEGAL_INSTRUCTION &e) { graven_occt_msg = e.what(); return 43; }
-    catch (const OSD_Exception_INT_OVERFLOW &e) { graven_occt_msg = e.what(); return 44; }
-    catch (const OSD_Exception_INVALID_DISPOSITION &e) { graven_occt_msg = e.what(); return 45; }
-    catch (const OSD_Exception_IN_PAGE_ERROR &e) { graven_occt_msg = e.what(); return 46; }
-    catch (const OSD_Exception_NONCONTINUABLE_EXCEPTION &e) { graven_occt_msg = e.what(); return 47; }
-    catch (const OSD_Exception_PRIV_INSTRUCTION &e) { graven_occt_msg = e.what(); return 48; }
-    catch (const OSD_Exception_STACK_OVERFLOW &e) { graven_occt_msg = e.what(); return 49; }
-    catch (const OSD_Exception_STATUS_NO_MEMORY &e) { graven_occt_msg = e.what(); return 50; }
-    catch (const OSD_SIGBUS &e) { graven_occt_msg = e.what(); return 51; }
-    catch (const OSD_SIGHUP &e) { graven_occt_msg = e.what(); return 52; }
-    catch (const OSD_SIGILL &e) { graven_occt_msg = e.what(); return 53; }
-    catch (const OSD_SIGINT &e) { graven_occt_msg = e.what(); return 54; }
-    catch (const OSD_SIGKILL &e) { graven_occt_msg = e.what(); return 55; }
-    catch (const OSD_SIGQUIT &e) { graven_occt_msg = e.what(); return 56; }
-    catch (const OSD_SIGSEGV &e) { graven_occt_msg = e.what(); return 57; }
-    catch (const OSD_SIGSYS &e) { graven_occt_msg = e.what(); return 58; }
-    catch (const Quantity_DateDefinitionError &e) { graven_occt_msg = e.what(); return 59; }
-    catch (const Quantity_PeriodDefinitionError &e) { graven_occt_msg = e.what(); return 60; }
-    catch (const Standard_ConstructionError &e) { graven_occt_msg = e.what(); return 61; }
-    catch (const Standard_DimensionError &e) { graven_occt_msg = e.what(); return 62; }
-    catch (const Standard_DivideByZero &e) { graven_occt_msg = e.what(); return 63; }
-    catch (const Standard_ImmutableObject &e) { graven_occt_msg = e.what(); return 64; }
-    catch (const Standard_LicenseNotFound &e) { graven_occt_msg = e.what(); return 65; }
-    catch (const Standard_MultiplyDefined &e) { graven_occt_msg = e.what(); return 66; }
-    catch (const Standard_NoMoreObject &e) { graven_occt_msg = e.what(); return 67; }
-    catch (const Standard_NoSuchObject &e) { graven_occt_msg = e.what(); return 68; }
-    catch (const Standard_NotImplemented &e) { graven_occt_msg = e.what(); return 69; }
-    catch (const Standard_NullObject &e) { graven_occt_msg = e.what(); return 70; }
-    catch (const Standard_Overflow &e) { graven_occt_msg = e.what(); return 71; }
-    catch (const Standard_RangeError &e) { graven_occt_msg = e.what(); return 72; }
-    catch (const Standard_TypeMismatch &e) { graven_occt_msg = e.what(); return 73; }
-    catch (const Standard_Underflow &e) { graven_occt_msg = e.what(); return 74; }
-    catch (const StdFail_UndefinedDerivative &e) { graven_occt_msg = e.what(); return 75; }
-    catch (const StdFail_UndefinedValue &e) { graven_occt_msg = e.what(); return 76; }
-    catch (const Storage_StreamExtCharParityError &e) { graven_occt_msg = e.what(); return 77; }
-    catch (const Storage_StreamTypeMismatchError &e) { graven_occt_msg = e.what(); return 78; }
-    catch (const Storage_StreamUnknownTypeError &e) { graven_occt_msg = e.what(); return 79; }
-    catch (const TopoDS_FrozenShape &e) { graven_occt_msg = e.what(); return 80; }
-    catch (const TopoDS_LockedShape &e) { graven_occt_msg = e.what(); return 81; }
-    catch (const TopoDS_UnCompatibleShapes &e) { graven_occt_msg = e.what(); return 82; }
-    catch (const Transfer_TransferFailure &e) { graven_occt_msg = e.what(); return 83; }
-    catch (const V3d_UnMapped &e) { graven_occt_msg = e.what(); return 84; }
-    catch (const gp_VectorWithNullMagnitude &e) { graven_occt_msg = e.what(); return 85; }
-    catch (const ExprIntrp_SyntaxError &e) { graven_occt_msg = e.what(); return 86; }
-    catch (const Expr_ExprFailure &e) { graven_occt_msg = e.what(); return 87; }
-    catch (const GccAna_NoSolution &e) { graven_occt_msg = e.what(); return 88; }
-    catch (const Interface_InterfaceError &e) { graven_occt_msg = e.what(); return 89; }
-    catch (const LProp_BadContinuity &e) { graven_occt_msg = e.what(); return 90; }
-    catch (const LProp_NotDefined &e) { graven_occt_msg = e.what(); return 91; }
-    catch (const OSD_Exception &e) { graven_occt_msg = e.what(); return 92; }
-    catch (const OSD_OSDError &e) { graven_occt_msg = e.what(); return 93; }
-    catch (const OSD_Signal &e) { graven_occt_msg = e.what(); return 94; }
-    catch (const PCDM_DriverError &e) { graven_occt_msg = e.what(); return 95; }
-    catch (const Plugin_Failure &e) { graven_occt_msg = e.what(); return 96; }
-    catch (const Standard_AbortiveTransaction &e) { graven_occt_msg = e.what(); return 97; }
-    catch (const Standard_DomainError &e) { graven_occt_msg = e.what(); return 98; }
-    catch (const Standard_LicenseError &e) { graven_occt_msg = e.what(); return 99; }
-    catch (const Standard_NumericError &e) { graven_occt_msg = e.what(); return 100; }
-    catch (const Standard_ProgramError &e) { graven_occt_msg = e.what(); return 101; }
-    catch (const StdFail_InfiniteSolutions &e) { graven_occt_msg = e.what(); return 102; }
-    catch (const StdFail_NotDone &e) { graven_occt_msg = e.what(); return 103; }
-    catch (const StdFail_Undefined &e) { graven_occt_msg = e.what(); return 104; }
-    catch (const Storage_StreamFormatError &e) { graven_occt_msg = e.what(); return 105; }
-    catch (const Storage_StreamModeError &e) { graven_occt_msg = e.what(); return 106; }
-    catch (const Storage_StreamReadError &e) { graven_occt_msg = e.what(); return 107; }
-    catch (const Storage_StreamWriteError &e) { graven_occt_msg = e.what(); return 108; }
-    catch (const math_SingularMatrix &e) { graven_occt_msg = e.what(); return 109; }
-    catch (const Standard_Failure &e) { graven_occt_msg = e.what(); return 110; }
-    catch (const std::bad_alloc &e) { graven_occt_msg = e.what(); return 111; }
-    catch (const std::exception &e) { graven_occt_msg = e.what(); return 112; }
-    catch (...) { graven_occt_msg = "a C++ exception"; return 113; }
+    catch (const Aspect_AspectFillAreaDefinitionError &e) { zparades_occt_msg = e.what(); return 1; }
+    catch (const Aspect_AspectLineDefinitionError &e) { zparades_occt_msg = e.what(); return 2; }
+    catch (const Aspect_AspectMarkerDefinitionError &e) { zparades_occt_msg = e.what(); return 3; }
+    catch (const Aspect_DisplayConnectionDefinitionError &e) { zparades_occt_msg = e.what(); return 4; }
+    catch (const Aspect_GraphicDeviceDefinitionError &e) { zparades_occt_msg = e.what(); return 5; }
+    catch (const Aspect_IdentDefinitionError &e) { zparades_occt_msg = e.what(); return 6; }
+    catch (const Aspect_WindowDefinitionError &e) { zparades_occt_msg = e.what(); return 7; }
+    catch (const Aspect_WindowError &e) { zparades_occt_msg = e.what(); return 8; }
+    catch (const Graphic3d_GroupDefinitionError &e) { zparades_occt_msg = e.what(); return 9; }
+    catch (const Graphic3d_MaterialDefinitionError &e) { zparades_occt_msg = e.what(); return 10; }
+    catch (const Graphic3d_PriorityDefinitionError &e) { zparades_occt_msg = e.what(); return 11; }
+    catch (const Graphic3d_StructureDefinitionError &e) { zparades_occt_msg = e.what(); return 12; }
+    catch (const V3d_BadValue &e) { zparades_occt_msg = e.what(); return 13; }
+    catch (const Prs3d_InvalidAngle &e) { zparades_occt_msg = e.what(); return 14; }
+    catch (const Resource_NoSuchResource &e) { zparades_occt_msg = e.what(); return 15; }
+    catch (const Standard_DimensionMismatch &e) { zparades_occt_msg = e.what(); return 16; }
+    catch (const Standard_NegativeValue &e) { zparades_occt_msg = e.what(); return 17; }
+    catch (const Standard_NullValue &e) { zparades_occt_msg = e.what(); return 18; }
+    catch (const Standard_OutOfRange &e) { zparades_occt_msg = e.what(); return 19; }
+    catch (const Transfer_TransferDeadLoop &e) { zparades_occt_msg = e.what(); return 20; }
+    catch (const Units_NoSuchType &e) { zparades_occt_msg = e.what(); return 21; }
+    catch (const Units_NoSuchUnit &e) { zparades_occt_msg = e.what(); return 22; }
+    catch (const WNT_ClassDefinitionError &e) { zparades_occt_msg = e.what(); return 23; }
+    catch (const math_NotSquare &e) { zparades_occt_msg = e.what(); return 24; }
+    catch (const BRepExtrema_UnCompatibleShape &e) { zparades_occt_msg = e.what(); return 25; }
+    catch (const Expr_InvalidAssignment &e) { zparades_occt_msg = e.what(); return 26; }
+    catch (const Expr_InvalidFunction &e) { zparades_occt_msg = e.what(); return 27; }
+    catch (const Expr_InvalidOperand &e) { zparades_occt_msg = e.what(); return 28; }
+    catch (const Expr_NotAssigned &e) { zparades_occt_msg = e.what(); return 29; }
+    catch (const Expr_NotEvaluable &e) { zparades_occt_msg = e.what(); return 30; }
+    catch (const GProp_UndefinedAxis &e) { zparades_occt_msg = e.what(); return 31; }
+    catch (const GccEnt_BadQualifier &e) { zparades_occt_msg = e.what(); return 32; }
+    catch (const Geom2dGcc_IsParallel &e) { zparades_occt_msg = e.what(); return 33; }
+    catch (const Geom2d_UndefinedDerivative &e) { zparades_occt_msg = e.what(); return 34; }
+    catch (const Geom2d_UndefinedValue &e) { zparades_occt_msg = e.what(); return 35; }
+    catch (const Geom_UndefinedDerivative &e) { zparades_occt_msg = e.what(); return 36; }
+    catch (const Geom_UndefinedValue &e) { zparades_occt_msg = e.what(); return 37; }
+    catch (const Interface_CheckFailure &e) { zparades_occt_msg = e.what(); return 38; }
+    catch (const Interface_InterfaceMismatch &e) { zparades_occt_msg = e.what(); return 39; }
+    catch (const OSD_Exception_ACCESS_VIOLATION &e) { zparades_occt_msg = e.what(); return 40; }
+    catch (const OSD_Exception_ARRAY_BOUNDS_EXCEEDED &e) { zparades_occt_msg = e.what(); return 41; }
+    catch (const OSD_Exception_CTRL_BREAK &e) { zparades_occt_msg = e.what(); return 42; }
+    catch (const OSD_Exception_ILLEGAL_INSTRUCTION &e) { zparades_occt_msg = e.what(); return 43; }
+    catch (const OSD_Exception_INT_OVERFLOW &e) { zparades_occt_msg = e.what(); return 44; }
+    catch (const OSD_Exception_INVALID_DISPOSITION &e) { zparades_occt_msg = e.what(); return 45; }
+    catch (const OSD_Exception_IN_PAGE_ERROR &e) { zparades_occt_msg = e.what(); return 46; }
+    catch (const OSD_Exception_NONCONTINUABLE_EXCEPTION &e) { zparades_occt_msg = e.what(); return 47; }
+    catch (const OSD_Exception_PRIV_INSTRUCTION &e) { zparades_occt_msg = e.what(); return 48; }
+    catch (const OSD_Exception_STACK_OVERFLOW &e) { zparades_occt_msg = e.what(); return 49; }
+    catch (const OSD_Exception_STATUS_NO_MEMORY &e) { zparades_occt_msg = e.what(); return 50; }
+    catch (const OSD_SIGBUS &e) { zparades_occt_msg = e.what(); return 51; }
+    catch (const OSD_SIGHUP &e) { zparades_occt_msg = e.what(); return 52; }
+    catch (const OSD_SIGILL &e) { zparades_occt_msg = e.what(); return 53; }
+    catch (const OSD_SIGINT &e) { zparades_occt_msg = e.what(); return 54; }
+    catch (const OSD_SIGKILL &e) { zparades_occt_msg = e.what(); return 55; }
+    catch (const OSD_SIGQUIT &e) { zparades_occt_msg = e.what(); return 56; }
+    catch (const OSD_SIGSEGV &e) { zparades_occt_msg = e.what(); return 57; }
+    catch (const OSD_SIGSYS &e) { zparades_occt_msg = e.what(); return 58; }
+    catch (const Quantity_DateDefinitionError &e) { zparades_occt_msg = e.what(); return 59; }
+    catch (const Quantity_PeriodDefinitionError &e) { zparades_occt_msg = e.what(); return 60; }
+    catch (const Standard_ConstructionError &e) { zparades_occt_msg = e.what(); return 61; }
+    catch (const Standard_DimensionError &e) { zparades_occt_msg = e.what(); return 62; }
+    catch (const Standard_DivideByZero &e) { zparades_occt_msg = e.what(); return 63; }
+    catch (const Standard_ImmutableObject &e) { zparades_occt_msg = e.what(); return 64; }
+    catch (const Standard_LicenseNotFound &e) { zparades_occt_msg = e.what(); return 65; }
+    catch (const Standard_MultiplyDefined &e) { zparades_occt_msg = e.what(); return 66; }
+    catch (const Standard_NoMoreObject &e) { zparades_occt_msg = e.what(); return 67; }
+    catch (const Standard_NoSuchObject &e) { zparades_occt_msg = e.what(); return 68; }
+    catch (const Standard_NotImplemented &e) { zparades_occt_msg = e.what(); return 69; }
+    catch (const Standard_NullObject &e) { zparades_occt_msg = e.what(); return 70; }
+    catch (const Standard_Overflow &e) { zparades_occt_msg = e.what(); return 71; }
+    catch (const Standard_RangeError &e) { zparades_occt_msg = e.what(); return 72; }
+    catch (const Standard_TypeMismatch &e) { zparades_occt_msg = e.what(); return 73; }
+    catch (const Standard_Underflow &e) { zparades_occt_msg = e.what(); return 74; }
+    catch (const StdFail_UndefinedDerivative &e) { zparades_occt_msg = e.what(); return 75; }
+    catch (const StdFail_UndefinedValue &e) { zparades_occt_msg = e.what(); return 76; }
+    catch (const Storage_StreamExtCharParityError &e) { zparades_occt_msg = e.what(); return 77; }
+    catch (const Storage_StreamTypeMismatchError &e) { zparades_occt_msg = e.what(); return 78; }
+    catch (const Storage_StreamUnknownTypeError &e) { zparades_occt_msg = e.what(); return 79; }
+    catch (const TopoDS_FrozenShape &e) { zparades_occt_msg = e.what(); return 80; }
+    catch (const TopoDS_LockedShape &e) { zparades_occt_msg = e.what(); return 81; }
+    catch (const TopoDS_UnCompatibleShapes &e) { zparades_occt_msg = e.what(); return 82; }
+    catch (const Transfer_TransferFailure &e) { zparades_occt_msg = e.what(); return 83; }
+    catch (const V3d_UnMapped &e) { zparades_occt_msg = e.what(); return 84; }
+    catch (const gp_VectorWithNullMagnitude &e) { zparades_occt_msg = e.what(); return 85; }
+    catch (const ExprIntrp_SyntaxError &e) { zparades_occt_msg = e.what(); return 86; }
+    catch (const Expr_ExprFailure &e) { zparades_occt_msg = e.what(); return 87; }
+    catch (const GccAna_NoSolution &e) { zparades_occt_msg = e.what(); return 88; }
+    catch (const Interface_InterfaceError &e) { zparades_occt_msg = e.what(); return 89; }
+    catch (const LProp_BadContinuity &e) { zparades_occt_msg = e.what(); return 90; }
+    catch (const LProp_NotDefined &e) { zparades_occt_msg = e.what(); return 91; }
+    catch (const OSD_Exception &e) { zparades_occt_msg = e.what(); return 92; }
+    catch (const OSD_OSDError &e) { zparades_occt_msg = e.what(); return 93; }
+    catch (const OSD_Signal &e) { zparades_occt_msg = e.what(); return 94; }
+    catch (const PCDM_DriverError &e) { zparades_occt_msg = e.what(); return 95; }
+    catch (const Plugin_Failure &e) { zparades_occt_msg = e.what(); return 96; }
+    catch (const Standard_AbortiveTransaction &e) { zparades_occt_msg = e.what(); return 97; }
+    catch (const Standard_DomainError &e) { zparades_occt_msg = e.what(); return 98; }
+    catch (const Standard_LicenseError &e) { zparades_occt_msg = e.what(); return 99; }
+    catch (const Standard_NumericError &e) { zparades_occt_msg = e.what(); return 100; }
+    catch (const Standard_ProgramError &e) { zparades_occt_msg = e.what(); return 101; }
+    catch (const StdFail_InfiniteSolutions &e) { zparades_occt_msg = e.what(); return 102; }
+    catch (const StdFail_NotDone &e) { zparades_occt_msg = e.what(); return 103; }
+    catch (const StdFail_Undefined &e) { zparades_occt_msg = e.what(); return 104; }
+    catch (const Storage_StreamFormatError &e) { zparades_occt_msg = e.what(); return 105; }
+    catch (const Storage_StreamModeError &e) { zparades_occt_msg = e.what(); return 106; }
+    catch (const Storage_StreamReadError &e) { zparades_occt_msg = e.what(); return 107; }
+    catch (const Storage_StreamWriteError &e) { zparades_occt_msg = e.what(); return 108; }
+    catch (const math_SingularMatrix &e) { zparades_occt_msg = e.what(); return 109; }
+    catch (const Standard_Failure &e) { zparades_occt_msg = e.what(); return 110; }
+    catch (const std::bad_alloc &e) { zparades_occt_msg = e.what(); return 111; }
+    catch (const std::exception &e) { zparades_occt_msg = e.what(); return 112; }
+    catch (...) { zparades_occt_msg = "a C++ exception"; return 113; }
 }
 
 // Layouts direct.zig assumes. If one fails, OCCT or the compiler changed:
@@ -1458,7 +1458,7 @@ static_assert(sizeof(opencascade::handle<Standard_Transient>) == sizeof(void *),
 
 // The vtable slot of a virtual member (Itanium: a member pointer to a
 // virtual function holds 1 + its offset in the vtable).
-template <class M> static long graven_occt_slot(M m) {
+template <class M> static long zparades_occt_slot(M m) {
     struct { std::uintptr_t ptr; std::ptrdiff_t adj; } r;
     static_assert(sizeof(m) == sizeof(r), "Itanium member pointers");
     std::memcpy(&r, &m, sizeof r);
@@ -1466,26 +1466,26 @@ template <class M> static long graven_occt_slot(M m) {
 }
 
 // How many of the vtable slots direct.zig calls through are wrong (0).
-extern "C" int graven_occt_check_slots(void) {
+extern "C" int zparades_occt_check_slots(void) {
     int bad = 0;
-    if (graven_occt_slot(&Standard_Transient::Delete) != 3) bad++;
-    if (graven_occt_slot(static_cast<opencascade::handle<Geom_Geometry> (Geom_Geometry::*)() const>(&Geom_Geometry::Copy)) != 5) bad++;
-    if (graven_occt_slot(static_cast<bool (BRepBuilderAPI_Command::*)() const>(&BRepBuilderAPI_Command::IsDone)) != 2) bad++;
-    if (graven_occt_slot(static_cast<const TopoDS_Shape & (BRepBuilderAPI_MakeShape::*)()>(&BRepBuilderAPI_MakeShape::Shape)) != 4) bad++;
-    if (graven_occt_slot(static_cast<void (BRepBuilderAPI_MakeShape::*)(const Message_ProgressRange &)>(&BRepBuilderAPI_MakeShape::Build)) != 3) bad++;
-    if (graven_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Generated)) != 5) bad++;
-    if (graven_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Modified)) != 6) bad++;
-    if (graven_occt_slot(static_cast<bool (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::IsDeleted)) != 7) bad++;
-    if (graven_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::FirstShape)) != 8) bad++;
-    if (graven_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::LastShape)) != 9) bad++;
-    if (graven_occt_slot(static_cast<void (BRepOffsetAPI_MakePipeShell::*)(const Message_ProgressRange &)>(&BRepOffsetAPI_MakePipeShell::Build)) != 3) bad++;
-    if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::FirstParameter)) != 5) bad++;
-    if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::LastParameter)) != 6) bad++;
-    if (graven_occt_slot(static_cast<GeomAbs_CurveType (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::GetType)) != 15) bad++;
-    if (graven_occt_slot(static_cast<GeomAbs_SurfaceType (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::GetType)) != 25) bad++;
-    if (graven_occt_slot(static_cast<gp_Pln (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::Plane)) != 26) bad++;
-    if (graven_occt_slot(static_cast<IFSelect_ReturnStatus (XSControl_Reader::*)(const char *const)>(&XSControl_Reader::ReadFile)) != 2) bad++;
-    if (graven_occt_slot(static_cast<bool (RWGltf_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWGltf_CafWriter::Perform)) != 5) bad++;
-    if (graven_occt_slot(static_cast<bool (RWObj_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWObj_CafWriter::Perform)) != 5) bad++;
+    if (zparades_occt_slot(&Standard_Transient::Delete) != 3) bad++;
+    if (zparades_occt_slot(static_cast<opencascade::handle<Geom_Geometry> (Geom_Geometry::*)() const>(&Geom_Geometry::Copy)) != 5) bad++;
+    if (zparades_occt_slot(static_cast<bool (BRepBuilderAPI_Command::*)() const>(&BRepBuilderAPI_Command::IsDone)) != 2) bad++;
+    if (zparades_occt_slot(static_cast<const TopoDS_Shape & (BRepBuilderAPI_MakeShape::*)()>(&BRepBuilderAPI_MakeShape::Shape)) != 4) bad++;
+    if (zparades_occt_slot(static_cast<void (BRepBuilderAPI_MakeShape::*)(const Message_ProgressRange &)>(&BRepBuilderAPI_MakeShape::Build)) != 3) bad++;
+    if (zparades_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Generated)) != 5) bad++;
+    if (zparades_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Modified)) != 6) bad++;
+    if (zparades_occt_slot(static_cast<bool (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::IsDeleted)) != 7) bad++;
+    if (zparades_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::FirstShape)) != 8) bad++;
+    if (zparades_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::LastShape)) != 9) bad++;
+    if (zparades_occt_slot(static_cast<void (BRepOffsetAPI_MakePipeShell::*)(const Message_ProgressRange &)>(&BRepOffsetAPI_MakePipeShell::Build)) != 3) bad++;
+    if (zparades_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::FirstParameter)) != 5) bad++;
+    if (zparades_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::LastParameter)) != 6) bad++;
+    if (zparades_occt_slot(static_cast<GeomAbs_CurveType (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::GetType)) != 15) bad++;
+    if (zparades_occt_slot(static_cast<GeomAbs_SurfaceType (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::GetType)) != 25) bad++;
+    if (zparades_occt_slot(static_cast<gp_Pln (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::Plane)) != 26) bad++;
+    if (zparades_occt_slot(static_cast<IFSelect_ReturnStatus (XSControl_Reader::*)(const char *const)>(&XSControl_Reader::ReadFile)) != 2) bad++;
+    if (zparades_occt_slot(static_cast<bool (RWGltf_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWGltf_CafWriter::Perform)) != 5) bad++;
+    if (zparades_occt_slot(static_cast<bool (RWObj_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWObj_CafWriter::Perform)) != 5) bad++;
     return bad;
 }

@@ -24,7 +24,7 @@
 //!   the template members called by symbol, and a static_assert for every
 //!   size, alignment, offset, base and triviality the Zig side assumes, so a
 //!   different OCCT or compiler fails the build rather than the program; and
-//!   `graven_occt_check_slots`, which checks every vtable slot used.
+//!   `zparades_occt_check_slots`, which checks every vtable slot used.
 
 const std = @import("std");
 const spec = @import("spec.zig");
@@ -293,12 +293,12 @@ fn probeSource() []const u8 {
     // Templates are instantiated implicitly (sizeof below): an explicit
     // instantiation of a whole class would instantiate members OCCT never
     // compiles (some do not).
-    p(&w, "unsigned long graven_probe_sizes[] = {{\n", .{});
+    p(&w, "unsigned long zparades_occt_probe_sizes[] = {{\n", .{});
     for (infos.items) |i| p(&w, "  sizeof({s}),\n", .{i.s.cpp});
     p(&w, "}};\n", .{});
     for (infos.items, 0..) |i, k| {
         if (i.s.kind == .static or i.s.kind == .enumeration) continue;
-        p(&w, "void graven_probe_{d}({s} *p) {{ p->~{s}(); }}\n", .{ k, i.s.cpp, i.base_name });
+        p(&w, "void zparades_occt_probe_{d}({s} *p) {{ p->~{s}(); }}\n", .{ k, i.s.cpp, i.base_name });
     }
     return w.items;
 }
@@ -1260,7 +1260,7 @@ fn emitWrapper(w: *W, b: *const Binding) void {
     const ft = rawFnType(b);
     const fexpr = switch (b.how) {
         .symbol, .instantiate => |n| fmtA("@extern({s}, .{{ .name = {s} }})", .{ ft, symExpr(n) }),
-        .thunk => |n| fmtA("@extern({s}, .{{ .name = \"graven_occt_t{d}\" }})", .{ ft, n }),
+        .thunk => |n| fmtA("@extern({s}, .{{ .name = \"zparades_occt_t{d}\" }})", .{ ft, n }),
         .virtual => |s| fmtA("rt.virtualFn({s}, self, {d})", .{ ft, s }),
     };
     put(w, "        const f = {s};\n", .{fexpr});
@@ -1350,7 +1350,7 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
             add(&as, &afirst, cppArg(p, k));
         }
         const r = if (out_ret) "void" else if (b.ret.ref == .ref) fmtA("{s} *", .{trim(normType(b.fn_type.ret)[0 .. normType(b.fn_type.ret).len - 1])}) else normType(b.fn_type.ret);
-        put(&w, "extern \"C\" {s} graven_occt_t{d}({s}) {{ ", .{ r, b.how.thunk, ps.items });
+        put(&w, "extern \"C\" {s} zparades_occt_t{d}({s}) {{ ", .{ r, b.how.thunk, ps.items });
         switch (b.kind) {
             .ctor => put(&w, "new (self) {s}({s}); }}\n", .{ i.s.cpp, as.items }),
             .dtor => put(&w, "self->~{s}(); }}\n", .{i.base_name}),
@@ -1373,10 +1373,10 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
         \\// The catch frame: runs fn(ctx), which makes the direct calls, and
         \\// turns what it throws into a code (1-based index into direct.zig's
         \\// `errors`, most derived exception first). The message is kept for
-        \\// graven_occt_message.
-        \\static thread_local std::string graven_occt_msg;
-        \\extern "C" const char *graven_occt_message(void) { return graven_occt_msg.c_str(); }
-        \\extern "C" int graven_occt_try(void (*fn)(void *), void *ctx) {
+        \\// zparades_occt_message.
+        \\static thread_local std::string zparades_occt_msg;
+        \\extern "C" const char *zparades_occt_message(void) { return zparades_occt_msg.c_str(); }
+        \\extern "C" int zparades_occt_try(void (*fn)(void *), void *ctx) {
         \\    try {
         \\        fn(ctx);
         \\        return 0;
@@ -1385,10 +1385,10 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
     );
     var by_depth: std.ArrayListUnmanaged(usize) = .empty;
     for (excs, 0..) |_, k| by_depth.append(A, k) catch unreachable;
-    for (by_depth.items) |k| put(&w, "    catch (const {s} &e) {{ graven_occt_msg = e.what(); return {d}; }}\n", .{ excs[k].name, k + 1 });
-    put(&w, "    catch (const std::bad_alloc &e) {{ graven_occt_msg = e.what(); return {d}; }}\n", .{excs.len + 1});
-    put(&w, "    catch (const std::exception &e) {{ graven_occt_msg = e.what(); return {d}; }}\n", .{excs.len + 2});
-    put(&w, "    catch (...) {{ graven_occt_msg = \"a C++ exception\"; return {d}; }}\n}}\n", .{excs.len + 3});
+    for (by_depth.items) |k| put(&w, "    catch (const {s} &e) {{ zparades_occt_msg = e.what(); return {d}; }}\n", .{ excs[k].name, k + 1 });
+    put(&w, "    catch (const std::bad_alloc &e) {{ zparades_occt_msg = e.what(); return {d}; }}\n", .{excs.len + 1});
+    put(&w, "    catch (const std::exception &e) {{ zparades_occt_msg = e.what(); return {d}; }}\n", .{excs.len + 2});
+    put(&w, "    catch (...) {{ zparades_occt_msg = \"a C++ exception\"; return {d}; }}\n}}\n", .{excs.len + 3});
 
     // Layouts.
     put(&w, "\n// Layouts direct.zig assumes. If one fails, OCCT or the compiler changed:\n// run `zig build occt-bind`.\n", .{});
@@ -1440,7 +1440,7 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
         \\
         \\// The vtable slot of a virtual member (Itanium: a member pointer to a
         \\// virtual function holds 1 + its offset in the vtable).
-        \\template <class M> static long graven_occt_slot(M m) {
+        \\template <class M> static long zparades_occt_slot(M m) {
         \\    struct { std::uintptr_t ptr; std::ptrdiff_t adj; } r;
         \\    static_assert(sizeof(m) == sizeof(r), "Itanium member pointers");
         \\    std::memcpy(&r, &m, sizeof r);
@@ -1448,16 +1448,16 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
         \\}
         \\
         \\// How many of the vtable slots direct.zig calls through are wrong (0).
-        \\extern "C" int graven_occt_check_slots(void) {
+        \\extern "C" int zparades_occt_check_slots(void) {
         \\    int bad = 0;
         \\
     );
     const st = infoByCpp("Standard_Transient").?;
     _ = st;
-    put(&w, "    if (graven_occt_slot(&Standard_Transient::Delete) != {d}) bad++;\n", .{vslot(&targets[0], infoByCpp("Standard_Transient").?, "Delete() const").?});
+    put(&w, "    if (zparades_occt_slot(&Standard_Transient::Delete) != {d}) bad++;\n", .{vslot(&targets[0], infoByCpp("Standard_Transient").?, "Delete() const").?});
     for (bindings.items) |*b| if (b.how == .virtual) {
         const name = str(b.decl.?, "name").?;
-        put(&w, "    if (graven_occt_slot(static_cast<{s} ({s}::*)({s}){s}>(&{s}::{s})) != {d}) bad++;\n", .{ normType(b.fn_type.ret), b.info.s.cpp, cppList(b.fn_type.params), if (b.is_const) " const" else "", b.info.s.cpp, name, b.how.virtual });
+        put(&w, "    if (zparades_occt_slot(static_cast<{s} ({s}::*)({s}){s}>(&{s}::{s})) != {d}) bad++;\n", .{ normType(b.fn_type.ret), b.info.s.cpp, cppList(b.fn_type.params), if (b.is_const) " const" else "", b.info.s.cpp, name, b.how.virtual });
     };
     put(&w, "    return bad;\n}}\n", .{});
     return w.items;
