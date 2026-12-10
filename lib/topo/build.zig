@@ -41,6 +41,21 @@ pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimiz
     });
 }
 
+/// Parametric sketches (`sketch/`, moved from Graven's `lib/sketch`,
+/// 2026-12-10): geometry held by constraints, solved together; composite
+/// and library objects, fillets, pieces, wires and faces from a sketch.
+pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, constraint: *std.Build.Module) *std.Build.Module {
+    return b.addModule("graven_sketch", .{
+        .root_source_file = here(b, "sketch/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "graven_topo", .module = topo },
+            .{ .name = "graven_constraint", .module = constraint },
+        },
+    });
+}
+
 /// The shim's C API as a module (Zig 0.17 has no @cImport). A module that
 /// imports it must link OCCT too (`linkOcct`).
 pub fn shim(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {

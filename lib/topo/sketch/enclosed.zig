@@ -175,7 +175,7 @@ test "a closed polyline encloses, a stub off it does not" {
     const t = std.testing;
     var s: Sketch = try .init(t.allocator);
     defer s.deinit(t.allocator);
-    const P = @import("graven_geom").Point;
+    const P = @import("geom.zig").Point;
     const pts = [_]P{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } };
     var g: [4]GeomId = undefined;
     for (0..4) |i| g[i] = try s.addSegment(t.allocator, pts[i], pts[(i + 1) % 4], false);

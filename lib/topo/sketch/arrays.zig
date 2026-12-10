@@ -17,7 +17,7 @@
 //! never output).
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const geom = @import("geom.zig");
 const root = @import("root.zig");
 
 const Allocator = std.mem.Allocator;

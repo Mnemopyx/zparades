@@ -15,6 +15,7 @@ A build123d-style topology layer in Zig over more than one geometry backend: exa
 | `fill.zig`, `earcut.zig`, `grow.zig`, `simplify.zig`, `dubins.zig`, `path.zig`, `stroke.zig`, `wrap.zig`, `trim.zig`, `tessellate.zig` | Planar operations (moved from Graven's `lib/geom`, 2026-12-10; `geom` re-exports them): overlap removal, triangulation with holes, outline growth, simplification to a tolerance, bounded-bend routes, polyline paths (nearest point, inside, area), strokes as outlines, wraps round points, open paths trimmed at their ends, tessellations |
 | `exact.zig`, `exact_tests.zig` | The exact backend: `Backend` over `boolean.zig`, each result edge named after its input edge (was Graven's `lib/topo_exact`, 2026-12-10) |
 | `constraint/` | Constraints (was Graven's `lib/constraint`, 2026-12-10; module `graven_constraint`, made by `constraintModule`): unknowns, the least-change solver and its analysis, dual numbers, expressions and the expression table, typed units, dimensions as drawn, the geometry and every constraint kind over it, groups |
+| `sketch/` | Parametric sketches (was Graven's `lib/sketch`, 2026-12-10; module `graven_sketch`, made by `sketchModule`): geometry held by constraints and solved together, composite and library objects, fillets, pieces, wires and faces from a sketch, paths from the builder; `sketch/geom.zig` names the curves and planar operations it uses |
 | `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/occt_shim.h`, `occt/occt_shim.cpp` | The C API over OCCT 8.0.1: 2D face booleans with edge history, solids (extrude, sweep along any spine, cut, fuse, common, translate, fillet, chamfer), meshes, STEP read and write with XDE names and colours, glTF and OBJ |
 | `occt/bind/spec.zig`, `occt/bind/gen.zig` | The direct-binding generator (2026-12-10): `zig build occt-bind -Dbind` reads, for Linux and Windows, clang's syntax tree of OCCT's headers (`zig c++ -Xclang -ast-dump=json`), its record and vtable layouts and every archive's symbol index, and writes `direct.zig` and `direct.cpp` for what `spec.zig` lists. OCCT 8 specific, not a general C++ binder |
@@ -41,7 +42,6 @@ Nothing else: no Graven document model, fonts, platform layer or GUI.
 | --- | --- |
 | `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
 | everything using `graven_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
-| `lib/sketch` | `Edge`, `closedWires`, `facesEvenOdd`: sketch profiles as named faces |
 | `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
 | `bridge/occt/fab.zig`, `view3d.zig` (graven-fab, the GUI's 3D views) | the shim directly (`os_solid_*`, `os_doc_*`, meshes, STEP): no Zig layer for solids yet |
 | `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | the core, the OCCT backend's `sweep`, and the shim directly for solids |

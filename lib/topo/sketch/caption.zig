@@ -6,7 +6,7 @@
 //! when it moves, turns or grows, and its lengths are dimensions.
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const geom = @import("geom.zig");
 const root = @import("root.zig");
 const connector = @import("connector.zig");
 

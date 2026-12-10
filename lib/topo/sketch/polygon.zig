@@ -16,7 +16,7 @@
 //! left free: the centre, the size (the circle's radius) and the turn.
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const geom = @import("geom.zig");
 const root = @import("root.zig");
 
 const Allocator = std.mem.Allocator;

@@ -19,7 +19,7 @@
 
 const std = @import("std");
 const topo = @import("graven_topo");
-const geom = @import("graven_geom");
+const geom = @import("geom.zig");
 pub const constraint = @import("graven_constraint");
 pub const dual = constraint.dual;
 pub const solver = @import("solve.zig");

@@ -14,7 +14,7 @@
 //! point).
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const geom = @import("geom.zig");
 const root = @import("root.zig");
 const polygon = @import("polygon.zig");
 const arrays = @import("arrays.zig");
