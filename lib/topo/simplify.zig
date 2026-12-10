@@ -17,7 +17,7 @@
 //! such a face is the caller's to skip or report.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const Allocator = std.mem.Allocator;
 const Point = root.Point;
 const Segment = root.Segment;

@@ -18,9 +18,9 @@
 //! so where an edge is cut by a curve it ends within `tol` of it.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const grow = @import("grow.zig");
-const boolean = @import("root.zig").boolean;
+const boolean = @import("curve.zig").boolean;
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;

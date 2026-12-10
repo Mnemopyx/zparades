@@ -13,7 +13,7 @@
 //! anticlockwise from +x; y points up.
 
 const std = @import("std");
-const Point = @import("root.zig").Point;
+const Point = @import("curve.zig").Point;
 
 /// A directed end: where, which way (radians), and how far the route runs
 /// straight there: away from it at the start, into it at the end.

@@ -16,7 +16,7 @@
 //! split in two, are a triangulation of the region.
 
 const std = @import("std");
-const Point = @import("root.zig").Point;
+const Point = @import("curve.zig").Point;
 
 const Allocator = std.mem.Allocator;
 

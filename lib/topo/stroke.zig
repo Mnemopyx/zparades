@@ -21,7 +21,7 @@
 //! stroke's outline is curves: lines, arcs and cubics.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const fill = @import("fill.zig");
 const boolean = root.boolean;
 const arclength = root.arclength;

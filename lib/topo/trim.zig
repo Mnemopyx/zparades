@@ -5,8 +5,8 @@
 //! by measuring, to well under a micrometre at drawing sizes.
 
 const std = @import("std");
-const root = @import("root.zig");
-const boolean = @import("root.zig").boolean;
+const root = @import("curve.zig");
+const boolean = @import("curve.zig").boolean;
 
 const Point = root.Point;
 const Segment = root.Segment;

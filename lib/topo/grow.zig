@@ -13,7 +13,7 @@
 //! loops.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const fill = @import("fill.zig");
 
 const Allocator = std.mem.Allocator;

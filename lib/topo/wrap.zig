@@ -11,7 +11,7 @@
 //! margin out: the hull grown by the margin lies inside the wrap.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = root.Point;

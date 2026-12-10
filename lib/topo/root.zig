@@ -46,6 +46,21 @@ pub const wire = curve.wire;
 /// values (constants or expression references) driving it.
 pub const builder = @import("builder.zig");
 pub const Builder = builder.Builder;
+/// Planar operations on the curves (moved from Graven's `lib/geom`,
+/// 2026-12-10, the owner: the library holds the exact 2D geometry):
+/// overlap removal, triangulation, growing outlines, simplification to a
+/// tolerance, bounded-bend routes, polyline paths, strokes as outlines,
+/// wraps round points, trimming open paths, tessellations.
+pub const fill = @import("fill.zig");
+pub const earcut = @import("earcut.zig");
+pub const grow = @import("grow.zig");
+pub const simplify = @import("simplify.zig");
+pub const dubins = @import("dubins.zig");
+pub const path = @import("path.zig");
+pub const stroke = @import("stroke.zig");
+pub const wrap = @import("wrap.zig");
+pub const trim = @import("trim.zig");
+pub const tessellate = @import("tessellate.zig");
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;
@@ -344,5 +359,15 @@ pub const Backend = struct {
 test {
     _ = curve;
     _ = builder;
+    _ = fill;
+    _ = earcut;
+    _ = grow;
+    _ = simplify;
+    _ = dubins;
+    _ = path;
+    _ = stroke;
+    _ = wrap;
+    _ = trim;
+    _ = tessellate;
     _ = @import("tests.zig");
 }

@@ -5,7 +5,7 @@
 //! boundaries (B) measures the pointer against each object's path with it.
 
 const std = @import("std");
-const root = @import("root.zig");
+const root = @import("curve.zig");
 const grow = @import("grow.zig");
 
 const Point = root.Point;
