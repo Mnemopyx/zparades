@@ -103,6 +103,9 @@ pub const Solids = struct {
     /// A copy with every edge lying in the plane z rounded to radius
     /// `size`, or bevelled `size` back (`chamfer`); none there: an error.
     roundAt: ?*const fn (ctx: ?*anyopaque, s: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid = null,
+    /// The shape a STEP file at `path` holds (every root as one solid, in
+    /// mm: the file's own length unit converted).
+    readStep: ?*const fn (ctx: ?*anyopaque, path: []const u8) anyerror!Solid = null,
     /// Whether the kernel's checker finds the solid valid.
     valid: ?*const fn (ctx: ?*anyopaque, s: Solid) anyerror!bool = null,
 
@@ -123,6 +126,21 @@ pub const Plane = struct {
 /// edges' names carry): host-filled.
 pub const Key = struct { n: u64 };
 
+/// Files a block reads (external geometry), as the caller grants them: the
+/// library does no file access of its own.
+pub const Files = struct {
+    ctx: ?*anyopaque = null,
+    /// The bytes of the file at `path` (allocated from `a`).
+    read: *const fn (ctx: ?*anyopaque, a: Allocator, path: []const u8) anyerror![]const u8,
+};
+
+/// A file's SHA-256, as an external-geometry operation records it.
+pub fn sha256Of(bytes: []const u8) [32]u8 {
+    var out: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &out, .{});
+    return out;
+}
+
 /// What a block runs with.
 pub const Context = struct {
     /// Values for the expressions operations refer to.
@@ -131,6 +149,8 @@ pub const Context = struct {
     backend: Backend = exact.backend,
     /// 3D: none, so a solid operation fails (`error.NoSolids`).
     solids: ?Solids = null,
+    /// Files: none, so external geometry fails (`error.NoFiles`).
+    files: ?Files = null,
 };
 
 /// One recorded operation: plain data.
@@ -181,12 +201,16 @@ pub const Args = union(enum) {
     compound: []const OpId,
     /// A solid's edges in the plane z rounded or bevelled (solid).
     round_at: struct { solid: OpId, z: Value, size: Value, chamfer: bool },
+    /// External geometry: a STEP file by path and the SHA-256 of what it
+    /// held when recorded (solid). A file changed since fails
+    /// (`error.FileChanged`) rather than giving other geometry silently.
+    step: struct { path: []const u8, sha256: [32]u8 },
 
     fn makes(args: Args) Kind {
         return switch (args) {
             .path, .wire => .wire,
             .face, .fuse, .cut, .common => .faces,
-            .extrude, .cut_solid, .sweep, .compound, .round_at => .solid,
+            .extrude, .cut_solid, .sweep, .compound, .round_at, .step => .solid,
         };
     }
 };
@@ -407,6 +431,14 @@ pub const Block = struct {
         return b.record(.solid, .{ .round_at = .{ .solid = b.own(s), .z = z, .size = size, .chamfer = chamfer } });
     }
 
+    /// External geometry: the STEP file at `file` (copied), which held
+    /// `sha256` (`sha256Of` its bytes) when the caller chose it. The block
+    /// reads it through `Context.files` and checks it is the same.
+    pub fn step(b: *Block, file: []const u8, sha256: [32]u8) Ref(.solid) {
+        const p = b.arena.allocator().dupe(u8, file) catch |e| return b.fail(Ref(.solid){ .id = undefined, .block = b.id }, .step, b.src, e);
+        return b.record(.solid, .{ .step = .{ .path = p, .sha256 = sha256 } });
+    }
+
     // ---- running ----
 
     /// Runs every operation not yet run.
@@ -556,6 +588,14 @@ pub const Block = struct {
                     try parts.append(a, in.value.solid);
                 }
                 break :blk .{ .solid = try ops.compound(eng, parts.items) };
+            },
+            .step => |st| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const files = b.ctx.files orelse return error.NoFiles;
+                const bytes = try files.read(files.ctx, a, st.path);
+                if (!std.mem.eql(u8, &sha256Of(bytes), &st.sha256)) return error.FileChanged;
+                h.update(&st.sha256);
+                break :blk .{ .solid = try ops.readStep(eng, st.path) };
             },
             .round_at => |ra| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -708,6 +748,11 @@ pub const ops = struct {
         if (!(size > 0)) return error.Degenerate;
         return (eng.roundAt orelse return error.Unsupported)(eng.ctx, s, z, size, chamfer);
     }
+    /// The shape a STEP file holds, in mm (no check of its contents: the
+    /// block's `step` operation checks them against what was recorded).
+    pub fn readStep(eng: Solids, path: []const u8) anyerror!Solid {
+        return (eng.readStep orelse return error.Unsupported)(eng.ctx, path);
+    }
     /// 1 if the kernel's checker finds the solid valid, else 0.
     pub fn valid(eng: Solids, s: Solid) anyerror!f64 {
         return @floatFromInt(@intFromBool(try (eng.valid orelse return error.Unsupported)(eng.ctx, s)));
@@ -726,6 +771,8 @@ pub const Domain = enum {
     geometry_2d,
     /// Solids through the 3D engine.
     solids,
+    /// Reading files the host resolves (external geometry).
+    files,
 };
 
 /// One parameter of a bound function, as outside callers see it.
@@ -1094,6 +1141,15 @@ pub const api = [_]Binding{
             .{ .name = "z", .description = "The plane's height.", .dimension = .length },
             .{ .name = "size", .description = "Radius, or distance back for a chamfer; above 0.", .dimension = .length },
             .{ .name = "chamfer", .description = "true: bevel; false: round." },
+        },
+    }),
+    bind("readStep", .{
+        .name = "solids.read_step",
+        .domain = .files,
+        .title = "Read a STEP file",
+        .description = "The shape a STEP file holds, as one solid in mm (its own length unit converted).",
+        .params = &.{
+            .{ .name = "path", .description = "The file's path, as the host resolves it." },
         },
     }),
     bind("valid", .{

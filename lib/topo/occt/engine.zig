@@ -40,6 +40,7 @@ pub const Engine = struct {
             .compound = compound,
             .roundAt = roundAt,
             .valid = valid,
+            .readStep = readStep,
         };
     }
 
@@ -68,6 +69,14 @@ pub const Engine = struct {
     fn noted(e: *Engine, err: anyerror) anyerror {
         e.why = solid.reason(err);
         return err;
+    }
+
+    fn readStep(ctx: ?*anyopaque, path: []const u8) anyerror!Solid {
+        const e = of(ctx);
+        const z = try e.gpa.dupeSentinel(u8, path, 0);
+        defer e.gpa.free(z);
+        const sh = solid.mesh.readStep(z) catch |err| return e.noted(err);
+        return e.hold(sh);
     }
 
     fn plane(p: Plane3) solid.Plane {

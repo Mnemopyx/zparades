@@ -371,6 +371,10 @@ pub const Session = struct {
                     else => unreachable,
                 };
             },
+            []const u8 => return switch (arg) {
+                .word => |w| w,
+                else => error.BadArgs,
+            },
             []const f64 => return switch (arg) {
                 .nums => |ns| ns,
                 else => error.BadArgs,
@@ -489,6 +493,7 @@ fn writeSchema(comptime T: type, comptime dim: ?units.Dimension, w: *std.Io.Writ
         block.Plane => try w.writeAll("\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":9,\"maxItems\":9"),
         []const Wire, []const Solid => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
         bool => try w.writeAll("\"type\":\"boolean\""),
+        []const u8 => try w.writeAll("\"type\":\"string\""),
         f64 => try w.writeAll(if (dim == null)
             "\"type\":\"number\""
         else if (dim.? == .length)

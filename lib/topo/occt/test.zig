@@ -800,6 +800,29 @@ fn blocks() !void {
         if (fb.skips().len != 2 or fb.has(flat) or @abs(kv - 400) > 1e-6) return error.OptionalMismatch;
     }
 
+    // External geometry: a STEP file read in a block, checked by its
+    // SHA-256; the same block with a stale hash refused.
+    {
+        const Disk = struct {
+            fn read(_: ?*anyopaque, ar: std.mem.Allocator, p: []const u8) anyerror![]const u8 {
+                return std.Io.Dir.cwd().readFileAlloc(std.Options.debug_io, p, ar, .limited(64 << 20));
+            }
+        };
+        const file = "examples/keycaps/dsa/DSA 1.25u.step";
+        const bytes = try Disk.read(null, a, file);
+        var xb: topo.Block = .init(gpa, .{ .solids = eng.solids(), .files = .{ .read = Disk.read } });
+        defer xb.deinit();
+        const cap = xb.step(file, topo.block.sha256Of(bytes));
+        try xb.end();
+        const cv = try eng.solids().volumeOf(xb.get(cap));
+        std.debug.print("step in a block: {s}, volume {d:.3} mm3\n", .{ file, cv });
+        if (!(cv > 100)) return error.VolumeMismatch;
+        var stale: topo.Block = .init(gpa, .{ .solids = eng.solids(), .files = .{ .read = Disk.read } });
+        defer stale.deinit();
+        _ = stale.step(file, @splat(0));
+        if (stale.end()) |_| return error.ExpectedFailure else |_| std.debug.print("step, stale hash: {f}\n", .{stale.failure().?});
+    }
+
     var mb: [200]u8 = undefined;
     if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
     if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 30 } })) |_| return error.ExpectedFailure else |e| std.debug.print("refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
