@@ -19,8 +19,9 @@
 
 const std = @import("std");
 
+/// A path under the library's sources (`src/`).
 fn here(b: *std.Build, sub: []const u8) std.Build.LazyPath {
-    return b.path(sub);
+    return b.path(b.fmt("src/{s}", .{sub}));
 }
 
 pub fn build(b: *std.Build) void {
@@ -123,7 +124,7 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
 /// It needs both targets' OCCT archives, so it asks for them only with
 /// `-Dbind` (`zig build occt-bind -Dbind`): other builds fetch only their own.
 pub fn bindStep(b: *std.Build) void {
-    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from occt/bind/spec.zig (with -Dbind)");
+    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from src/occt/bind/spec.zig (with -Dbind)");
     const wanted = b.option(bool, "bind", "With occt-bind: fetch every target's OCCT and regenerate the direct bindings") orelse false;
     if (!wanted) {
         step.dependOn(&b.addFail("occt-bind needs every target's OCCT archive: run zig build occt-bind -Dbind").step);

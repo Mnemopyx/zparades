@@ -13,7 +13,7 @@ zig build test                         # the library tests (-Dtest-filter=constr
 zig build occt-test                    # the OCCT side, checked against exact volumes and areas
 zig build occt-test -Docct=<prefix>    # against an OCCT built with scripts/build-occt.sh
 zig build install -Dtarget=x86_64-windows-gnu   # the OCCT test for Windows, in zig-out/bin (run it under Wine)
-zig build occt-bind -Dbind             # regenerate occt/direct.zig and .cpp (fetches both targets' OCCT)
+zig build occt-bind -Dbind             # regenerate src/occt/direct.zig and .cpp (fetches both targets' OCCT)
 ```
 
 As a dependency (`zig fetch --save git+https://github.com/Mnemopyx/zparades#<commit>`):
@@ -37,6 +37,8 @@ The OCCT archives are made by `.github/workflows/occt-prebuilt.yml` (dispatch it
 
 
 ## What is in it
+
+The library's sources are under `src/` (the paths below are relative to it); `build.zig`, the scripts, the docs and the examples are beside it.
 
 | File | What |
 | --- | --- |
