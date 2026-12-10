@@ -7,7 +7,7 @@
 //! it. `b.eval(ref)` runs the block up to a reference when a value is needed
 //! before the end (a block of one operation behaves as if interpreted).
 //!
-//!     var eng: occt_topo.Engine = .{ .gpa = gpa };   // occt/engine.zig, via module occt_topo
+//!     var eng: zparades_occt.Engine = .{ .gpa = gpa };   // occt/engine.zig, via module zparades_occt
 //!     var b: Block = .init(gpa, .{ .solids = eng.solids() });
 //!     defer b.deinit();
 //!     const plate = b.face(b.wire(try topo.roundRect(a, 0, 0, 60, 40, 4, 100)), &.{});
@@ -27,7 +27,7 @@
 //!
 //! 2D runs on the library's own exact geometry (or another `Backend`); 3D
 //! runs through `Solids`, an engine the caller passes (OCCT's:
-//! `occt_topo.Engine`, in `occt/engine.zig`), so a block that only does 2D links no kernel.
+//! `zparades_occt.Engine`, in `occt/engine.zig`), so a block that only does 2D links no kernel.
 
 const std = @import("std");
 const root = @import("root.zig");
@@ -65,7 +65,7 @@ pub fn Ref(comptime kind: Kind) type {
 pub const Solid = struct { ptr: *anyopaque };
 
 /// The 3D engine a block's solid operations run on (OCCT's is
-/// `occt_topo.Engine`, in `occt/engine.zig`). Every call may fail with an error of the engine's;
+/// `zparades_occt.Engine`, in `occt/engine.zig`). Every call may fail with an error of the engine's;
 /// `why` then says more, if it can.
 pub const Solids = struct {
     ctx: ?*anyopaque = null,

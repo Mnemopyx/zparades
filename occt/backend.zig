@@ -9,7 +9,7 @@
 //! 2D-into-3D cuts and projections on topology faces.
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 
 pub const solid = @import("solid.zig");
 pub const read = solid.read;

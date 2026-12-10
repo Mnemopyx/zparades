@@ -1,5 +1,5 @@
 //! Solving a sketch and analysing what holds it, on the generic constraint
-//! library (`graven_constraint`): the sketch's vars are its unknowns, each
+//! library (`zparades_constraint`): the sketch's vars are its unknowns, each
 //! arc's own equation and each driving constraint's residuals its rows.
 //! Solved, points held together by coincident constraints are given exactly
 //! the same coordinates (a fixed one's, if any), so what they join closes
@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const root = @import("root.zig");
-const cs = @import("graven_constraint");
+const cs = @import("zparades_constraint");
 
 const Allocator = std.mem.Allocator;
 const Sketch = root.Sketch;

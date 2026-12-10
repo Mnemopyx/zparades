@@ -7,7 +7,7 @@ const mesh = @import("mesh.zig");
 const d = solid.d;
 
 const Shape = solid.Shape;
-const Segment = @import("graven_topo").curve.Segment;
+const Segment = @import("zparades").curve.Segment;
 pub const Error = solid.Error || error{
     /// Writing the file failed.
     WriteFailed,

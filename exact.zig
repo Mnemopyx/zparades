@@ -1,4 +1,4 @@
-//! Graven's backend for the topology library (lib/topo): the set
+//! Graven's backend for the topology library (lib/zparades): the set
 //! operations on Graven's own exact 2D geometry, `geom.boolean`'s curve
 //! booleans (exact sub-curves, arcs kept as arcs), which carry names: each
 //! result edge is named after the input edge it is a piece of. It moved

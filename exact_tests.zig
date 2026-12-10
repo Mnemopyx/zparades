@@ -1,4 +1,4 @@
-//! Graven's exact backend for lib/topo: its booleans, named.
+//! The exact backend: its booleans, named.
 
 const std = @import("std");
 const topo = @import("root.zig");

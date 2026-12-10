@@ -11,7 +11,7 @@
 //! loses names, nothing else.
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const solid = @import("solid.zig");
 const d = solid.d;
 

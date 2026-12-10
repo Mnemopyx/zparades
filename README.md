@@ -1,6 +1,7 @@
-# Topology library (`lib/topo`)
+# zparades (`lib/zparades`)
 
-A build123d-style topology layer in Zig over more than one geometry backend: exact 2D geometry and constraints of its own, a builder, and OCCT for 3D and import/export. The owner, 2026-12-10: it becomes a project of its own (a name starting with z, not yet chosen), used by Graven and perhaps other apps. It is gathered here as a library of its own inside Graven (the owner, 2026-12-07) so its boundary can be seen and kept before it moves to a repository of its own. Licence: LGPL-3.0-or-later, as all of `lib/`.
+zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through expressions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. Not the same thing as CadQuery or build123d, which build 3D geometry in Python. It lives inside Graven until its own repository is ready (below).
+
 
 ## What is in it
 
@@ -14,8 +15,8 @@ A build123d-style topology layer in Zig over more than one geometry backend: exa
 | `root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
 | `fill.zig`, `earcut.zig`, `grow.zig`, `simplify.zig`, `dubins.zig`, `path.zig`, `stroke.zig`, `wrap.zig`, `trim.zig`, `tessellate.zig` | Planar operations (moved from Graven's `lib/geom`, 2026-12-10; `geom` re-exports them): overlap removal, triangulation with holes, outline growth, simplification to a tolerance, bounded-bend routes, polyline paths (nearest point, inside, area), strokes as outlines, wraps round points, open paths trimmed at their ends, tessellations |
 | `exact.zig`, `exact_tests.zig` | The exact backend: `Backend` over `boolean.zig`, each result edge named after its input edge (was Graven's `lib/topo_exact`, 2026-12-10) |
-| `constraint/` | Constraints (was Graven's `lib/constraint`, 2026-12-10; module `graven_constraint`, made by `constraintModule`): unknowns, the least-change solver and its analysis, dual numbers, expressions and the expression table, dimensions as drawn, the geometry and every constraint kind over it, groups |
-| `sketch/` | Parametric sketches (was Graven's `lib/sketch`, 2026-12-10; module `graven_sketch`, made by `sketchModule`): geometry held by constraints and solved together, composite and library objects, fillets, pieces, wires and faces from a sketch, paths from the builder; `sketch/geom.zig` names the curves and planar operations it uses |
+| `constraint/` | Constraints (was Graven's `lib/constraint`, 2026-12-10; module `zparades_constraint`, made by `constraintModule`): unknowns, the least-change solver and its analysis, dual numbers, expressions and the expression table, dimensions as drawn, the geometry and every constraint kind over it, groups |
+| `sketch/` | Parametric sketches (was Graven's `lib/sketch`, 2026-12-10; module `zparades_sketch`, made by `sketchModule`): geometry held by constraints and solved together, composite and library objects, fillets, pieces, wires and faces from a sketch, paths from the builder; `sketch/geom.zig` names the curves and planar operations it uses |
 | `block.zig` | The library's builder (the owner, 2026-12-10: its interface is Zig, block-oriented): `Block` records operations (path, wire, face, fuse, cut, common in 2D; extrude, cut, sweep in 3D) and hands back lazy references typed by what they make (`Ref(.wire)`, `Ref(.faces)`, `Ref(.solid)`); `try b.end()` runs them, `b.eval(ref)` runs up to one, `b.failure()` names the operation, its source line (`b.at(@src())`) and the engine's reason. Operations are plain data with stable IDs, versions and input hashes: the saved action program for geometry. 3D runs through `Solids`, an engine the caller passes |
 | `rpc.zig` | Remote calls (MCP, extensions): wrappers generated at compile time from `block.api` (each parameter filled from the session or from an argument by its type), values on the host behind handles (index + generation), domains checked here only: one shared set, each `Interface` exposing some, each `Session` granted some of those; `block.Binding` names each function and its parameters; `callJson` and `writeTools` serve MCP; Graven's Wasm imports (`bridge/occt/wasm_geom.zig`) are adapters onto it |
 | `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
@@ -27,7 +28,7 @@ A build123d-style topology layer in Zig over more than one geometry backend: exa
 | `occt/mesh.zig`, `occt/doc.zig`, `occt/project.zig` | Meshes (BRepMesh, triangles wound outward, crease edges), a shape's faces described for picking, STEP read; XDE documents of named, coloured parts written as STEP, glTF 2.0 (generator name passed in) and OBJ; projections of 2D faces into solids (first hit, through, single wall, follow the surface) |
 | `occt/engine.zig` | OCCT as a block's 3D engine (`Engine.solids()`): every `Solids` entry (extrude of several faces as a compound, cut, fuse, common, translate, sweep, roundIn, roundAt, section, cutFaces, compound, valid, volume, readStep) and face names: `tag`, `faceNames`, `roundFaces` (each solid's faces held with the `FaceName` of the op and role that made them) |
 | `occt/names.zig` | Face names through OCCT's history: extrudes and sweeps name their bottom, top and sides (each side by the 2D edge's name it came from, via `Generated`), every later op carries them through `Modified`/`IsDeleted` (unify's history too); faces a fillet makes stay unnamed |
-| `occt/backend.zig` | The OCCT side's module root (`occt_topo`): the 2D `Backend`, sections, cuts, projections and sweeps on topology faces, re-exporting `solid`, `read`, `mesh`, `doc`, `projection`, `Engine` |
+| `occt/backend.zig` | The OCCT side's module root (`zparades_occt`): the 2D `Backend`, sections, cuts, projections and sweeps on topology faces, re-exporting `solid`, `read`, `mesh`, `doc`, `projection`, `Engine` |
 | `occt/test.zig` | `zig build occt-test`: all of the above checked against exact volumes and areas, and the OCCT 2D backend against the exact one |
 | `build.zig` | The library's build, imported by Graven's: the module, the OCCT side (`occtBackend`), OCCT resolved (prebuilt archive `occt_<arch>_<os>_<abi>` from the including `build.zig.zon`, or `-Docct=<prefix>`; its MANIFEST's zig version must match), linking OCCT's toolkits and Windows's system libraries, the test |
 
@@ -46,9 +47,22 @@ Nothing else: no Graven document model, fonts, platform layer or GUI.
 | User | Uses |
 | --- | --- |
 | `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
-| everything using `graven_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
+| everything using `zparades_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
 | `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
-| `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `occt_topo.Engine`; parts hold `solid.Shape`s |
+| `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `zparades_occt.Engine`; parts hold `solid.Shape`s |
 | `bridge/occt/view3d.zig` | `solid.mesh`, `solid.doc` (STEP, glTF, OBJ), `mesh.readStep`/`faces` for 3D references |
-| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | `topo.rpc` sessions on `occt_topo.Engine` |
-| the GUI (`gen_objects.zig`, `view3d/`) | `occt_topo.section`, `occt_topo.project` |
+| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | `topo.rpc` sessions on `zparades_occt.Engine` |
+| the GUI (`gen_objects.zig`, `view3d/`) | `zparades_occt.section`, `zparades_occt.project` |
+
+## The split into its own repository (zparades)
+
+The owner, 2026-12-10: the library is **zparades** (Zig PARAmetric DESign): a Zig library for parameterized models of 2D and 3D geometry, driven by propagation and constraints (not the same thing as CadQuery or build123d, which build 3D geometry in Python). The owner creates the repository; nothing is pushed there until it is attached to the project's sessions.
+
+1. **In Graven first.** `lib/zparades` became `lib/zparades`; its modules `zparades` (was `zparades`), `zparades_constraint`, `zparades_sketch`, `zparades_occt` (was `zparades_occt`). Graven's code keeps its local names (`const topo = @import("zparades")`).
+2. **Graven-isms out.** Comments that speak of Graven; the generated bindings' symbol prefix `graven_occt_` becomes `zparades_occt_` (regenerated, `zig build occt-bind -Dbind`); the "What in Graven uses it" table moves to Graven's docs.
+3. **Its own build.** `build.zig` stands alone: its own `build.zig.zon` (`.name = .zparades`, the OCCT archives `occt_<arch>_<os>_<abi>` move there from Graven's), the same steps (`test`, `occt-test`, `occt-bind`), the options it takes now (`-Docct=<prefix>`). The OCCT scripts (`scripts/build-occt.sh`, `package-occt.sh`) and the `occt-prebuilt` workflow move with it; its releases publish the archives.
+4. **History kept.** The repository is made from Graven's history of the library's files, including where they lived before (`lib/zparades`, `lib/topo_exact`, `lib/constraint`, `lib/sketch`, the parts of `lib/geom` that moved), with `git filter-repo` (`--path` for each, `--path-rename` onto the new root). `git subtree split` would keep only the history under the final folder.
+5. **Graven takes it as a dependency.** Graven's `build.zig.zon` names zparades by commit (a GitHub archive URL, fetched by `scripts/zig-prefetch.py`, since Zig cannot fetch through the cloud proxy); `build.zig` gets the modules from `b.dependency("zparades", …)` and passes `-Docct` through. For work on both at once, the dependency is a local path (`.path = "../zparades"`), and a cloud session has both repositories attached.
+6. **Licence.** LGPL-3.0-or-later, as Graven's `lib/` is today.
+
+What stays in Graven: `lib/geom` (snapping, spring chains, the stroke font, MSDF), `bridge/occt` (graven-fab, the 3D views, Wasm extensions' geometry), the document model and the apps.

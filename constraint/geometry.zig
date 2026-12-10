@@ -7,7 +7,7 @@
 //! segments) the same way.
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const geom = topo.curve;
 const dual = @import("dual.zig");
 const solve = @import("solve.zig");

@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const solid = @import("solid.zig");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const d = solid.d;
 
 const Allocator = std.mem.Allocator;

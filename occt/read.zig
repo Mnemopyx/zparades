@@ -5,7 +5,7 @@
 //! 2D faces through OCCT's booleans; a solid's section by a plane.
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const solid = @import("solid.zig");
 const d = solid.d;
 

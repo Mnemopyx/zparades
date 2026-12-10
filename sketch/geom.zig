@@ -2,7 +2,7 @@
 //! moved here from Graven's `lib/sketch`, 2026-12-10): the curves and the
 //! planar operations, under the names Graven's `geom` gives them.
 
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const curve = topo.curve;
 
 pub const Affine = curve.Affine;

@@ -1,6 +1,6 @@
 //! Solids from 2D geometry through the generated direct bindings to OCCT 8
 //! (direct.zig): no C shim in between. Curves are the library's own
-//! (`graven_topo` segments: lines, quadratic and cubic Béziers, exact conics,
+//! (`zparades` segments: lines, quadratic and cubic Béziers, exact conics,
 //! arcs of ellipses kept whole), placed in a plane in 3D, made into wires and
 //! faces, and from faces: extrusions, cuts (pockets) and sweeps.
 //!
@@ -8,7 +8,7 @@
 //! which also compiles direct.cpp).
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 pub const d = @import("direct.zig");
 
 const geom = topo.curve;

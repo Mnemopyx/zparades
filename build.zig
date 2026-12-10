@@ -1,4 +1,4 @@
-//! The topology library's build: its module (`graven_topo`), the OCCT it
+//! zparades' build: its module (`zparades`), the OCCT it
 //! links (a prebuilt archive per target named in the including build's
 //! build.zig.zon, or an install prefix), the generated direct
 //! bindings to OCCT (occt/direct.zig, .cpp), the OCCT backend and its test.
@@ -12,7 +12,7 @@
 const std = @import("std");
 
 /// The library's folder, from the including build's root.
-const dir = "lib/topo/";
+const dir = "lib/zparades/";
 
 fn here(b: *std.Build, sub: []const u8) std.Build.LazyPath {
     return b.path(b.fmt("{s}{s}", .{ dir, sub }));
@@ -21,7 +21,7 @@ fn here(b: *std.Build, sub: []const u8) std.Build.LazyPath {
 /// The topology module itself: it needs nothing but Zig's standard
 /// library (its curves are its own, `curve.zig`).
 pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.addModule("graven_topo", .{
+    return b.addModule("zparades", .{
         .root_source_file = here(b, "root.zig"),
         .target = target,
         .optimize = optimize,
@@ -33,11 +33,11 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 /// analysis, dimensions, units and expressions, the geometry and every
 /// constraint kind over it. Needs only `topo`.
 pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
-    return b.addModule("graven_constraint", .{
+    return b.addModule("zparades_constraint", .{
         .root_source_file = here(b, "constraint/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "graven_topo", .module = topo }},
+        .imports = &.{.{ .name = "zparades", .module = topo }},
     });
 }
 
@@ -45,13 +45,13 @@ pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimiz
 /// 2026-12-10): geometry held by constraints, solved together; composite
 /// and library objects, fillets, pieces, wires and faces from a sketch.
 pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, constraint: *std.Build.Module) *std.Build.Module {
-    return b.addModule("graven_sketch", .{
+    return b.addModule("zparades_sketch", .{
         .root_source_file = here(b, "sketch/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "graven_topo", .module = topo },
-            .{ .name = "graven_constraint", .module = constraint },
+            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_constraint", .module = constraint },
         },
     });
 }
@@ -64,7 +64,7 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
         .root_source_file = here(b, "occt/backend.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "graven_topo", .module = topo }},
+        .imports = &.{.{ .name = "zparades", .module = topo }},
     });
 }
 
@@ -75,7 +75,7 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
 /// It needs both targets' OCCT archives, so it asks for them only with
 /// `-Dbind` (`zig build occt-bind -Dbind`): other builds fetch only their own.
 pub fn bindStep(b: *std.Build) void {
-    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from lib/topo/occt/bind/spec.zig (with -Dbind)");
+    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from lib/zparades/occt/bind/spec.zig (with -Dbind)");
     const wanted = b.option(bool, "bind", "With occt-bind: fetch every target's OCCT and regenerate the direct bindings") orelse false;
     if (!wanted) {
         step.dependOn(&b.addFail("occt-bind needs every target's OCCT archive: run zig build occt-bind -Dbind").step);
@@ -104,8 +104,8 @@ pub fn bindStep(b: *std.Build) void {
 /// exact backend (`topo.exact`).
 pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
     const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"));
-    mod.addImport("graven_topo", topo);
-    mod.addImport("occt_topo", backend);
+    mod.addImport("zparades", topo);
+    mod.addImport("zparades_occt", backend);
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 

@@ -6,7 +6,7 @@
 //!     var b: topo.Block = .init(gpa, .{ .solids = eng.solids() });
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const solid = @import("solid.zig");
 const read = solid.read;
 const names = solid.names;

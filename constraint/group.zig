@@ -31,8 +31,8 @@
 
 const std = @import("std");
 const geometry = @import("geometry.zig");
-const units = @import("graven_topo").units;
-const topo = @import("graven_topo");
+const units = @import("zparades").units;
+const topo = @import("zparades");
 const geom = topo.curve;
 
 const Allocator = std.mem.Allocator;

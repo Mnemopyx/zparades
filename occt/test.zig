@@ -5,10 +5,10 @@
 //! library's exact geometry.
 
 const std = @import("std");
-const topo = @import("graven_topo");
-const occt_topo = @import("occt_topo");
-const solid = occt_topo.solid;
-const engine = occt_topo;
+const topo = @import("zparades");
+const zparades_occt = @import("zparades_occt");
+const solid = zparades_occt.solid;
+const engine = zparades_occt;
 
 const g = topo.curve;
 const Seg = g.Segment;
@@ -317,7 +317,7 @@ fn rounded() !void {
     } else |e| if (e != error.NoEdgesInBox) return e;
 }
 
-// lib/topo's two backends, Graven's exact geometry and OCCT, on the same
+// zparades' two backends, its exact geometry and OCCT, on the same
 // faces: the same areas, and every result edge named after its source.
 
 fn tp(x: f64, y: f64) topo.Point {
@@ -375,9 +375,9 @@ fn topoBackends() !void {
     };
     for (cases) |cs| {
         var got: [2][]topo.Face = undefined;
-        for ([_]topo.Backend{ topo.exact.backend, occt_topo.backend }, 0..) |be, i| {
+        for ([_]topo.Backend{ topo.exact.backend, zparades_occt.backend }, 0..) |be, i| {
             got[i] = be.run(be.ctx, a, cs.op, &.{cs.x}, &.{cs.y}) catch |e| {
-                std.debug.print("topo {s}: backend {d} failed: {s} {s}\n", .{ cs.name, i, @errorName(e), if (i == 1) occt_topo.lastError() else "" });
+                std.debug.print("topo {s}: backend {d} failed: {s} {s}\n", .{ cs.name, i, @errorName(e), if (i == 1) zparades_occt.lastError() else "" });
                 return e;
             };
         }
@@ -451,8 +451,8 @@ fn sweeps() !void {
     const prof = try polygonFace(a, &.{ tp(0, 0), tp(2, 0), tp(2, 3), tp(0, 3) });
     var ring: std.ArrayList(topo.Edge) = .empty;
     try ring.append(a, topo.Edge.arc(tp(0, 0), 10, 0, 2 * std.math.pi, .{ .key = 1 }));
-    var s1 = occt_topo.sweep(a, prof, try topo.Wire.init(a, ring.items)) catch |e| {
-        std.debug.print("sweep: {s}\n", .{occt_topo.lastError()});
+    var s1 = zparades_occt.sweep(a, prof, try topo.Wire.init(a, ring.items)) catch |e| {
+        std.debug.print("sweep: {s}\n", .{zparades_occt.lastError()});
         return e;
     };
     defer s1.deinit();
@@ -460,11 +460,11 @@ fn sweeps() !void {
     // Round a rounded rectangle 41.5 square, r 4: its centroid's path the
     // straight sides plus a circle of radius 5.
     const rr = try roundRect(a, 0, 0, 41.5, 41.5, 4);
-    var s2 = try occt_topo.sweep(a, prof, rr);
+    var s2 = try zparades_occt.sweep(a, prof, rr);
     defer s2.deinit();
     try expectSolid("sweep round a rounded rectangle", &s2, 6 * (4 * 33.5 + 2 * std.math.pi * 5));
     // Clockwise, the same profile sweeps inward: centroid at radius 3.
-    var s3 = try occt_topo.sweep(a, prof, try rr.reversed(a));
+    var s3 = try zparades_occt.sweep(a, prof, try rr.reversed(a));
     defer s3.deinit();
     try expectSolid("sweep inward (clockwise spine)", &s3, 6 * (4 * 33.5 + 2 * std.math.pi * 3));
 
@@ -475,7 +475,7 @@ fn sweeps() !void {
     // cavity 1.2 in from it, floor at 5.95.
     const foot = try roundRect(a, 0, 0, 35.6, 35.6, 0.8);
     const chamfer = try polygonFace(a, &.{ tp(0, 0), tp(0.8, 0.8), tp(0.8, 2.6), tp(2.95, 4.75), tp(0, 4.75) });
-    var base_ring = try occt_topo.sweep(a, chamfer, foot);
+    var base_ring = try zparades_occt.sweep(a, chamfer, foot);
     defer base_ring.deinit();
     var core = try extrude(&.{runsOf(foot)}, 0, 4.75);
     defer core.deinit();
@@ -521,15 +521,15 @@ fn sections() !void {
     const block = &block_;
     // Across y at the hole's centre, looking along +y (x across, z up):
     // two rectangles, 20 x 5 less the hole's 4.
-    const front: occt_topo.Plane = .{ .o = .{ 0, -2.5, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } };
-    const fs = try occt_topo.section(a, block, front);
+    const front: zparades_occt.Plane = .{ .o = .{ 0, -2.5, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } };
+    const fs = try zparades_occt.section(a, block, front);
     var area: f64 = 0;
     for (fs) |f| area += @abs(f.area());
     std.debug.print("section across y: {d} faces, area {d:.6} (80)\n", .{ fs.len, area });
     if (fs.len != 2 or @abs(area - 80) > 1e-6) return error.Section;
     // Level at z 2.5: the block's outline with the hole, the hole an arc.
-    const level: occt_topo.Plane = .{ .o = .{ 0, 0, 2.5 }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } };
-    const ls = try occt_topo.section(a, block, level);
+    const level: zparades_occt.Plane = .{ .o = .{ 0, 0, 2.5 }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } };
+    const ls = try zparades_occt.section(a, block, level);
     if (ls.len != 1 or ls[0].holes.len != 1) return error.Section;
     const arcs = for (ls[0].holes[0].segments) |sg| {
         if (sg != .arc) break false;
@@ -539,21 +539,21 @@ fn sections() !void {
     if (!arcs or @abs(larea - (200 - std.math.pi * 4)) > 1e-6) return error.Section;
     // A circle r 1.5 drawn on a plane square to x, at y 2.5, z 2.5, swept
     // through all and cut out: a hole along x, 20 long.
-    const side: occt_topo.Plane = .{ .o = .{ 0, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const side: zparades_occt.Plane = .{ .o = .{ 0, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
     const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 1.5, 0, 2 * std.math.pi, .{ .key = 1 })});
     const disc = try topo.Face.fromWire(a, ring);
-    var bored_ = try occt_topo.cutFaces(a, block, side, &.{disc}, -std.math.inf(f64), std.math.inf(f64));
+    var bored_ = try zparades_occt.cutFaces(a, block, side, &.{disc}, -std.math.inf(f64), std.math.inf(f64));
     defer bored_.deinit();
     const bored = &bored_;
     try expectSolid("2D circle cut through along x", bored, 5 * (200 - std.math.pi * 4) - 20 * std.math.pi * 2.25);
     // Only 3 deep from the plane at x 7 inward (d -3 .. 0 along +x).
-    const end: occt_topo.Plane = .{ .o = .{ 10, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
-    var blind = try occt_topo.cutFaces(a, block, end, &.{disc}, -3, 1);
+    const end: zparades_occt.Plane = .{ .o = .{ 10, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    var blind = try zparades_occt.cutFaces(a, block, end, &.{disc}, -3, 1);
     defer blind.deinit();
     try expectSolid("2D circle cut 3 deep from the end", &blind, 5 * (200 - std.math.pi * 4) - 3 * std.math.pi * 2.25);
     // The bored block's section across x at 0: the bore a hole in it.
-    const across: occt_topo.Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
-    const xs = try occt_topo.section(a, bored, across);
+    const across: zparades_occt.Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const xs = try zparades_occt.section(a, bored, across);
     if (xs.len != 1 or xs[0].holes.len != 1) return error.Section;
     std.debug.print("section of the bored block across x: area {d:.6} ({d:.6})\n", .{ @abs(xs[0].area()), 50 - std.math.pi * 2.25 });
     if (@abs(@abs(xs[0].area()) - (50 - std.math.pi * 2.25)) > 1e-6) return error.Section;
@@ -583,13 +583,13 @@ fn projections() !void {
     const bsq = [_]Seg{ line(-30, -10, -20, -10), line(-20, -10, -20, 10), line(-20, 10, -30, 10), line(-30, 10, -30, -10) };
     var back = try extrude(&.{&bsq}, 0, 20);
     defer back.deinit();
-    const plane: occt_topo.Plane = .{ .o = .{ 15, 0, 10 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
+    const plane: zparades_occt.Plane = .{ .o = .{ 15, 0, 10 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
     const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 2, 0, 2 * pi, .{ .key = 1 })});
     const disc = try topo.Face.fromWire(a, ring);
     const solids_ = [_]*const Shape{ &box, &back };
     const v0 = [2]f64{ try volumeOf(&box), try volumeOf(&back) };
     const disc_area = pi * 4;
-    const Case = struct { name: []const u8, mode: occt_topo.ProjectMode, depth: f64 = std.math.inf(f64), raise: bool = false, chosen: ?[]const bool = null, dv: [2]f64 };
+    const Case = struct { name: []const u8, mode: zparades_occt.ProjectMode, depth: f64 = std.math.inf(f64), raise: bool = false, chosen: ?[]const bool = null, dv: [2]f64 };
     const cases = [_]Case{
         .{ .name = "single wall", .mode = .single_wall, .dv = .{ -disc_area * 2, 0 } },
         .{ .name = "through the box, stopped by the block", .mode = .through, .chosen = &.{ true, false }, .dv = .{ -disc_area * 4, 0 } },
@@ -600,7 +600,7 @@ fn projections() !void {
         .{ .name = "follow the surface, built out 1", .mode = .follow, .depth = 1, .raise = true, .dv = .{ disc_area, 0 } },
     };
     for (cases) |k| {
-        const r = try occt_topo.project(a, &solids_, k.chosen, plane, &.{disc}, k.mode, k.depth, k.raise);
+        const r = try zparades_occt.project(a, &solids_, k.chosen, plane, &.{disc}, k.mode, k.depth, k.raise);
         defer r.deinit(a);
         for (0..2) |i| {
             const v = try volumeOf(&r.out[i]);
@@ -616,7 +616,7 @@ fn projections() !void {
     const cyl_c = [_]Seg{.{ .arc = g.Arc.circle(pt(0, 0), 10, 0, 2 * pi) }};
     var cyl = try extrude(&.{&cyl_c}, 0, 20);
     defer cyl.deinit();
-    const r = try occt_topo.project(a, &.{&cyl}, null, plane, &.{disc}, .follow, 1, false);
+    const r = try zparades_occt.project(a, &.{&cyl}, null, plane, &.{disc}, .follow, 1, false);
     defer r.deinit(a);
     const cv = try volumeOf(&r.out[0]);
     const removed = try volumeOf(&cyl) - cv;

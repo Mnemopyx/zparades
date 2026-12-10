@@ -10,7 +10,7 @@
 //! expression: changing what it names changes the sketch on its next solve.
 
 const std = @import("std");
-const topo = @import("graven_topo");
+const topo = @import("zparades");
 const root = @import("root.zig");
 
 const Allocator = std.mem.Allocator;
