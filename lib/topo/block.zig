@@ -7,13 +7,14 @@
 //! it. `b.eval(ref)` runs the block up to a reference when a value is needed
 //! before the end (a block of one operation behaves as if interpreted).
 //!
-//!     var b: Block = .init(a, .{ .solids = occt_engine.solids() });
+//!     var eng: occt_topo.Engine = .{ .gpa = gpa };   // occt/engine.zig, via module occt_topo
+//!     var b: Block = .init(gpa, .{ .solids = eng.solids() });
 //!     defer b.deinit();
 //!     const plate = b.face(b.wire(try topo.roundRect(a, 0, 0, 60, 40, 4, 100)), &.{});
 //!     const hole = b.face(b.at(@src()).wire(circle), &.{});
 //!     const body = b.extrude(b.cut(plate, hole), .of(0), .of(3));
 //!     try b.end();                      // error.Failed: b.failure() says where
-//!     const v = b.solids.?.volume(b.get(body));
+//!     const v = try eng.solids().volumeOf(b.get(body));
 //!
 //! The recorded operations are the saved action program for geometry (the
 //! owner, 2026-12-10, "Record actions as the save format"), so an operation
@@ -26,7 +27,7 @@
 //!
 //! 2D runs on the library's own exact geometry (or another `Backend`); 3D
 //! runs through `Solids`, an engine the caller passes (OCCT's:
-//! `occt/engine.zig`), so a block that only does 2D links no kernel.
+//! `occt_topo.Engine`, in `occt/engine.zig`), so a block that only does 2D links no kernel.
 
 const std = @import("std");
 const root = @import("root.zig");
@@ -64,7 +65,7 @@ pub fn Ref(comptime kind: Kind) type {
 pub const Solid = struct { ptr: *anyopaque };
 
 /// The 3D engine a block's solid operations run on (OCCT's is
-/// `occt/engine.zig`). Every call may fail with an error of the engine's;
+/// `occt_topo.Engine`, in `occt/engine.zig`). Every call may fail with an error of the engine's;
 /// `why` then says more, if it can.
 pub const Solids = struct {
     ctx: ?*anyopaque = null,
