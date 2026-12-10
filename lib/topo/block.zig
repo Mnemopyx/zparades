@@ -71,7 +71,8 @@ pub const Solids = struct {
     /// The kernel and its version, recorded on the block (results are the
     /// same for the same inputs on the same kernel).
     kernel: []const u8,
-    /// `faces` swept straight up from z0 to z1 (z1 > z0).
+    /// `faces` swept straight up from z0 to z1 (z1 > z0): one solid (a
+    /// compound of one per face when there are several).
     extrude: *const fn (ctx: ?*anyopaque, faces: []const Face, z0: f64, z1: f64) anyerror!Solid,
     /// `x` with `y` cut out of it.
     cut: *const fn (ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid,
@@ -96,6 +97,13 @@ pub const Solids = struct {
     /// Faces drawn on a plane swept along its normal from d0 to d1 and cut
     /// out of the solid.
     cutFaces: ?*const fn (ctx: ?*anyopaque, s: Solid, plane: Plane, faces: []const Face, d0: f64, d1: f64) anyerror!Solid = null,
+    /// The parts as one solid, unjoined (a compound); the parts are kept.
+    compound: ?*const fn (ctx: ?*anyopaque, parts: []const Solid) anyerror!Solid = null,
+    /// A copy with every edge lying in the plane z rounded to radius
+    /// `size`, or bevelled `size` back (`chamfer`); none there: an error.
+    roundAt: ?*const fn (ctx: ?*anyopaque, s: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid = null,
+    /// Whether the kernel's checker finds the solid valid.
+    valid: ?*const fn (ctx: ?*anyopaque, s: Solid) anyerror!bool = null,
 
     pub fn volumeOf(e: Solids, s: Solid) anyerror!f64 {
         return e.volume(e.ctx, s);
@@ -166,12 +174,16 @@ pub const Args = union(enum) {
     cut_solid: [2]OpId,
     /// A profile carried along a spine (solid).
     sweep: struct { profile: OpId, spine: OpId },
+    /// Solids as one, unjoined (solid).
+    compound: []const OpId,
+    /// A solid's edges in the plane z rounded or bevelled (solid).
+    round_at: struct { solid: OpId, z: Value, size: Value, chamfer: bool },
 
     fn makes(args: Args) Kind {
         return switch (args) {
             .path, .wire => .wire,
             .face, .fuse, .cut, .common => .faces,
-            .extrude, .cut_solid, .sweep => .solid,
+            .extrude, .cut_solid, .sweep, .compound, .round_at => .solid,
         };
     }
 };
@@ -342,6 +354,19 @@ pub const Block = struct {
         return b.record(.solid, .{ .sweep = .{ .profile = b.own(profile), .spine = b.own(spine) } });
     }
 
+    /// The solids `parts` as one, unjoined (a compound).
+    pub fn compound(b: *Block, parts: []const Ref(.solid)) Ref(.solid) {
+        const ids = b.arena.allocator().alloc(OpId, parts.len) catch |e| return b.fail(Ref(.solid){ .id = undefined, .block = b.id }, .compound, b.src, e);
+        for (parts, ids) |p, *d| d.* = b.own(p);
+        return b.record(.solid, .{ .compound = ids });
+    }
+
+    /// Solid `s` with every edge lying in the plane z rounded to radius
+    /// `size`, or bevelled `size` back (`chamfer`).
+    pub fn roundAt(b: *Block, s: Ref(.solid), z: Value, size: Value, chamfer: bool) Ref(.solid) {
+        return b.record(.solid, .{ .round_at = .{ .solid = b.own(s), .z = z, .size = size, .chamfer = chamfer } });
+    }
+
     // ---- running ----
 
     /// Runs every operation not yet run.
@@ -451,6 +476,27 @@ pub const Block = struct {
                 hashIn(&h, p);
                 hashIn(&h, sp);
                 break :blk .{ .solid = try ops.sweep(eng, p.value.faces, sp.value.wire) };
+            },
+            .compound => |ids| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const parts = try a.alloc(Solid, ids.len);
+                for (ids, parts) |id, *d| {
+                    const in = b.input(id);
+                    hashIn(&h, in);
+                    d.* = in.value.solid;
+                }
+                break :blk .{ .solid = try ops.compound(eng, parts) };
+            },
+            .round_at => |ra| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const in = b.input(ra.solid);
+                hashIn(&h, in);
+                const z = try ra.z.get(r);
+                const size = try ra.size.get(r);
+                h.update(std.mem.asBytes(&z));
+                h.update(std.mem.asBytes(&size));
+                h.update(&.{@intFromBool(ra.chamfer)});
+                break :blk .{ .solid = try ops.roundAt(eng, in.value.solid, z, size, ra.chamfer) };
             },
         };
         return .{ .value = value, .hash = h.final() };
@@ -585,6 +631,17 @@ pub const ops = struct {
         if (!(d1 > d0)) return error.Degenerate;
         return (eng.cutFaces orelse return error.Unsupported)(eng.ctx, s, plane, faces, d0, d1);
     }
+    pub fn compound(eng: Solids, parts: []const Solid) anyerror!Solid {
+        return (eng.compound orelse return error.Unsupported)(eng.ctx, parts);
+    }
+    pub fn roundAt(eng: Solids, s: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid {
+        if (!(size > 0)) return error.Degenerate;
+        return (eng.roundAt orelse return error.Unsupported)(eng.ctx, s, z, size, chamfer);
+    }
+    /// 1 if the kernel's checker finds the solid valid, else 0.
+    pub fn valid(eng: Solids, s: Solid) anyerror!f64 {
+        return @floatFromInt(@intFromBool(try (eng.valid orelse return error.Unsupported)(eng.ctx, s)));
+    }
     pub fn volume(eng: Solids, s: Solid) anyerror!f64 {
         return eng.volume(eng.ctx, s);
     }
@@ -642,6 +699,7 @@ pub fn bind(comptime native: []const u8, comptime b: struct {
     description: []const u8,
     params: []const Param,
 }) Binding {
+    @setEvalBranchQuota(10_000);
     const f = @field(ops, native);
     comptime var n = 0;
     inline for (@typeInfo(@TypeOf(f)).@"fn".param_types) |t| {
@@ -947,6 +1005,36 @@ pub const api = [_]Binding{
             .{ .name = "d1", .description = "End along the normal, beyond the start.", .dimension = .length },
         },
     }),
+    bind("compound", .{
+        .name = "solids.compound",
+        .domain = .solids,
+        .title = "Compound of solids",
+        .description = "Solids held as one, unjoined.",
+        .params = &.{
+            .{ .name = "parts", .description = "The solids." },
+        },
+    }),
+    bind("roundAt", .{
+        .name = "solids.round_at",
+        .domain = .solids,
+        .title = "Round edges in a plane",
+        .description = "A copy with every edge lying in the plane z rounded or bevelled (none there: fails).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "z", .description = "The plane's height.", .dimension = .length },
+            .{ .name = "size", .description = "Radius, or distance back for a chamfer; above 0.", .dimension = .length },
+            .{ .name = "chamfer", .description = "true: bevel; false: round." },
+        },
+    }),
+    bind("valid", .{
+        .name = "solids.valid",
+        .domain = .solids,
+        .title = "Check a solid",
+        .description = "1 if the kernel's checker finds the solid valid, else 0.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+        },
+    }),
     bind("volume", .{
         .name = "solids.volume",
         .domain = .solids,
@@ -960,6 +1048,7 @@ pub const api = [_]Binding{
 
 /// The binding of `ops.<native>` (null: not offered outside).
 pub fn bindingOf(comptime native: []const u8) ?Binding {
+    @setEvalBranchQuota(100_000);
     inline for (api) |b| if (comptime std.mem.eql(u8, b.native, native)) return b;
     return null;
 }

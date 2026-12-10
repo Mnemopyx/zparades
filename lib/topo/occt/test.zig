@@ -768,6 +768,24 @@ fn blocks() !void {
     // Each top edge loses (1 - π/4) mm² along its 10 mm, the corners less.
     std.debug.print("shim engine through rpc: top edges filleted, volume {d:.6} (box 1000)\n", .{tv});
     if (!(tv < 1000 and tv > 1000 - 4 * 10 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
+    // A block as Graven's fabrication plans will be: two faces extruded as
+    // one, a compound with a third solid, its top edges at z = 4 filleted.
+    {
+        var fb: topo.Block = .init(gpa, .{ .solids = shim.solids() });
+        defer fb.deinit();
+        const two = fb.fuse(fb.face(fb.wire(try topo.roundRect(a, 0, 0, 10, 10, 0, 600)), &.{}), fb.face(fb.wire(try topo.roundRect(a, 20, 0, 10, 10, 0, 700)), &.{}));
+        const lower = fb.extrude(two, .of(0), .of(4));
+        const cap = fb.extrude(fb.face(fb.wire(try topo.roundRect(a, 40, 0, 10, 10, 0, 800)), &.{}), .of(0), .of(4));
+        const whole = fb.roundAt(fb.compound(&.{ lower, cap }), .of(4), .of(0.5), false);
+        fb.end() catch |e| {
+            std.debug.print("fab block: {f}\n", .{fb.failure().?});
+            return e;
+        };
+        const fv = try shim.solids().volumeOf(fb.get(whole));
+        std.debug.print("fab-like block (shim engine): 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
+        if (!(fv < 1200 and fv > 1200 - 3 * 40 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
+    }
+
     var mb: [200]u8 = undefined;
     if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
     if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 30 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });

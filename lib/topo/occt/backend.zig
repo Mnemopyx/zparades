@@ -289,6 +289,9 @@ pub const ShimSolids = struct {
             .roundIn = roundIn,
             .section = sectionFn,
             .cutFaces = cutFacesFn,
+            .compound = compound,
+            .roundAt = roundAt,
+            .valid = valid,
         };
     }
 
@@ -317,19 +320,30 @@ pub const ShimSolids = struct {
 
     fn extrude(ctx: ?*anyopaque, faces: []const Face, z0: f64, z1: f64) anyerror!Solid {
         of(ctx).failed = false;
-        if (faces.len != 1) return error.Unsupported;
+        if (faces.len == 0) return error.Degenerate;
+        if (faces.len == 1) return extrudeOne(of(ctx), faces[0], z0, z1);
+        // Several: one each, held as a compound.
+        const gpa = of(ctx).gpa;
+        var parts: std.ArrayList(Solid) = .empty;
+        defer {
+            for (parts.items) |p| c.os_solid_free(shimSolid(p));
+            parts.deinit(gpa);
+        }
+        for (faces) |f| try parts.append(gpa, try extrudeOne(of(ctx), f, z0, z1));
+        return compound(ctx, parts.items);
+    }
+    fn extrudeOne(e: *ShimSolids, f: Face, z0: f64, z1: f64) anyerror!Solid {
         if (!(z1 > z0)) return error.Degenerate;
-        var arena = std.heap.ArenaAllocator.init(of(ctx).gpa);
+        var arena = std.heap.ArenaAllocator.init(e.gpa);
         defer arena.deinit();
         const a = arena.allocator();
-        const f = faces[0];
         const cs = try a.alloc(c.os_contour, 1 + f.holes.len);
         for (cs, 0..) |*ct, i| {
             const segs = try toSegs(a, if (i == 0) f.outer else f.holes[i - 1]);
             ct.* = .{ .segs = segs.ptr, .count = segs.len };
         }
         var s: ?*c.os_solid = null;
-        if (c.os_solid_extrude_face(cs.ptr, cs.len, z0, z1, &s) != c.OS_OK) return of(ctx).fail();
+        if (c.os_solid_extrude_face(cs.ptr, cs.len, z0, z1, &s) != c.OS_OK) return e.fail();
         return wrap(s.?);
     }
     fn sweepFn(ctx: ?*anyopaque, profile: []const Face, spine: Wire) anyerror!Solid {
@@ -406,6 +420,29 @@ pub const ShimSolids = struct {
         var arena = std.heap.ArenaAllocator.init(of(ctx).gpa);
         defer arena.deinit();
         return wrap(cutFaces(arena.allocator(), shimSolid(x), plane(p), faces, d0, d1) catch |err| return of(ctx).failWith(err));
+    }
+    fn compound(ctx: ?*anyopaque, parts: []const Solid) anyerror!Solid {
+        of(ctx).failed = false;
+        const ps = try of(ctx).gpa.alloc(*c.os_solid, parts.len);
+        defer of(ctx).gpa.free(ps);
+        for (parts, ps) |p, *d| d.* = shimSolid(p);
+        var out: ?*c.os_solid = null;
+        if (c.os_solid_compound(@ptrCast(ps.ptr), ps.len, &out) != c.OS_OK) return of(ctx).fail();
+        return wrap(out.?);
+    }
+    fn roundAt(ctx: ?*anyopaque, x: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid {
+        of(ctx).failed = false;
+        var made: ?*c.os_solid = null;
+        var n: usize = 0;
+        if (c.os_solid_round_plane(shimSolid(x), z, @intFromBool(chamfer), size, &made, &n) != c.OS_OK) return of(ctx).fail();
+        return wrap(made.?);
+    }
+    fn valid(ctx: ?*anyopaque, x: Solid) anyerror!bool {
+        of(ctx).failed = false;
+        var v: f64 = 0;
+        var ok: c_int = 0;
+        if (c.os_solid_props(shimSolid(x), &v, &ok) != c.OS_OK) return of(ctx).fail();
+        return ok == 1;
     }
     fn volume(ctx: ?*anyopaque, x: Solid) anyerror!f64 {
         of(ctx).failed = false;

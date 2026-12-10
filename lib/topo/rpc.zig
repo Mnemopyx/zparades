@@ -275,6 +275,7 @@ pub const Session = struct {
         return switch (v) {
             .integer => |n| .{ .num = @floatFromInt(n) },
             .float => |x| .{ .num = x },
+            .bool => |x| .{ .num = @floatFromInt(@intFromBool(x)) },
             .string => |t| if (parseHandle(t)) |h| .{ .handle = h } else .{ .word = t },
             .array => |arr| if (arr.items.len > 0 and arr.items[0] != .string) blk: {
                 const ns = try s.arena.allocator().alloc(f64, arr.items.len);
@@ -382,6 +383,23 @@ pub const Session = struct {
                 if (ns.len != 9) return error.BadArgs;
                 return .{ .o = ns[0..3].*, .x = ns[3..6].*, .n = ns[6..9].* };
             },
+            []const Solid => {
+                const hs = switch (arg) {
+                    .handles => |hs| hs,
+                    else => return error.BadArgs,
+                };
+                const xs = try s.arena.allocator().alloc(Solid, hs.len);
+                for (hs, xs) |h, *x| x.* = switch (try s.lookup(h)) {
+                    .solid => |v| v,
+                    else => return error.WrongKind,
+                };
+                return xs;
+            },
+            bool => return switch (arg) {
+                .num => |n| n != 0,
+                .word => |w| if (std.mem.eql(u8, w, "true")) true else if (std.mem.eql(u8, w, "false")) false else error.BadArgs,
+                else => error.BadArgs,
+            },
             []const Wire => {
                 const hs = switch (arg) {
                     .handles => |hs| hs,
@@ -469,7 +487,8 @@ fn writeSchema(comptime T: type, comptime dim: ?units.Dimension, w: *std.Io.Writ
         Wire, []const Face, Solid, *builder.Builder => try w.writeAll(handle),
         []const f64 => try w.writeAll("\"type\":\"array\",\"items\":{\"type\":\"number\"}"),
         block.Plane => try w.writeAll("\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":9,\"maxItems\":9"),
-        []const Wire => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
+        []const Wire, []const Solid => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
+        bool => try w.writeAll("\"type\":\"boolean\""),
         f64 => try w.writeAll(if (dim == null)
             "\"type\":\"number\""
         else if (dim.? == .length)
