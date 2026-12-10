@@ -388,9 +388,7 @@ pub const Block = struct {
                     hashIn(&h, in);
                     d.* = in.value.wire;
                 }
-                const fs = try a.alloc(Face, 1);
-                fs[0] = try Face.init(a, outer.value.wire, hs);
-                break :blk .{ .faces = fs };
+                break :blk .{ .faces = try ops.face(a, outer.value.wire, hs) };
             },
             inline .fuse, .cut, .common => |xy, k| blk: {
                 const x = b.input(xy[0]);
@@ -398,7 +396,7 @@ pub const Block = struct {
                 hashIn(&h, x);
                 hashIn(&h, y);
                 const op2: root.Op = @field(root.Op, @tagName(k));
-                break :blk .{ .faces = try b.ctx.backend.run(b.ctx.backend.ctx, a, op2, x.value.faces, y.value.faces) };
+                break :blk .{ .faces = try ops.boolean(b.ctx.backend, a, op2, x.value.faces, y.value.faces) };
             },
             .extrude => |e| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -408,7 +406,7 @@ pub const Block = struct {
                 const z1 = try e.z1.get(r);
                 h.update(std.mem.asBytes(&z0));
                 h.update(std.mem.asBytes(&z1));
-                break :blk .{ .solid = try eng.extrude(eng.ctx, f.value.faces, z0, z1) };
+                break :blk .{ .solid = try ops.extrude(eng, f.value.faces, z0, z1) };
             },
             .cut_solid => |xy| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -416,7 +414,7 @@ pub const Block = struct {
                 const y = b.input(xy[1]);
                 hashIn(&h, x);
                 hashIn(&h, y);
-                break :blk .{ .solid = try eng.cut(eng.ctx, x.value.solid, y.value.solid) };
+                break :blk .{ .solid = try ops.cutSolid(eng, x.value.solid, y.value.solid) };
             },
             .sweep => |s| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -424,10 +422,42 @@ pub const Block = struct {
                 const sp = b.input(s.spine);
                 hashIn(&h, p);
                 hashIn(&h, sp);
-                break :blk .{ .solid = try eng.sweep(eng.ctx, p.value.faces, sp.value.wire) };
+                break :blk .{ .solid = try ops.sweep(eng, p.value.faces, sp.value.wire) };
             },
         };
         return .{ .value = value, .hash = h.final() };
+    }
+};
+
+/// The functions behind the operations, for direct calls (the owner,
+/// 2026-12-10: Zig calls the function behind an action directly, fast and
+/// type-checked; a block records the operation and runs the same function;
+/// MCP and extensions reach it through wrappers, like remote calls). Each
+/// runs now, on values, and records nothing: the caller owns the result
+/// (a solid until `Solids.release`).
+pub const ops = struct {
+    /// The face `outer` bounds, less `holes` (each closed).
+    pub fn face(a: Allocator, outer: Wire, holes: []const Wire) root.Error![]const Face {
+        const fs = try a.alloc(Face, 1);
+        fs[0] = try Face.init(a, outer, holes);
+        return fs;
+    }
+
+    /// A 2D boolean of faces on `backend` (the exact one: `exact.backend`).
+    pub fn boolean(backend: Backend, a: Allocator, op: root.Op, x: []const Face, y: []const Face) root.Error![]const Face {
+        return backend.run(backend.ctx, a, op, x, y);
+    }
+
+    pub fn extrude(eng: Solids, faces: []const Face, z0: f64, z1: f64) anyerror!Solid {
+        return eng.extrude(eng.ctx, faces, z0, z1);
+    }
+
+    pub fn cutSolid(eng: Solids, x: Solid, y: Solid) anyerror!Solid {
+        return eng.cut(eng.ctx, x, y);
+    }
+
+    pub fn sweep(eng: Solids, profile: []const Face, spine: Wire) anyerror!Solid {
+        return eng.sweep(eng.ctx, profile, spine);
     }
 };
 
@@ -530,4 +560,22 @@ test "block: an open wire's face fails at its op; a reference from another block
     _ = c.face(open, &.{});
     try testing.expectError(error.Failed, c.end());
     try testing.expectEqual(error.ForeignRef, c.failure().?.err);
+}
+
+test "block: a direct call and a block run the same function, with the same result" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const big = try root.roundRect(a, 0, 0, 10, 10, 2, 100);
+    const small = try root.roundRect(a, 0, 0, 4, 4, 0, 200);
+    const direct = try ops.boolean(exact.backend, a, .cut, try ops.face(a, big, &.{}), try ops.face(a, small, &.{}));
+    var b: Block = .init(testing.allocator, .{});
+    defer b.deinit();
+    const r = b.cut(b.face(b.wire(big), &.{}), b.face(b.wire(small), &.{}));
+    try b.end();
+    var x: f64 = 0;
+    var y: f64 = 0;
+    for (direct) |f| x += f.area();
+    for (b.get(r)) |f| y += f.area();
+    try testing.expectEqual(x, y);
 }
