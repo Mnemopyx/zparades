@@ -1,0 +1,18 @@
+.{
+    .name = .zparades_sketch_sdl,
+    .version = "0.1.0",
+    .fingerprint = 0x9bce1090ecd3e96f,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // The library, from this repository.
+        .zparades = .{ .path = "../.." },
+        // SDL 3.4.18 built from source by Zig (allyourcodebase/SDL, zlib
+        // licence): the example's window only; zparades itself does not
+        // depend on SDL.
+        .sdl3 = .{
+            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#c487899ddf4fb116e090b6c03d1acf190190124c",
+            .hash = "sdl-1.0.12+3.4.18-i4QD0RgPqgDRMeF4ALfge3F7OdExzop5V1Qer82VQuOm",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "main.zig", "sdl.h" },
+}

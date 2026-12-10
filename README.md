@@ -29,6 +29,10 @@ else
 
 Pass `.occt = "<prefix>"` among the dependency's options for an OCCT install. To work on zparades and a package using it at once, build that package with `zig build --fork=<path to zparades>`.
 
+An example: `examples/sketch-sdl` is a parametric sketch (a plate with a hole and a lever, held by constraints, its dimensions expressions over a width `w` and an angle `a`) drawn in an SDL3 window, where the arrow keys and a drag of the lever change the parameters and the sketch is solved again. SDL3 is the example's dependency only (its own `build.zig.zon`): `cd examples/sketch-sdl && zig build run` (`-- w=80 a=45` to start elsewhere).
+
+Ideas recorded but not planned: [docs/potential-directions.md](docs/potential-directions.md) (mechanisms: joints, exact end stops, contact forces).
+
 The OCCT archives are made by `.github/workflows/occt-prebuilt.yml` (dispatch it on `main`: Actions › OCCT prebuilt, or `gh api -X POST repos/Mnemopyx/zparades/actions/workflows/occt-prebuilt.yml/dispatches -f ref=main`), which builds with `scripts/build-occt.sh`, checks zparades against the result, packages it with `scripts/package-occt.sh` and publishes a release; record each archive with `zig fetch --save=occt_<arch>_<os>_<abi> <its URL>`. The two archives named today were published by Graven's repository before the split (the same recipe, `440d5892`).
 
 
