@@ -1,0 +1,28 @@
+.{
+    .name = .zparades,
+    .version = "0.1.0",
+    .fingerprint = 0xe9a2a1b4bc08bfab,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        // Prebuilt OCCT 8.0.1, x86_64 Linux (glibc 2.28), baseline CPU,
+        // built with zig 0.17.0 by the OCCT prebuilt workflow (a build
+        // refuses an archive whose MANIFEST names another zig). A package
+        // per target, occt_<arch>_<os>_<abi>, fetched only when the
+        // target's OCCT is asked for. These two were published by Graven's
+        // repository before zparades had its own; new ones are published
+        // here (.github/workflows/occt-prebuilt.yml).
+        .occt_x86_64_linux_gnu = .{
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892/occt-8.0.1-x86_64-linux-gnu.2.28-zig0.17.0-440d5892.tar.xz",
+            .hash = "N-V-__8AABmDuxCKaasbXUyWThyIbWoKdtx_0k_zilzG9Dnd",
+            .lazy = true,
+        },
+        // The same for x86_64 Windows (MinGW ABI), cross-built with zig c++.
+        .occt_x86_64_windows_gnu = .{
+            .url = "https://github.com/Mnemopyx/graven/releases/download/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892/occt-8.0.1-x86_64-windows-gnu-zig0.17.0-440d5892.tar.xz",
+            .hash = "N-V-__8AABc12RIHrQ3uGy8y7Dp6Nc5GxzfRTSmvdCUyLDzN",
+            .lazy = true,
+        },
+    },
+    // The whole repository (sources, scripts, licence).
+    .paths = .{""},
+}

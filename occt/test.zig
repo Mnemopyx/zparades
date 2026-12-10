@@ -145,7 +145,6 @@ fn meshed() !void {
 
 pub fn main() !void {
     try direct();
-    try blocks();
     try topoBackends();
     try sweeps();
     try sections();
@@ -207,6 +206,8 @@ pub fn main() !void {
         if (st.size == 0) return error.NotWritten;
         std.debug.print("wrote {s} ({d} bytes)\n", .{ f, st.size });
     }
+    // Blocks after fdm_test.step is written: one reads it as external geometry.
+    try blocks();
     try pipes();
     try rounded();
 }
@@ -624,7 +625,6 @@ fn projections() !void {
     if (!(removed > disc_area * 0.8 and removed < disc_area * 1.2)) return error.VolumeMismatch;
 }
 
-
 /// The generated direct bindings (occt/solid.zig over occt/direct.zig, no
 /// shim): vtable slots, an exception through the catch frame, then
 /// extrusions, a pocket and sweeps, checked against exact volumes.
@@ -863,7 +863,8 @@ fn blocks() !void {
                 return std.Io.Dir.cwd().readFileAlloc(std.Options.debug_io, p, ar, .limited(64 << 20));
             }
         };
-        const file = "examples/keycaps/dsa/DSA 1.25u.step";
+        // The STEP file written above (two solids, the second a plate with a hole).
+        const file = "fdm_test.step";
         const bytes = try Disk.read(null, a, file);
         var xb: topo.Block = .init(gpa, .{ .solids = eng.solids(), .files = .{ .read = Disk.read } });
         defer xb.deinit();
@@ -871,7 +872,7 @@ fn blocks() !void {
         try xb.end();
         const cv = try eng.solids().volumeOf(xb.get(cap));
         std.debug.print("step in a block: {s}, volume {d:.3} mm3\n", .{ file, cv });
-        if (!(cv > 100)) return error.VolumeMismatch;
+        if (@abs(cv - (200 - std.math.pi * 4) * 2) > 1e-3) return error.VolumeMismatch;
         var stale: topo.Block = .init(gpa, .{ .solids = eng.solids(), .files = .{ .read = Disk.read } });
         defer stale.deinit();
         _ = stale.step(file, @splat(0));

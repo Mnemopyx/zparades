@@ -1,0 +1,6 @@
+.zig-cache/
+zig-out/
+zig-pkg/
+# Written by the OCCT test in the working folder.
+/*_test.step
+/fdm_test.*

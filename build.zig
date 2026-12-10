@@ -1,21 +1,68 @@
-//! zparades' build: its module (`zparades`), the OCCT it
-//! links (a prebuilt archive per target named in the including build's
-//! build.zig.zon, or an install prefix), the generated direct
-//! bindings to OCCT (occt/direct.zig, .cpp), the OCCT backend and its test.
+//! zparades' build: its modules (`zparades`, `zparades_constraint`,
+//! `zparades_sketch`, and `zparades_occt`, which links OCCT), the OCCT it
+//! links (a prebuilt archive per target named in build.zig.zon, or an
+//! install prefix with `-Docct=<prefix>`), the generated direct bindings to
+//! OCCT (occt/direct.zig, .cpp) and the tests.
 //!
-//! The library lives inside Graven for now (the owner, 2026-12-07), so
-//! this file is imported by Graven's build.zig and works on its builder;
-//! paths are relative to `dir`. When the library moves to a repository of
-//! its own this becomes that repository's build.zig. README.md lists what
-//! it depends on.
+//! A package that depends on zparades gets the modules by name:
+//!
+//!     const zp = b.dependency("zparades", .{ .target = target, .optimize = optimize });
+//!     exe.root_module.addImport("zparades", zp.module("zparades"));
+//!     // OCCT comes with zparades_occt (its C++ and OCCT's toolkits are
+//!     // linked into whatever imports it):
+//!     if (zp.builder.modules.get("zparades_occt")) |occt| ... else
+//!         step.dependOn(zp.builder.top_level_steps.get("occt").?.step);
+//!
+//! `zparades_occt` is missing while the target's OCCT archive is being
+//! fetched (the build runs again once it is) and when the target has none;
+//! the `occt` step then fails, saying why and what to do.
 
 const std = @import("std");
 
-/// The library's folder, from the including build's root.
-const dir = "lib/zparades/";
-
 fn here(b: *std.Build, sub: []const u8) std.Build.LazyPath {
-    return b.path(b.fmt("{s}{s}", .{ dir, sub }));
+    return b.path(sub);
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
+    const test_filter = b.option([]const u8, "test-filter", "Run only the tests whose names contain this");
+    const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
+
+    const topo = module(b, target, optimize);
+    const constraint = constraintModule(b, target, optimize, topo);
+    const sketch = sketchModule(b, target, optimize, topo, constraint);
+
+    const test_step = b.step("test", "Run the library tests (zparades, constraint, sketch)");
+    for ([_]*std.Build.Module{ topo, constraint, sketch }) |mod|
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
+
+    bindStep(b);
+
+    // OCCT: zparades_occt and its test, or a step saying why not.
+    const occt_step = b.step("occt", "Check that OCCT resolves for the target (fails, saying why, when it does not)");
+    const occt_test_step = b.step("occt-test", "Build and run the OCCT test (solids, STEP, meshes, the OCCT backend against the exact one)");
+    switch (resolveOcct(b, target, occt_prefix)) {
+        .ok => |occt| {
+            const backend = occtBackend(b, target, optimize, topo);
+            linkOcct(b, backend, occt);
+            const exe = occtTest(b, target, optimize, topo, backend);
+            const install = b.addInstallArtifact(exe, .{});
+            b.getInstallStep().dependOn(&install.step);
+            if (target.result.os.tag == b.graph.host.result.os.tag and target.result.cpu.arch == b.graph.host.result.cpu.arch) {
+                occt_test_step.dependOn(&b.addRunArtifact(exe).step);
+            } else {
+                // Another system's executable: built and installed (zig-out/bin), run there or under Wine.
+                occt_test_step.dependOn(&install.step);
+            }
+        },
+        .missing => |fail| {
+            occt_step.dependOn(fail);
+            occt_test_step.dependOn(fail);
+        },
+        .pending => {},
+    }
 }
 
 /// The topology module itself: it needs nothing but Zig's standard
@@ -58,9 +105,10 @@ pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
 
 /// The library's OCCT side (`occt/backend.zig`: the 2D backend, the 3D
 /// layer `solid`, the blocks' engine `Engine`), over the generated direct
-/// bindings. A module that imports it must link OCCT (`linkOcct`).
+/// bindings. `build` links OCCT into it (`linkOcct`), so whatever imports
+/// it links OCCT too.
 pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
-    return b.createModule(.{
+    return b.addModule("zparades_occt", .{
         .root_source_file = here(b, "occt/backend.zig"),
         .target = target,
         .optimize = optimize,
@@ -75,7 +123,7 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
 /// It needs both targets' OCCT archives, so it asks for them only with
 /// `-Dbind` (`zig build occt-bind -Dbind`): other builds fetch only their own.
 pub fn bindStep(b: *std.Build) void {
-    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from lib/zparades/occt/bind/spec.zig (with -Dbind)");
+    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from occt/bind/spec.zig (with -Dbind)");
     const wanted = b.option(bool, "bind", "With occt-bind: fetch every target's OCCT and regenerate the direct bindings") orelse false;
     if (!wanted) {
         step.dependOn(&b.addFail("occt-bind needs every target's OCCT archive: run zig build occt-bind -Dbind").step);
@@ -102,10 +150,16 @@ pub fn bindStep(b: *std.Build) void {
 /// The OCCT test (`occt/test.zig`): solids, STEP, meshes and
 /// sweeps, and the OCCT backend's booleans checked against the library's
 /// exact backend (`topo.exact`).
-pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
-    const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"));
-    mod.addImport("zparades", topo);
-    mod.addImport("zparades_occt", backend);
+pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
+    const mod = b.createModule(.{
+        .root_source_file = here(b, "occt/test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_occt", .module = backend },
+        },
+    });
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 
@@ -201,14 +255,3 @@ pub fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
 
 /// The Windows system libraries OCCT's toolkits call (adm/cmake/occt_csf.cmake).
 const occt_windows_libs = [_][]const u8{ "advapi32", "user32", "gdi32", "shell32", "ws2_32", "psapi", "winmm", "ole32" };
-
-/// A module rooted at `root` that links OCCT.
-pub fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, root: std.Build.LazyPath) *std.Build.Module {
-    const mod = b.createModule(.{
-        .root_source_file = root,
-        .target = target,
-        .optimize = optimize,
-    });
-    linkOcct(b, mod, occt);
-    return mod;
-}

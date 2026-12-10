@@ -1,6 +1,6 @@
 #!/bin/sh
 # Package an OCCT install made by scripts/build-occt.sh as a release archive,
-# so a first Graven build can fetch it instead of building OCCT (about 17
+# so a first zparades build can fetch it instead of building OCCT (about 17
 # minutes).
 #
 # Usage: scripts/package-occt.sh <install-prefix> <occt-source-dir> <out-dir>
@@ -66,7 +66,7 @@ Open CASCADE Technology $version, built as static libraries with zig c++
 $zig_version for $target (cpu: baseline), stripped of debug information.
 
 Source: https://github.com/Open-Cascade-SAS/occt, tag $occt.
-Built by scripts/build-occt.sh in Graven (recipe SHA-256 in MANIFEST),
+Built by scripts/build-occt.sh in zparades (recipe SHA-256 in MANIFEST),
 which makes one change to the source: in adm/cmake/occt_csf.cmake,
   set (CSF_ThreadLibs  "pthread rt stdc++")
 becomes

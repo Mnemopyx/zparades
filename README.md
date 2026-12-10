@@ -1,6 +1,35 @@
-# zparades (`lib/zparades`)
+# zparades
 
-zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through expressions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. Not the same thing as CadQuery or build123d, which build 3D geometry in Python. It lives inside Graven until its own repository is ready (below).
+zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through expressions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. Not the same thing as CadQuery or build123d, which build 3D geometry in Python. It began inside [Graven](https://github.com/Mnemopyx/graven), whose geometric core it is, and became a repository of its own on 2026-12-10 (below), its history kept.
+
+Licence: LGPL-3.0-or-later (`COPYING.LESSER`, with the GPL's text in `COPYING`).
+
+## Building
+
+Zig 0.17.0. OCCT 8.0.1 comes as a prebuilt static archive per target (`occt_<arch>_<os>_<abi>` in `build.zig.zon`: Linux x86-64 for glibc 2.28 and Windows x86-64), fetched the first time it is needed; a target without one takes an install made by `scripts/build-occt.sh` (`-Docct=<prefix>`).
+
+```sh
+zig build test                         # the library tests (-Dtest-filter=constraint: only those whose names hold it)
+zig build occt-test                    # the OCCT side, checked against exact volumes and areas
+zig build occt-test -Docct=<prefix>    # against an OCCT built with scripts/build-occt.sh
+zig build install -Dtarget=x86_64-windows-gnu   # the OCCT test for Windows, in zig-out/bin (run it under Wine)
+zig build occt-bind -Dbind             # regenerate occt/direct.zig and .cpp (fetches both targets' OCCT)
+```
+
+As a dependency (`zig fetch --save git+https://github.com/Mnemopyx/zparades#<commit>`):
+
+```zig
+const zp = b.dependency("zparades", .{ .target = target, .optimize = optimize });
+mod.addImport("zparades", zp.module("zparades"));            // also zparades_constraint, zparades_sketch
+if (zp.builder.modules.get("zparades_occt")) |occt|           // links OCCT into whatever imports it
+    mod.addImport("zparades_occt", occt)
+else
+    step.dependOn(zp.builder.top_level_steps.get("occt").?.step);   // fetching, or no OCCT for the target: says why
+```
+
+Pass `.occt = "<prefix>"` among the dependency's options for an OCCT install. To work on zparades and a package using it at once, build that package with `zig build --fork=<path to zparades>`.
+
+The OCCT archives are made by `.github/workflows/occt-prebuilt.yml` (dispatch it on `main`: Actions › OCCT prebuilt, or `gh api -X POST repos/Mnemopyx/zparades/actions/workflows/occt-prebuilt.yml/dispatches -f ref=main`), which builds with `scripts/build-occt.sh`, checks zparades against the result, packages it with `scripts/package-occt.sh` and publishes a release; record each archive with `zig fetch --save=occt_<arch>_<os>_<abi> <its URL>`. The two archives named today were published by Graven's repository before the split (the same recipe, `440d5892`).
 
 
 ## What is in it
@@ -21,7 +50,7 @@ zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D
 | `rpc.zig` | Remote calls (MCP, extensions): wrappers generated at compile time from `block.api` (each parameter filled from the session or from an argument by its type), values on the host behind handles (index + generation), domains checked here only: one shared set, each `Interface` exposing some, each `Session` granted some of those; `block.Binding` names each function and its parameters; `callJson` and `writeTools` serve MCP; Graven's Wasm imports (`bridge/occt/wasm_geom.zig`) are adapters onto it |
 | `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/bind/spec.zig`, `occt/bind/gen.zig` | The direct-binding generator (2026-12-10): `zig build occt-bind -Dbind` reads, for Linux and Windows, clang's syntax tree of OCCT's headers (`zig c++ -Xclang -ast-dump=json`), its record and vtable layouts and every archive's symbol index, and writes `direct.zig` and `direct.cpp` for what `spec.zig` lists. OCCT 8 specific, not a general C++ binder |
-| `occt/direct.zig`, `occt/direct.cpp` | Generated. Classes as their C++ layouts (value classes with fields, others as blocks of their size); methods called by mangled symbol (Itanium ABI: `this` first, hidden return pointer for non-trivial returns), virtual ones through their vtable slot, only inline/implicit ones through a C++ thunk; template members instantiated in direct.cpp and called by symbol. Every throwing call runs in one C++ catch frame that maps the whole Standard_Failure hierarchy (110 classes) to a Zig error set. direct.cpp static_asserts every size, offset, base and triviality; `graven_occt_check_slots` checks every vtable slot (occt-test) |
+| `occt/direct.zig`, `occt/direct.cpp` | Generated. Classes as their C++ layouts (value classes with fields, others as blocks of their size); methods called by mangled symbol (Itanium ABI: `this` first, hidden return pointer for non-trivial returns), virtual ones through their vtable slot, only inline/implicit ones through a C++ thunk; template members instantiated in direct.cpp and called by symbol. Every throwing call runs in one C++ catch frame that maps the whole Standard_Failure hierarchy (110 classes) to a Zig error set. direct.cpp static_asserts every size, offset, base and triviality; `zparades_occt_check_slots` checks every vtable slot (occt-test) |
 | `occt/rt.zig` | The runtime under direct.zig: `guard` (the catch frame's Zig side), `Handle(T)` (OCCT's intrusive count done in Zig, `Delete()` through the vtable), base casts |
 | `occt/solid.zig` | The library's Zig 3D layer over the direct bindings (no C shim since 2026-12-10): wires and faces in a plane, `extrude`, `extrudeFace`, `cut`, `fuse`, `fuseAll`, `common`, `compound`, `translate`, `unify`, `pocket`, `cutFaces` (2D faces on a plane swept along its normal and cut), `sweep` (exact prisms and revolutions along lines and circular arcs, OCCT's pipe otherwise), `edges`, `round`, `roundIn`, `roundAt`, `roundFaces` (fillets and chamfers), `Shape.volume`/`valid`/`box`; `solid.reason(err)` says what a failure meant |
 | `occt/read.zig` | Shapes read back as 2D: faces in z = 0 as wires of the library's segments (lines, arcs whole, Béziers), the 2D face booleans with each edge traced through OCCT's history, sections by a plane, `topoFaces` (named topology faces) |
@@ -30,39 +59,28 @@ zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D
 | `occt/names.zig` | Face names through OCCT's history: extrudes and sweeps name their bottom, top and sides (each side by the 2D edge's name it came from, via `Generated`), every later op carries them through `Modified`/`IsDeleted` (unify's history too); faces a fillet makes stay unnamed |
 | `occt/backend.zig` | The OCCT side's module root (`zparades_occt`): the 2D `Backend`, sections, cuts, projections and sweeps on topology faces, re-exporting `solid`, `read`, `mesh`, `doc`, `projection`, `Engine` |
 | `occt/test.zig` | `zig build occt-test`: all of the above checked against exact volumes and areas, and the OCCT 2D backend against the exact one |
-| `build.zig` | The library's build, imported by Graven's: the module, the OCCT side (`occtBackend`), OCCT resolved (prebuilt archive `occt_<arch>_<os>_<abi>` from the including `build.zig.zon`, or `-Docct=<prefix>`; its MANIFEST's zig version must match), linking OCCT's toolkits and Windows's system libraries, the test |
+| `build.zig` | The build: the modules, the OCCT side (`zparades_occt`, OCCT linked into it), OCCT resolved (prebuilt archive `occt_<arch>_<os>_<abi>` from `build.zig.zon`, or `-Docct=<prefix>`; its MANIFEST's zig version must match), linking OCCT's toolkits and Windows's system libraries, the tests, the binding generator |
+| `scripts/build-occt.sh`, `scripts/package-occt.sh`, `.github/workflows/occt-prebuilt.yml` | OCCT built with zig c++, packaged and published as release archives (above) |
 
 ## What it depends on
 
 1. **Nothing of Graven's for its curves** (since 2026-12-07). The basic types, arc lengths and the exact booleans moved here from `lib/geom`, and `geom` now imports topo and re-exports them, so the rest of Graven is unchanged. The module needs only Zig's standard library. Fold step 2a (same day): `Contour` is now the named `Wire`, and every boolean carries names (`boolean.Source` and `combineTraced` are gone). Step 2b: `Outline` became `Region` (`wires`, `fill`). Step 2c: native arcs (`Segment.arc`, `curve.Arc`: an ellipse's arc kept whole, centre, conjugate semi-diameters, start angle and sweep, its ends exact); sketches and `Edge.arc` make one arc per arc drawn; the booleans cut arcs as arcs; SVG output still takes them as conics; the OCCT shim takes them whole (`OS_ARC`, built as OCCT circles and ellipses, read back so; 2026-12-08).
-2. **OCCT 8.0.1, as prebuilt static archives.** Named in Graven's `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`. These stay where they are while the OCCT rebuild for glibc 2.28 is in flight; they go with the library when it moves.
+2. **OCCT 8.0.1, as prebuilt static archives** (only the `zparades_occt` module and its test). Named in `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`.
 3. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
-4. ~~The OCCT test's second backend.~~ Since 2026-12-10 the exact backend is the library's own (`topo.exact`), so `occt/test.zig` needs nothing of Graven's.
+4. ~~The OCCT test's second backend.~~ Since 2026-12-10 the exact backend is the library's own (`topo.exact`), so `occt/test.zig` needs nothing of Graven's (its STEP-in-a-block check reads the STEP file it wrote, not one of Graven's examples).
 5. ~~Two small Graven-isms in the shim.~~ The shim is gone (2026-12-10); glTF's generator name is the caller's.
 
 Nothing else: no Graven document model, fonts, platform layer or GUI.
 
-## What in Graven uses it
+## History: the split from Graven (2026-12-10)
 
-| User | Uses |
-| --- | --- |
-| `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
-| everything using `zparades_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
-| `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
-| `bridge/occt/fab.zig` (graven-fab, the GUI's 3D views) | a part recorded as a block (`layout.fab.program`) run on `zparades_occt.Engine`; parts hold `solid.Shape`s |
-| `bridge/occt/view3d.zig` | `solid.mesh`, `solid.doc` (STEP, glTF, OBJ), `mesh.readStep`/`faces` for 3D references |
-| `bridge/occt/wasm_geom.zig` (geometry for Wasm extensions) | `topo.rpc` sessions on `zparades_occt.Engine` |
-| the GUI (`gen_objects.zig`, `view3d/`) | `zparades_occt.section`, `zparades_occt.project` |
+The owner, 2026-12-10: the library is **zparades** (Zig PARAmetric DESign): a Zig library for parameterized models of 2D and 3D geometry, driven by propagation and constraints (not the same thing as CadQuery or build123d, which build 3D geometry in Python). Done as planned below.
 
-## The split into its own repository (zparades)
-
-The owner, 2026-12-10: the library is **zparades** (Zig PARAmetric DESign): a Zig library for parameterized models of 2D and 3D geometry, driven by propagation and constraints (not the same thing as CadQuery or build123d, which build 3D geometry in Python). The owner creates the repository; nothing is pushed there until it is attached to the project's sessions.
-
-1. **In Graven first.** `lib/zparades` became `lib/zparades`; its modules `zparades` (was `zparades`), `zparades_constraint`, `zparades_sketch`, `zparades_occt` (was `zparades_occt`). Graven's code keeps its local names (`const topo = @import("zparades")`).
+1. **In Graven first.** `lib/topo` became `lib/zparades`; its modules `zparades` (was `graven_topo`), `zparades_constraint`, `zparades_sketch` (were `graven_constraint`, `graven_sketch`), `zparades_occt` (was `graven_occt`). Graven's code keeps its local names (`const topo = @import("zparades")`).
 2. **Graven-isms out.** Comments that speak of Graven; the generated bindings' symbol prefix `graven_occt_` becomes `zparades_occt_` (regenerated, `zig build occt-bind -Dbind`); the "What in Graven uses it" table moves to Graven's docs.
 3. **Its own build.** `build.zig` stands alone: its own `build.zig.zon` (`.name = .zparades`, the OCCT archives `occt_<arch>_<os>_<abi>` move there from Graven's), the same steps (`test`, `occt-test`, `occt-bind`), the options it takes now (`-Docct=<prefix>`). The OCCT scripts (`scripts/build-occt.sh`, `package-occt.sh`) and the `occt-prebuilt` workflow move with it; its releases publish the archives.
 4. **History kept.** The repository is made from Graven's history of the library's files, including where they lived before (`lib/zparades`, `lib/topo_exact`, `lib/constraint`, `lib/sketch`, the parts of `lib/geom` that moved), with `git filter-repo` (`--path` for each, `--path-rename` onto the new root). `git subtree split` would keep only the history under the final folder.
-5. **Graven takes it as a dependency.** Graven's `build.zig.zon` names zparades by commit (a GitHub archive URL, fetched by `scripts/zig-prefetch.py`, since Zig cannot fetch through the cloud proxy); `build.zig` gets the modules from `b.dependency("zparades", …)` and passes `-Docct` through. For work on both at once, the dependency is a local path (`.path = "../zparades"`), and a cloud session has both repositories attached.
+5. **Graven takes it as a dependency.** Graven's `build.zig.zon` names zparades by commit (`git+https://github.com/Mnemopyx/zparades#<commit>`, fetched in a cloud session by Graven's `scripts/zig-prefetch.py`, since Zig cannot fetch through the cloud proxy); `build.zig` gets the modules from `b.dependency("zparades", …)` and passes `-Docct` through; Graven's `build.zig.zon` names no OCCT. For work on both at once: `zig build --fork=../zparades` (Zig's own override of a dependency by a local folder), with both repositories in the session.
 6. **Licence.** LGPL-3.0-or-later, as Graven's `lib/` is today.
 
 What stays in Graven: `lib/geom` (snapping, spring chains, the stroke font, MSDF), `bridge/occt` (graven-fab, the 3D views, Wasm extensions' geometry), the document model and the apps.
