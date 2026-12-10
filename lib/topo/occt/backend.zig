@@ -262,3 +262,166 @@ pub fn sweep(a: Allocator, profile: Face, spine: Wire) topo.Error!*c.os_solid {
     if (c.os_solid_sweep(&pf[0], &sp, &out) != c.OS_OK) return error.Failed;
     return out.?;
 }
+
+/// The blocks' 3D engine (`topo.block.Solids`) over the shim: its solids
+/// are `c.os_solid`s (`shimSolid`), as Graven's 3D view and the Wasm
+/// extensions' results take them. `engine.zig` is the same over the direct
+/// bindings; this one stays while Graven's callers still hold `os_solid`s.
+pub const ShimSolids = struct {
+    gpa: Allocator,
+    /// Whether the last call failed in the shim (its message is then
+    /// `lastError`; otherwise that is stale).
+    failed: bool = false,
+
+    pub fn solids(e: *ShimSolids) topo.block.Solids {
+        return .{
+            .ctx = e,
+            .kernel = "OCCT 8.0.1 (shim)",
+            .extrude = extrude,
+            .cut = cut,
+            .sweep = sweepFn,
+            .volume = volume,
+            .release = release,
+            .why = why,
+            .fuse = fuse,
+            .common = common,
+            .translate = translate,
+            .roundIn = roundIn,
+            .section = sectionFn,
+            .cutFaces = cutFacesFn,
+        };
+    }
+
+    const Solid = topo.block.Solid;
+    const Plane3 = topo.block.Plane;
+
+    /// The engine behind `ctx`.
+    fn of(ctx: ?*anyopaque) *ShimSolids {
+        const e: *ShimSolids = @ptrCast(@alignCast(ctx.?));
+        return e;
+    }
+    fn fail(e: *ShimSolids) error{Failed} {
+        e.failed = true;
+        return error.Failed;
+    }
+    fn failWith(e: *ShimSolids, err: anyerror) anyerror {
+        if (err == error.Failed) e.failed = true;
+        return err;
+    }
+    fn wrap(s: *c.os_solid) Solid {
+        return .{ .ptr = s };
+    }
+    fn plane(p: Plane3) Plane {
+        return .{ .o = p.o, .x = p.x, .n = p.n };
+    }
+
+    fn extrude(ctx: ?*anyopaque, faces: []const Face, z0: f64, z1: f64) anyerror!Solid {
+        of(ctx).failed = false;
+        if (faces.len != 1) return error.Unsupported;
+        if (!(z1 > z0)) return error.Degenerate;
+        var arena = std.heap.ArenaAllocator.init(of(ctx).gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const f = faces[0];
+        const cs = try a.alloc(c.os_contour, 1 + f.holes.len);
+        for (cs, 0..) |*ct, i| {
+            const segs = try toSegs(a, if (i == 0) f.outer else f.holes[i - 1]);
+            ct.* = .{ .segs = segs.ptr, .count = segs.len };
+        }
+        var s: ?*c.os_solid = null;
+        if (c.os_solid_extrude_face(cs.ptr, cs.len, z0, z1, &s) != c.OS_OK) return of(ctx).fail();
+        return wrap(s.?);
+    }
+    fn sweepFn(ctx: ?*anyopaque, profile: []const Face, spine: Wire) anyerror!Solid {
+        of(ctx).failed = false;
+        if (profile.len != 1) return error.Unsupported;
+        var arena = std.heap.ArenaAllocator.init(of(ctx).gpa);
+        defer arena.deinit();
+        return wrap(sweep(arena.allocator(), profile[0], spine) catch |err| return of(ctx).failWith(err));
+    }
+    fn binary(e: *ShimSolids, x: Solid, y: Solid, comptime which: enum { fuse, cut, common }) anyerror!Solid {
+        const a = shimSolid(x);
+        const b = shimSolid(y);
+        var s: ?*c.os_solid = null;
+        const rc = switch (which) {
+            .fuse => c.os_solid_fuse(&[_]*const c.os_solid{ a, b }, 2, &s),
+            .cut => c.os_solid_cut(a, b, &s),
+            .common => c.os_solid_common(a, b, &s),
+        };
+        if (rc != c.OS_OK) return e.fail();
+        return wrap(s.?);
+    }
+    fn cut(ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid {
+        of(ctx).failed = false;
+        return binary(of(ctx), x, y, .cut);
+    }
+    fn fuse(ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid {
+        of(ctx).failed = false;
+        return binary(of(ctx), x, y, .fuse);
+    }
+    fn common(ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid {
+        of(ctx).failed = false;
+        return binary(of(ctx), x, y, .common);
+    }
+    fn translate(ctx: ?*anyopaque, x: Solid, d: [3]f64) anyerror!Solid {
+        of(ctx).failed = false;
+        var m: ?*c.os_solid = null;
+        if (c.os_solid_translate(shimSolid(x), d[0], d[1], d[2], &m) != c.OS_OK) return of(ctx).fail();
+        return wrap(m.?);
+    }
+    fn roundIn(ctx: ?*anyopaque, x: Solid, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool) anyerror!Solid {
+        of(ctx).failed = false;
+        const s = shimSolid(x);
+        var info: [*c]c.os_edge_info = null;
+        var n: usize = 0;
+        if (c.os_solid_edges(s, &info, &n) != c.OS_OK) return of(ctx).fail();
+        defer c.os_mem_free(info);
+        var picked: std.ArrayList(c_uint) = .empty;
+        defer picked.deinit(of(ctx).gpa);
+        const tol = 1e-6;
+        for (0..n) |i| {
+            const e = info[i];
+            if (e.degenerate != 0) continue;
+            var inside = true;
+            for ([_][3]f64{ e.a, e.b, e.mid }) |p| {
+                for (0..3) |k| inside = inside and p[k] >= lo[k] - tol and p[k] <= hi[k] + tol;
+            }
+            if (inside) try picked.append(of(ctx).gpa, @intCast(i));
+        }
+        if (picked.items.len == 0) return error.NoEdgesInBox;
+        var m: ?*c.os_solid = null;
+        const rc = if (chamfer)
+            c.os_solid_chamfer(s, picked.items.ptr, picked.items.len, size, &m)
+        else
+            c.os_solid_fillet(s, picked.items.ptr, picked.items.len, size, &m);
+        if (rc != c.OS_OK) return of(ctx).fail();
+        return wrap(m.?);
+    }
+    fn sectionFn(ctx: ?*anyopaque, a: Allocator, x: Solid, p: Plane3) anyerror![]const Face {
+        of(ctx).failed = false;
+        return section(a, shimSolid(x), plane(p)) catch |err| of(ctx).failWith(err);
+    }
+    fn cutFacesFn(ctx: ?*anyopaque, x: Solid, p: Plane3, faces: []const Face, d0: f64, d1: f64) anyerror!Solid {
+        of(ctx).failed = false;
+        var arena = std.heap.ArenaAllocator.init(of(ctx).gpa);
+        defer arena.deinit();
+        return wrap(cutFaces(arena.allocator(), shimSolid(x), plane(p), faces, d0, d1) catch |err| return of(ctx).failWith(err));
+    }
+    fn volume(ctx: ?*anyopaque, x: Solid) anyerror!f64 {
+        of(ctx).failed = false;
+        var v: f64 = 0;
+        if (c.os_solid_props(shimSolid(x), &v, null) != c.OS_OK) return of(ctx).fail();
+        return v;
+    }
+    fn release(_: ?*anyopaque, x: Solid) void {
+        c.os_solid_free(shimSolid(x));
+    }
+    fn why(ctx: ?*anyopaque) []const u8 {
+        return if (of(ctx).failed) lastError() else "";
+    }
+};
+
+/// The shim's solid behind a block's (`ShimSolids`).
+pub fn shimSolid(s: topo.block.Solid) *c.os_solid {
+    return @ptrCast(@alignCast(s.ptr));
+}

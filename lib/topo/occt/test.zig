@@ -753,4 +753,22 @@ fn blocks() !void {
     const rv = try eng.solids().volumeOf(try sess.solid(sh));
     std.debug.print("remote extrude through rpc: volume {d:.9} (300)\n", .{rv});
     if (@abs(rv - 300) > 1e-9) return error.VolumeMismatch;
+
+    // The same through the shim's engine (Wasm extensions' solids): a box
+    // with its top edges filleted, a refusal with the engine's reason, and
+    // one with the operation's own.
+    var shim: occt_topo.ShimSolids = .{ .gpa = gpa };
+    var ss: rpc.Session = .init(gpa, .{ .name = "wasm", .exposes = .full }, .full, .{ .solids = shim.solids() });
+    defer ss.deinit();
+    const sw = try ss.putWire(try topo.roundRect(a, 0, 0, 10, 10, 0, 500));
+    const sf = try ss.call("geom.face", &.{ .{ .handle = sw }, .{ .handles = &.{} } });
+    const sb = try ss.call("solids.extrude", &.{ .{ .handle = sf }, .{ .num = 0 }, .{ .word = "10 mm" } });
+    const top = try ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 1 } });
+    const tv = (try ss.callAny("solids.volume", &.{.{ .handle = top }})).num;
+    // Each top edge loses (1 - π/4) mm² along its 10 mm, the corners less.
+    std.debug.print("shim engine through rpc: top edges filleted, volume {d:.6} (box 1000)\n", .{tv});
+    if (!(tv < 1000 and tv > 1000 - 4 * 10 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
+    var mb: [200]u8 = undefined;
+    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
+    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 30 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
 }

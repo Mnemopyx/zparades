@@ -81,11 +81,38 @@ pub const Solids = struct {
     volume: *const fn (ctx: ?*anyopaque, s: Solid) anyerror!f64,
     release: *const fn (ctx: ?*anyopaque, s: Solid) void,
     why: *const fn (ctx: ?*anyopaque) []const u8,
+    // What an engine may lack (null: `error.Unsupported`).
+    /// `x` and `y` joined.
+    fuse: ?*const fn (ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid = null,
+    /// What `x` and `y` share.
+    common: ?*const fn (ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid = null,
+    /// A moved copy.
+    translate: ?*const fn (ctx: ?*anyopaque, s: Solid, d: [3]f64) anyerror!Solid = null,
+    /// A copy with every edge lying wholly in the box `lo`..`hi` rounded
+    /// to radius `size`, or bevelled `size` back (`chamfer`).
+    roundIn: ?*const fn (ctx: ?*anyopaque, s: Solid, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool) anyerror!Solid = null,
+    /// The exact section by a plane: faces in the plane's (u, v).
+    section: ?*const fn (ctx: ?*anyopaque, a: Allocator, s: Solid, plane: Plane) anyerror![]const Face = null,
+    /// Faces drawn on a plane swept along its normal from d0 to d1 and cut
+    /// out of the solid.
+    cutFaces: ?*const fn (ctx: ?*anyopaque, s: Solid, plane: Plane, faces: []const Face, d0: f64, d1: f64) anyerror!Solid = null,
 
     pub fn volumeOf(e: Solids, s: Solid) anyerror!f64 {
         return e.volume(e.ctx, s);
     }
 };
+
+/// A plane in space: its origin, its x direction and its normal (u along
+/// x, v along normal × x).
+pub const Plane = struct {
+    o: [3]f64,
+    x: [3]f64,
+    n: [3]f64,
+};
+
+/// A number unique within the caller's session (a path's key, which its
+/// edges' names carry): host-filled.
+pub const Key = struct { n: u64 };
 
 /// What a block runs with.
 pub const Context = struct {
@@ -460,6 +487,107 @@ pub const ops = struct {
     pub fn sweep(eng: Solids, profile: []const Face, spine: Wire) anyerror!Solid {
         return eng.sweep(eng.ctx, profile, spine);
     }
+
+    /// A rounded rectangle's wire about (cx, cy).
+    pub fn roundRect(a: Allocator, key: Key, cx: f64, cy: f64, w: f64, h: f64, r: f64) (root.Error || error{Degenerate})!Wire {
+        if (!(w > 0 and h > 0)) return error.Degenerate;
+        return root.roundRect(a, cx, cy, w, h, r, key.n);
+    }
+
+    /// A face of n points (x, y pairs), its edges named by index.
+    pub fn polygon(a: Allocator, pts: []const f64) (root.Error || error{Degenerate})![]const Face {
+        const n = pts.len / 2;
+        if (n < 3 or pts.len % 2 != 0) return error.Degenerate;
+        const es = try a.alloc(root.Edge, n);
+        for (es, 0..) |*e, i| {
+            const j = (i + 1) % n;
+            e.* = .line(.{ .x = pts[2 * i], .y = pts[2 * i + 1] }, .{ .x = pts[2 * j], .y = pts[2 * j + 1] }, .{ .key = i });
+        }
+        const fs = try a.alloc(Face, 1);
+        fs[0] = try Face.fromWire(a, try Wire.init(a, es));
+        return fs;
+    }
+
+    /// A path drawn step by step (the builder's), its edges named by step
+    /// under `key`.
+    pub fn pathNew(a: Allocator, key: Key) Allocator.Error!*builder.Builder {
+        const b = try a.create(builder.Builder);
+        b.* = .init(a, key.n << 16);
+        return b;
+    }
+    pub fn pathMove(p: *builder.Builder, x: f64, y: f64) void {
+        _ = p.moveTo(.at(x, y));
+    }
+    pub fn pathLine(p: *builder.Builder, x: f64, y: f64) void {
+        _ = p.lineTo(.at(x, y));
+    }
+    pub fn pathArcCentre(p: *builder.Builder, cx: f64, cy: f64, x: f64, y: f64, turn: builder.Turn) void {
+        _ = p.arcCentre(.at(cx, cy), .at(x, y), turn);
+    }
+    pub fn pathArcThrough(p: *builder.Builder, tx: f64, ty: f64, x: f64, y: f64) void {
+        _ = p.arcThrough(.at(tx, ty), .at(x, y));
+    }
+    pub fn pathTangentArc(p: *builder.Builder, x: f64, y: f64) void {
+        _ = p.tangentArcTo(.at(x, y));
+    }
+    pub fn pathCubic(p: *builder.Builder, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) void {
+        _ = p.cubicTo(.at(x1, y1), .at(x2, y2), .at(x, y));
+    }
+    pub fn pathClose(p: *builder.Builder) void {
+        _ = p.close();
+    }
+    /// The wire drawn (the path's first error, if a step met one).
+    pub fn pathWire(a: Allocator, p: *builder.Builder) anyerror!Wire {
+        return (try p.path()).wire(a, .none);
+    }
+
+    /// How many faces.
+    pub fn facesCount(faces: []const Face) f64 {
+        return @floatFromInt(faces.len);
+    }
+    /// Their area, mm².
+    pub fn area(faces: []const Face) f64 {
+        var t: f64 = 0;
+        for (faces) |f| t += @abs(f.area());
+        return t;
+    }
+
+    pub fn fuseSolids(eng: Solids, x: Solid, y: Solid) anyerror!Solid {
+        return (eng.fuse orelse return error.Unsupported)(eng.ctx, x, y);
+    }
+    pub fn commonSolids(eng: Solids, x: Solid, y: Solid) anyerror!Solid {
+        return (eng.common orelse return error.Unsupported)(eng.ctx, x, y);
+    }
+    pub fn translate(eng: Solids, s: Solid, dx: f64, dy: f64, dz: f64) anyerror!Solid {
+        return (eng.translate orelse return error.Unsupported)(eng.ctx, s, .{ dx, dy, dz });
+    }
+    pub fn filletIn(eng: Solids, s: Solid, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, r: f64) anyerror!Solid {
+        return roundBox(eng, s, .{ x0, y0, z0 }, .{ x1, y1, z1 }, r, false);
+    }
+    pub fn chamferIn(eng: Solids, s: Solid, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, d: f64) anyerror!Solid {
+        return roundBox(eng, s, .{ x0, y0, z0 }, .{ x1, y1, z1 }, d, true);
+    }
+    fn roundBox(eng: Solids, s: Solid, p: [3]f64, q: [3]f64, size: f64, chamfer: bool) anyerror!Solid {
+        if (!(size > 0)) return error.Degenerate;
+        const f = eng.roundIn orelse return error.Unsupported;
+        var lo: [3]f64 = undefined;
+        var hi: [3]f64 = undefined;
+        for (0..3) |k| {
+            lo[k] = @min(p[k], q[k]);
+            hi[k] = @max(p[k], q[k]);
+        }
+        return f(eng.ctx, s, lo, hi, size, chamfer);
+    }
+    pub fn section(eng: Solids, a: Allocator, s: Solid, plane: Plane) anyerror![]const Face {
+        return (eng.section orelse return error.Unsupported)(eng.ctx, a, s, plane);
+    }
+    pub fn cutFaces(eng: Solids, s: Solid, plane: Plane, faces: []const Face, d0: f64, d1: f64) anyerror!Solid {
+        if (!(d1 > d0)) return error.Degenerate;
+        return (eng.cutFaces orelse return error.Unsupported)(eng.ctx, s, plane, faces, d0, d1);
+    }
+    pub fn volume(eng: Solids, s: Solid) anyerror!f64 {
+        return eng.volume(eng.ctx, s);
+    }
 };
 
 /// API and protection domains (the owner, 2026-12-10): native functions
@@ -502,7 +630,7 @@ pub const Binding = struct {
 
 /// Whether a parameter of type `T` is filled by the host, never by a caller.
 pub fn hostFilled(comptime T: type) bool {
-    return T == Allocator or T == Backend or T == Solids;
+    return T == Allocator or T == Backend or T == Solids or T == Key;
 }
 
 /// Binds `ops.<native>` (checked at compile time: one `Param` per
@@ -590,6 +718,242 @@ pub const api = [_]Binding{
         .params = &.{
             .{ .name = "profile", .description = "The profile (one face)." },
             .{ .name = "spine", .description = "The spine wire." },
+        },
+    }),
+    bind("roundRect", .{
+        .name = "geom.round_rect",
+        .domain = .geometry_2d,
+        .title = "Rounded rectangle",
+        .description = "A rounded rectangle's wire about a centre.",
+        .params = &.{
+            .{ .name = "cx", .description = "Centre x.", .dimension = .length },
+            .{ .name = "cy", .description = "Centre y.", .dimension = .length },
+            .{ .name = "w", .description = "Width, above 0.", .dimension = .length },
+            .{ .name = "h", .description = "Height, above 0.", .dimension = .length },
+            .{ .name = "r", .description = "Corner radius.", .dimension = .length },
+        },
+    }),
+    bind("polygon", .{
+        .name = "geom.polygon",
+        .domain = .geometry_2d,
+        .title = "Polygon face",
+        .description = "The face of a closed polygon.",
+        .params = &.{
+            .{ .name = "points", .description = "Its corners as x, y pairs (mm), three or more." },
+        },
+    }),
+    bind("pathNew", .{
+        .name = "geom.path_new",
+        .domain = .geometry_2d,
+        .title = "New path",
+        .description = "A path to draw step by step; its wire comes from geom.path_wire.",
+        .params = &.{},
+    }),
+    bind("pathMove", .{
+        .name = "geom.path_move",
+        .domain = .geometry_2d,
+        .title = "Path: start",
+        .description = "Where the path starts.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "x", .description = "x.", .dimension = .length },
+            .{ .name = "y", .description = "y.", .dimension = .length },
+        },
+    }),
+    bind("pathLine", .{
+        .name = "geom.path_line",
+        .domain = .geometry_2d,
+        .title = "Path: line",
+        .description = "A line to a point.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "x", .description = "x.", .dimension = .length },
+            .{ .name = "y", .description = "y.", .dimension = .length },
+        },
+    }),
+    bind("pathArcCentre", .{
+        .name = "geom.path_arc_centre",
+        .domain = .geometry_2d,
+        .title = "Path: arc about a centre",
+        .description = "An arc about a centre to a point.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "cx", .description = "Centre x.", .dimension = .length },
+            .{ .name = "cy", .description = "Centre y.", .dimension = .length },
+            .{ .name = "x", .description = "End x.", .dimension = .length },
+            .{ .name = "y", .description = "End y.", .dimension = .length },
+            .{ .name = "turn", .description = "ccw or cw." },
+        },
+    }),
+    bind("pathArcThrough", .{
+        .name = "geom.path_arc_through",
+        .domain = .geometry_2d,
+        .title = "Path: arc through a point",
+        .description = "An arc through a point to another.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "tx", .description = "Through x.", .dimension = .length },
+            .{ .name = "ty", .description = "Through y.", .dimension = .length },
+            .{ .name = "x", .description = "End x.", .dimension = .length },
+            .{ .name = "y", .description = "End y.", .dimension = .length },
+        },
+    }),
+    bind("pathTangentArc", .{
+        .name = "geom.path_tangent_arc",
+        .domain = .geometry_2d,
+        .title = "Path: tangent arc",
+        .description = "An arc on from the last edge, tangent to it, to a point.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "x", .description = "End x.", .dimension = .length },
+            .{ .name = "y", .description = "End y.", .dimension = .length },
+        },
+    }),
+    bind("pathCubic", .{
+        .name = "geom.path_cubic",
+        .domain = .geometry_2d,
+        .title = "Path: cubic Bezier",
+        .description = "A cubic Bezier by its two control points to a point.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+            .{ .name = "x1", .description = "First control x.", .dimension = .length },
+            .{ .name = "y1", .description = "First control y.", .dimension = .length },
+            .{ .name = "x2", .description = "Second control x.", .dimension = .length },
+            .{ .name = "y2", .description = "Second control y.", .dimension = .length },
+            .{ .name = "x", .description = "End x.", .dimension = .length },
+            .{ .name = "y", .description = "End y.", .dimension = .length },
+        },
+    }),
+    bind("pathClose", .{
+        .name = "geom.path_close",
+        .domain = .geometry_2d,
+        .title = "Path: close",
+        .description = "A line back to the start.",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+        },
+    }),
+    bind("pathWire", .{
+        .name = "geom.path_wire",
+        .domain = .geometry_2d,
+        .title = "Path's wire",
+        .description = "The wire the path drew, its edges named by step (fails with the first step's error, if one met one).",
+        .params = &.{
+            .{ .name = "path", .description = "The path." },
+        },
+    }),
+    bind("facesCount", .{
+        .name = "geom.faces_count",
+        .domain = .geometry_2d,
+        .title = "Count faces",
+        .description = "How many faces.",
+        .params = &.{
+            .{ .name = "faces", .description = "The faces." },
+        },
+    }),
+    bind("area", .{
+        .name = "geom.area",
+        .domain = .geometry_2d,
+        .title = "Area",
+        .description = "The faces' area, mm2.",
+        .params = &.{
+            .{ .name = "faces", .description = "The faces." },
+        },
+    }),
+    bind("fuseSolids", .{
+        .name = "solids.fuse",
+        .domain = .solids,
+        .title = "Fuse solids",
+        .description = "Two solids joined.",
+        .params = &.{
+            .{ .name = "a", .description = "The first solid." },
+            .{ .name = "b", .description = "The second solid." },
+        },
+    }),
+    bind("commonSolids", .{
+        .name = "solids.common",
+        .domain = .solids,
+        .title = "Common of solids",
+        .description = "What two solids share.",
+        .params = &.{
+            .{ .name = "a", .description = "The first solid." },
+            .{ .name = "b", .description = "The second solid." },
+        },
+    }),
+    bind("translate", .{
+        .name = "solids.translate",
+        .domain = .solids,
+        .title = "Move a solid",
+        .description = "A moved copy of a solid.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "dx", .description = "Along x.", .dimension = .length },
+            .{ .name = "dy", .description = "Along y.", .dimension = .length },
+            .{ .name = "dz", .description = "Along z.", .dimension = .length },
+        },
+    }),
+    bind("filletIn", .{
+        .name = "solids.fillet_in",
+        .domain = .solids,
+        .title = "Fillet edges in a box",
+        .description = "A copy with every edge lying wholly in a box rounded (none there: fails).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "x0", .description = "Box corner x.", .dimension = .length },
+            .{ .name = "y0", .description = "Box corner y.", .dimension = .length },
+            .{ .name = "z0", .description = "Box corner z.", .dimension = .length },
+            .{ .name = "x1", .description = "Other corner x.", .dimension = .length },
+            .{ .name = "y1", .description = "Other corner y.", .dimension = .length },
+            .{ .name = "z1", .description = "Other corner z.", .dimension = .length },
+            .{ .name = "r", .description = "Radius, above 0.", .dimension = .length },
+        },
+    }),
+    bind("chamferIn", .{
+        .name = "solids.chamfer_in",
+        .domain = .solids,
+        .title = "Chamfer edges in a box",
+        .description = "A copy with every edge lying wholly in a box bevelled (none there: fails).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "x0", .description = "Box corner x.", .dimension = .length },
+            .{ .name = "y0", .description = "Box corner y.", .dimension = .length },
+            .{ .name = "z0", .description = "Box corner z.", .dimension = .length },
+            .{ .name = "x1", .description = "Other corner x.", .dimension = .length },
+            .{ .name = "y1", .description = "Other corner y.", .dimension = .length },
+            .{ .name = "z1", .description = "Other corner z.", .dimension = .length },
+            .{ .name = "d", .description = "Distance back, above 0.", .dimension = .length },
+        },
+    }),
+    bind("section", .{
+        .name = "solids.section",
+        .domain = .solids,
+        .title = "Section",
+        .description = "The exact section of a solid by a plane, as faces in the plane's u, v.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "plane", .description = "Origin, x direction and normal: 9 numbers." },
+        },
+    }),
+    bind("cutFaces", .{
+        .name = "solids.cut_faces",
+        .domain = .solids,
+        .title = "Cut faces into a solid",
+        .description = "Faces drawn on a plane, swept along its normal from d0 to d1, cut out of a solid.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "plane", .description = "Origin, x direction and normal: 9 numbers." },
+            .{ .name = "faces", .description = "The faces, in the plane's u, v." },
+            .{ .name = "d0", .description = "Start along the normal.", .dimension = .length },
+            .{ .name = "d1", .description = "End along the normal, beyond the start.", .dimension = .length },
+        },
+    }),
+    bind("volume", .{
+        .name = "solids.volume",
+        .domain = .solids,
+        .title = "Volume",
+        .description = "A solid's volume, mm3.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
         },
     }),
 };

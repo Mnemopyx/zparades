@@ -19,6 +19,7 @@ const std = @import("std");
 const root = @import("root.zig");
 const block = @import("block.zig");
 const units = @import("units.zig");
+const builder = @import("builder.zig");
 
 const Allocator = std.mem.Allocator;
 const Wire = root.Wire;
@@ -43,6 +44,8 @@ pub const Arg = union(enum) {
     handle: Handle,
     handles: []const Handle,
     num: f64,
+    /// Several numbers (a polygon's points, a plane's nine).
+    nums: []const f64,
     /// An enum's value by name (`"cut"` for a boolean's operation), or a
     /// number with its unit (`"3 mm"`, `"0.125in"`, `"90°"`: any unit STEP
     /// carries; a bare number is in base units, mm or degrees).
@@ -58,8 +61,10 @@ pub const Error = Allocator.Error || error{
     NotGranted,
     /// Wrong number or kind of arguments.
     BadArgs,
-    /// A handle released, never made, or of the wrong kind.
+    /// A handle released or never made.
     BadHandle,
+    /// A handle to a value of another kind (a wire where faces were wanted).
+    WrongKind,
     /// A solid function with no 3D engine.
     NoSolids,
     /// The function itself failed: `Session.why` says how.
@@ -70,6 +75,16 @@ const Value = union(enum) {
     wire: Wire,
     faces: []const Face,
     solid: Solid,
+    /// A path being drawn (the builder's), changed by the path_ calls.
+    path: *builder.Builder,
+};
+
+/// What a call gives back: a new handle, a number, or nothing (a call that
+/// changes the value a handle holds, as a path's steps do).
+pub const Result = union(enum) {
+    handle: Handle,
+    num: f64,
+    none,
 };
 
 const Slot = struct { gen: u32 = 0, value: ?Value = null };
@@ -84,6 +99,8 @@ pub const Session = struct {
     free: std.ArrayList(u32) = .empty,
     /// The last failure's error, for `Failed`.
     why: ?anyerror = null,
+    /// The last key given (`block.Key`).
+    keys: u64 = 0,
 
     /// A client's session on `interface`, granted `granted` (only what the
     /// interface exposes counts).
@@ -101,6 +118,7 @@ pub const Session = struct {
     fn drop(s: *Session, v: Value) void {
         switch (v) {
             .solid => |x| if (s.ctx.solids) |e| e.release(e.ctx, x),
+            .path => |b| b.deinit(),
             else => {},
         }
     }
@@ -112,6 +130,9 @@ pub const Session = struct {
         };
         const sl = &s.slots.items[i];
         sl.gen +%= 1;
+        // Never a generation whose low 16 bits are 0, so no 32-bit handle
+        // (`narrow`) is ever 0.
+        if (sl.gen & 0xffff == 0) sl.gen +%= 1;
         sl.value = v;
         return (@as(u64, sl.gen) << 32) | i;
     }
@@ -153,13 +174,70 @@ pub const Session = struct {
     pub fn solid(s: *const Session, h: Handle) Error!Solid {
         return switch (try s.lookup(h)) {
             .solid => |x| x,
-            else => error.BadHandle,
+            else => error.WrongKind,
         };
+    }
+
+    /// Takes a solid out of the table, no longer the client's (its handle
+    /// goes stale; the caller now owns the solid).
+    pub fn takeSolid(s: *Session, h: Handle) Error!Solid {
+        const x = try s.solid(h);
+        const i: u32 = @truncate(h);
+        s.slots.items[i].value = null;
+        try s.free.append(s.gpa, i);
+        return x;
+    }
+
+    /// How many values the client holds.
+    pub fn live(s: *const Session) usize {
+        var n: usize = 0;
+        for (s.slots.items) |sl| n += @intFromBool(sl.value != null);
+        return n;
+    }
+
+    /// A handle in 32 bits, for clients with 32-bit handles (Wasm): the
+    /// index in the low 16 bits, the generation's low 16 in the high; null
+    /// past 65536 slots.
+    pub fn narrow(h: Handle) ?u32 {
+        const i: u32 = @truncate(h);
+        if (i >= 1 << 16) return null;
+        return i | (@as(u32, @truncate(h >> 32)) << 16);
+    }
+
+    /// The handle a 32-bit one stands for (one that matches no live value's
+    /// generation is refused when used).
+    pub fn widen(s: *const Session, h: u32) Handle {
+        const i = h & 0xffff;
+        const g: u32 = h >> 16;
+        const full: u32 = if (i < s.slots.items.len) s.slots.items[i].gen else 0;
+        // A generation whose low 16 bits differ never matches.
+        const gen = if (full & 0xffff == g) full else full +% 1;
+        return (@as(u64, gen) << 32) | i;
+    }
+
+    /// Why the last call failed, as text: its error, and the engine's own
+    /// words when a 3D call failed.
+    pub fn message(s: *const Session, buf: []u8) []const u8 {
+        const e = s.why orelse return "";
+        const extra = if (s.ctx.solids) |x| x.why(x.ctx) else "";
+        if (e == error.Failed and extra.len > 0) return extra;
+        return (if (extra.len > 0)
+            std.fmt.bufPrint(buf, "{s} ({s})", .{ @errorName(e), extra })
+        else
+            std.fmt.bufPrint(buf, "{s}", .{@errorName(e)})) catch @errorName(e);
     }
 
     /// Calls the function `name` offered in `block.api` with `args`,
     /// checking its domain first; its result becomes a new handle.
     pub fn call(s: *Session, name: []const u8, args: []const Arg) Error!Handle {
+        return switch (try s.callAny(name, args)) {
+            .handle => |h| h,
+            else => error.BadArgs,
+        };
+    }
+
+    /// `call` for any function: its result a handle, a number or nothing.
+    pub fn callAny(s: *Session, name: []const u8, args: []const Arg) Error!Result {
         inline for (block.api) |e| {
             if (std.mem.eql(u8, e.name, name)) {
                 if (!s.interface.exposes.contains(e.domain)) return error.NotExposed;
@@ -174,7 +252,7 @@ pub const Session = struct {
     /// `tools/call`'s `arguments`): handles as their text (`handleText`),
     /// lists of them as arrays, numbers as numbers or strings with a unit,
     /// enum values as strings.
-    pub fn callJson(s: *Session, name: []const u8, args: std.json.Value) Error!Handle {
+    pub fn callJson(s: *Session, name: []const u8, args: std.json.Value) Error!Result {
         const obj = switch (args) {
             .object => |o| o,
             else => return error.BadArgs,
@@ -187,7 +265,7 @@ pub const Session = struct {
                     list[i] = try s.argOfJson(v);
                 }
                 if (obj.count() != e.params.len) return error.BadArgs;
-                return s.call(name, &list);
+                return s.callAny(name, &list);
             }
         }
         return error.UnknownFunction;
@@ -198,7 +276,15 @@ pub const Session = struct {
             .integer => |n| .{ .num = @floatFromInt(n) },
             .float => |x| .{ .num = x },
             .string => |t| if (parseHandle(t)) |h| .{ .handle = h } else .{ .word = t },
-            .array => |arr| blk: {
+            .array => |arr| if (arr.items.len > 0 and arr.items[0] != .string) blk: {
+                const ns = try s.arena.allocator().alloc(f64, arr.items.len);
+                for (arr.items, ns) |item, *n| n.* = switch (item) {
+                    .integer => |k| @floatFromInt(k),
+                    .float => |x| x,
+                    else => return error.BadArgs,
+                };
+                break :blk .{ .nums = ns };
+            } else blk: {
                 const hs = try s.arena.allocator().alloc(Handle, arr.items.len);
                 for (arr.items, hs) |item, *h| h.* = switch (item) {
                     .string => |t| parseHandle(t) orelse return error.BadArgs,
@@ -213,7 +299,7 @@ pub const Session = struct {
     /// The generated wrapper: each parameter filled from the session (an
     /// allocator, the backend, the 3D engine) or from the next argument by
     /// its type; the result stored as a handle.
-    fn invoke(s: *Session, comptime e: block.Binding, args: []const Arg) Error!Handle {
+    fn invoke(s: *Session, comptime e: block.Binding, args: []const Arg) Error!Result {
         const f = e.func.f_;
         const F = @TypeOf(f);
         const params = @typeInfo(F).@"fn".param_types;
@@ -227,6 +313,10 @@ pub const Session = struct {
                     Allocator => s.arena.allocator(),
                     root.Backend => s.ctx.backend,
                     Solids => s.ctx.solids orelse return error.NoSolids,
+                    block.Key => blk: {
+                        s.keys += 1;
+                        break :blk .{ .n = s.keys };
+                    },
                     else => unreachable,
                 };
             } else {
@@ -234,17 +324,23 @@ pub const Session = struct {
                 next += 1;
             }
         }
-        const out = @call(.auto, f, tuple) catch |err| {
+        const R = @typeInfo(F).@"fn".return_type.?;
+        const out = if (@typeInfo(R) == .error_union) @call(.auto, f, tuple) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             s.why = err;
             return error.Failed;
+        } else @call(.auto, f, tuple);
+        return switch (@TypeOf(out)) {
+            void => .none,
+            f64 => .{ .num = out },
+            else => .{ .handle = try s.put(switch (@TypeOf(out)) {
+                Wire => .{ .wire = out },
+                []const Face => .{ .faces = out },
+                Solid => .{ .solid = out },
+                *builder.Builder => .{ .path = out },
+                else => @compileError("no handle for " ++ @typeName(@TypeOf(out))),
+            }) },
         };
-        return s.put(switch (@TypeOf(out)) {
-            Wire => .{ .wire = out },
-            []const Face => .{ .faces = out },
-            Solid => .{ .solid = out },
-            else => @compileError("no handle for " ++ @typeName(@TypeOf(out))),
-        });
     }
 
     fn from(s: *Session, comptime T: type, comptime dim: ?units.Dimension, arg: Arg) Error!T {
@@ -260,18 +356,31 @@ pub const Session = struct {
                 },
                 else => error.BadArgs,
             },
-            Wire, []const Face, Solid => {
+            Wire, []const Face, Solid, *builder.Builder => {
                 const h = switch (arg) {
                     .handle => |h| h,
                     else => return error.BadArgs,
                 };
                 const v = try s.lookup(h);
                 return switch (T) {
-                    Wire => if (v == .wire) v.wire else error.BadHandle,
-                    []const Face => if (v == .faces) v.faces else error.BadHandle,
-                    Solid => if (v == .solid) v.solid else error.BadHandle,
+                    Wire => if (v == .wire) v.wire else error.WrongKind,
+                    []const Face => if (v == .faces) v.faces else error.WrongKind,
+                    Solid => if (v == .solid) v.solid else error.WrongKind,
+                    *builder.Builder => if (v == .path) v.path else error.WrongKind,
                     else => unreachable,
                 };
+            },
+            []const f64 => return switch (arg) {
+                .nums => |ns| ns,
+                else => error.BadArgs,
+            },
+            block.Plane => {
+                const ns = switch (arg) {
+                    .nums => |ns| ns,
+                    else => return error.BadArgs,
+                };
+                if (ns.len != 9) return error.BadArgs;
+                return .{ .o = ns[0..3].*, .x = ns[3..6].*, .n = ns[6..9].* };
             },
             []const Wire => {
                 const hs = switch (arg) {
@@ -281,7 +390,7 @@ pub const Session = struct {
                 const ws = try s.arena.allocator().alloc(Wire, hs.len);
                 for (hs, ws) |h, *w| w.* = switch (try s.lookup(h)) {
                     .wire => |x| x,
-                    else => return error.BadHandle,
+                    else => return error.WrongKind,
                 };
                 return ws;
             },
@@ -357,7 +466,9 @@ fn writeTool(comptime e: block.Binding, w: *std.Io.Writer) std.Io.Writer.Error!v
 fn writeSchema(comptime T: type, comptime dim: ?units.Dimension, w: *std.Io.Writer) std.Io.Writer.Error!void {
     const handle = "\"type\":\"string\",\"pattern\":\"^h[0-9a-f]{16}$\"";
     switch (T) {
-        Wire, []const Face, Solid => try w.writeAll(handle),
+        Wire, []const Face, Solid, *builder.Builder => try w.writeAll(handle),
+        []const f64 => try w.writeAll("\"type\":\"array\",\"items\":{\"type\":\"number\"}"),
+        block.Plane => try w.writeAll("\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":9,\"maxItems\":9"),
         []const Wire => try w.writeAll("\"type\":\"array\",\"items\":{" ++ handle ++ "}"),
         f64 => try w.writeAll(if (dim == null)
             "\"type\":\"number\""
@@ -436,14 +547,14 @@ test "rpc: arguments by name as JSON, lengths with units; tool definitions for w
     var hb: [17]u8 = undefined;
     const text = try std.fmt.allocPrint(a, "{{\"outer\":\"{s}\",\"holes\":[]}}", .{handleText(&hb, big)});
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, text, .{});
-    const f = try s.callJson("geom.face", parsed);
+    const f = (try s.callJson("geom.face", parsed)).handle;
     try testing.expectApproxEqAbs(100, (try s.faces(f))[0].area(), 1e-9);
 
-    // Tools: only geometry_2d's two, with their schemas.
+    // Tools: only geometry_2d's, with their schemas.
     var out: std.Io.Writer.Allocating = .init(a);
     try writeTools(&s, &out.writer);
     const tools = try std.json.parseFromSliceLeaky(std.json.Value, a, out.written(), .{});
-    try testing.expectEqual(2, tools.array.items.len);
+    try testing.expectEqual(15, tools.array.items.len);
     try testing.expectEqualStrings("geom.boolean", tools.array.items[1].object.get("name").?.string);
     const op = tools.array.items[1].object.get("inputSchema").?.object.get("properties").?.object.get("op").?;
     try testing.expectEqual(3, op.object.get("enum").?.array.items.len);
@@ -452,4 +563,33 @@ test "rpc: arguments by name as JSON, lengths with units; tool definitions for w
     var t: Session = .init(testing.allocator, .{ .name = "x", .exposes = .full }, .full, .{});
     defer t.deinit();
     try testing.expectError(error.NoSolids, t.call("solids.extrude", &.{ .{ .handle = 0 }, .{ .num = 0 }, .{ .word = "1in" } }));
+}
+
+test "rpc: a path drawn step by step, its wire a face; a polygon; numbers back; 32-bit handles" {
+    var s: Session = .init(testing.allocator, .{ .name = "t", .exposes = .full }, .initOne(.geometry_2d), .{});
+    defer s.deinit();
+    const p = try s.call("geom.path_new", &.{});
+    for ([_]struct { []const u8, []const Arg }{
+        .{ "geom.path_move", &.{ .{ .handle = p }, .{ .num = 0 }, .{ .num = 0 } } },
+        .{ "geom.path_line", &.{ .{ .handle = p }, .{ .num = 10 }, .{ .num = 0 } } },
+        .{ "geom.path_line", &.{ .{ .handle = p }, .{ .num = 10 }, .{ .num = 10 } } },
+        .{ "geom.path_arc_centre", &.{ .{ .handle = p }, .{ .num = 5 }, .{ .num = 10 }, .{ .num = 0 }, .{ .num = 10 }, .{ .word = "ccw" } } },
+        .{ "geom.path_close", &.{.{ .handle = p }} },
+    }) |c| try testing.expectEqual(Result.none, try s.callAny(c[0], c[1]));
+    const w = try s.call("geom.path_wire", &.{.{ .handle = p }});
+    const f = try s.call("geom.face", &.{ .{ .handle = w }, .{ .handles = &.{} } });
+    const area = try s.callAny("geom.area", &.{.{ .handle = f }});
+    try testing.expectApproxEqAbs(100 + 12.5 * std.math.pi, area.num, 1e-9);
+    try testing.expectError(error.WrongKind, s.callAny("geom.area", &.{.{ .handle = p }}));
+
+    const tri = try s.call("geom.polygon", &.{.{ .nums = &.{ 0, 0, 4, 0, 4, 3 } }});
+    try testing.expectApproxEqAbs(6, (try s.callAny("geom.area", &.{.{ .handle = tri }})).num, 1e-12);
+    try testing.expectEqual(1, (try s.callAny("geom.faces_count", &.{.{ .handle = tri }})).num);
+    try testing.expectError(error.NotGranted, s.callAny("solids.volume", &.{.{ .handle = tri }}));
+
+    const n = Session.narrow(tri).?;
+    try testing.expectEqual(tri, s.widen(n));
+    try s.release(tri);
+    try testing.expectError(error.BadHandle, s.callAny("geom.area", &.{.{ .handle = s.widen(n) }}));
+    try testing.expectEqual(3, s.live());
 }
