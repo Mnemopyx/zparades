@@ -735,6 +735,61 @@ fn blocks() !void {
     std.debug.print("block on OCCT ({s}): plate less hole, extruded, pocketed: volume {d:.9} (exact {d:.9}), {d} ops\n", .{ b.kernel(), v, want, b.program().len });
     if (@abs(v - want) > 1e-6) return error.VolumeMismatch;
 
+    // Faces by the operation and role that made them, through a cut and a
+    // rounding: a plate 20 x 10 x 2 (sides keyed 100..103), a boss 6 x 4
+    // cut 1 deep into its top (sides 200..203), then every edge of the
+    // plate's top rounded by name (its outline and the recess's rim).
+    {
+        var nb: topo.Block = .init(gpa, .{ .solids = eng.solids() });
+        defer nb.deinit();
+        const plate_s = nb.extrude(nb.face(nb.wire(try topo.roundRect(a, 10, 5, 20, 10, 0, 100)), &.{}), .of(0), .of(2));
+        const boss = nb.extrude(nb.face(nb.wire(try topo.roundRect(a, 10, 5, 6, 4, 0, 200)), &.{}), .of(1), .of(3));
+        const recessed = nb.cutSolid(plate_s, boss);
+        const rounded_s = nb.at(@src()).roundFaces(recessed, &.{.{ .op = plate_s.id, .role = .top }}, .of(0.5), false);
+        nb.end() catch |e| {
+            std.debug.print("names block: {f}\n", .{nb.failure().?});
+            return e;
+        };
+        const Count = struct {
+            fn of(ns: []const ?topo.block.FaceName, op: topo.block.OpId) [4]usize {
+                var c: [4]usize = .{ 0, 0, 0, 0 }; // bottom, top, sides, unnamed
+                for (ns) |n| {
+                    const x = n orelse {
+                        c[3] += 1;
+                        continue;
+                    };
+                    if (x.op != op) continue;
+                    switch (x.role) {
+                        .bottom => c[0] += 1,
+                        .top => c[1] += 1,
+                        .side => c[2] += 1,
+                        .file_face => {},
+                    }
+                }
+                return c;
+            }
+        };
+        const cn = try nb.faceNames(a, recessed);
+        const cp = Count.of(cn, plate_s.id);
+        const cb = Count.of(cn, boss.id);
+        std.debug.print("names after the cut: {d} faces; plate bottom {d}, top {d}, sides {d}; boss sides {d}, bottom {d}; unnamed {d}\n", .{ cn.len, cp[0], cp[1], cp[2], cb[2], cb[0], cp[3] });
+        if (cn.len != 11 or cp[0] != 1 or cp[1] != 1 or cp[2] != 4 or cb[2] != 4 or cb[0] != 1 or cp[3] != 0) return error.FaceNames;
+        const rn = try nb.faceNames(a, rounded_s);
+        const rp = Count.of(rn, plate_s.id);
+        const rb = Count.of(rn, boss.id);
+        const rv = try eng.solids().volumeOf(nb.get(rounded_s));
+        const base = 400 - 24;
+        std.debug.print("names after rounding the plate's top: {d} faces; plate bottom {d}, top {d}, sides {d}; boss sides {d}; new (unnamed) {d}; volume {d:.6} (unrounded {d})\n", .{ rn.len, rp[0], rp[1], rp[2], rb[2], rp[3], rv, base });
+        if (rp[1] != 1 or rp[2] != 4 or rb[2] != 4 or rp[3] != 8) return error.FaceNames;
+        if (!(rv < base and rv > base - (60 + 20) * 0.25)) return error.VolumeMismatch;
+        // A reference to a face the solid lacks.
+        var nb2: topo.Block = .init(gpa, .{ .solids = eng.solids() });
+        defer nb2.deinit();
+        const p2 = nb2.extrude(nb2.face(nb2.wire(try topo.roundRect(a, 0, 0, 4, 4, 0, 300)), &.{}), .of(0), .of(1));
+        _ = nb2.roundFaces(p2, &.{.{ .op = p2.id, .role = .{ .side = 999 } }}, .of(0.2), false);
+        if (nb2.end()) |_| return error.ExpectedFailure else |_| std.debug.print("names: {f}\n", .{nb2.failure().?});
+    }
+
     var bad: topo.Block = .init(gpa, .{ .solids = eng.solids() });
     defer bad.deinit();
     const f = bad.face(bad.wire(try topo.roundRect(a, 0, 0, 4, 4, 0, 300)), &.{});

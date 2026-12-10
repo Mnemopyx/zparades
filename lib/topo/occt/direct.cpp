@@ -1473,6 +1473,11 @@ extern "C" int graven_occt_check_slots(void) {
     if (graven_occt_slot(static_cast<bool (BRepBuilderAPI_Command::*)() const>(&BRepBuilderAPI_Command::IsDone)) != 2) bad++;
     if (graven_occt_slot(static_cast<const TopoDS_Shape & (BRepBuilderAPI_MakeShape::*)()>(&BRepBuilderAPI_MakeShape::Shape)) != 4) bad++;
     if (graven_occt_slot(static_cast<void (BRepBuilderAPI_MakeShape::*)(const Message_ProgressRange &)>(&BRepBuilderAPI_MakeShape::Build)) != 3) bad++;
+    if (graven_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Generated)) != 5) bad++;
+    if (graven_occt_slot(static_cast<const NCollection_List<TopoDS_Shape> & (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::Modified)) != 6) bad++;
+    if (graven_occt_slot(static_cast<bool (BRepBuilderAPI_MakeShape::*)(const TopoDS_Shape &)>(&BRepBuilderAPI_MakeShape::IsDeleted)) != 7) bad++;
+    if (graven_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::FirstShape)) != 8) bad++;
+    if (graven_occt_slot(static_cast<TopoDS_Shape (BRepPrimAPI_MakeSweep::*)()>(&BRepPrimAPI_MakeSweep::LastShape)) != 9) bad++;
     if (graven_occt_slot(static_cast<void (BRepOffsetAPI_MakePipeShell::*)(const Message_ProgressRange &)>(&BRepOffsetAPI_MakePipeShell::Build)) != 3) bad++;
     if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::FirstParameter)) != 5) bad++;
     if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::LastParameter)) != 6) bad++;

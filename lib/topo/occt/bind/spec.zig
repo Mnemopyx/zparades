@@ -252,6 +252,9 @@ pub const classes = [_]Class{
     .{ .cpp = "BRepBuilderAPI_MakeShape", .kind = .object, .methods = &.{
         .{ .name = "Shape", .sig = "const TopoDS_Shape &()" },
         .{ .name = "Build", .sig = "void (const Message_ProgressRange &)" },
+        .{ .name = "Generated", .sig = "const NCollection_List<TopoDS_Shape> &(const TopoDS_Shape &)" },
+        .{ .name = "Modified", .sig = "const NCollection_List<TopoDS_Shape> &(const TopoDS_Shape &)" },
+        .{ .name = "IsDeleted", .sig = "bool (const TopoDS_Shape &)" },
     } },
     .{ .cpp = "BRepBuilderAPI_MakeEdge", .kind = .object, .methods = &.{
         .{ .name = "BRepBuilderAPI_MakeEdge", .sig = "void (const gp_Pnt &, const gp_Pnt &)" },
@@ -277,7 +280,10 @@ pub const classes = [_]Class{
         .{ .name = "Perform", .sig = "bool (const Message_ProgressRange &)" },
         .{ .name = "Face", .sig = "TopoDS_Face () const" },
     } },
-    .{ .cpp = "BRepPrimAPI_MakeSweep", .kind = .object },
+    .{ .cpp = "BRepPrimAPI_MakeSweep", .kind = .object, .methods = &.{
+        .{ .name = "FirstShape", .sig = "TopoDS_Shape ()" },
+        .{ .name = "LastShape", .sig = "TopoDS_Shape ()" },
+    } },
     .{ .cpp = "BRepPrimAPI_MakePrism", .kind = .object, .methods = &.{
         .{ .name = "BRepPrimAPI_MakePrism", .sig = "void (const TopoDS_Shape &, const gp_Vec &, const bool, const bool)" },
     } },

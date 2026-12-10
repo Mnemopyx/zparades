@@ -1546,6 +1546,18 @@ pub const BRepBuilderAPI_MakeShape = extern struct {
         const f = rt.virtualFn(*const fn (*BRepBuilderAPI_MakeShape, *const Message_ProgressRange) callconv(.c) void, self, 3);
         try rt.guard(void, f, .{ self, a0 });
     }
+    pub fn Generated(self: *BRepBuilderAPI_MakeShape, a0: *const TopoDS_Shape) Error!*const ListOfShape {
+        const f = rt.virtualFn(*const fn (*BRepBuilderAPI_MakeShape, *const TopoDS_Shape) callconv(.c) *const ListOfShape, self, 5);
+        return try rt.guard(*const ListOfShape, f, .{ self, a0 });
+    }
+    pub fn Modified(self: *BRepBuilderAPI_MakeShape, a0: *const TopoDS_Shape) Error!*const ListOfShape {
+        const f = rt.virtualFn(*const fn (*BRepBuilderAPI_MakeShape, *const TopoDS_Shape) callconv(.c) *const ListOfShape, self, 6);
+        return try rt.guard(*const ListOfShape, f, .{ self, a0 });
+    }
+    pub fn IsDeleted(self: *BRepBuilderAPI_MakeShape, a0: *const TopoDS_Shape) Error!bool {
+        const f = rt.virtualFn(*const fn (*BRepBuilderAPI_MakeShape, *const TopoDS_Shape) callconv(.c) bool, self, 7);
+        return try rt.guard(bool, f, .{ self, a0 });
+    }
 };
 
 /// `BRepBuilderAPI_MakeEdge` (object, 296 bytes)
@@ -1707,6 +1719,18 @@ pub const BRepPrimAPI_MakeSweep = extern struct {
     }
     pub fn asConst(self: *const BRepPrimAPI_MakeSweep, comptime B: type) *const B {
         return rt.upcastConst(B, self);
+    }
+    pub fn FirstShape(self: *BRepPrimAPI_MakeSweep) Error!TopoDS_Shape {
+        var out: TopoDS_Shape = undefined;
+        const f = rt.virtualFn(*const fn (*TopoDS_Shape, *BRepPrimAPI_MakeSweep) callconv(.c) void, self, 8);
+        try rt.guard(void, f, .{ &out, self });
+        return out;
+    }
+    pub fn LastShape(self: *BRepPrimAPI_MakeSweep) Error!TopoDS_Shape {
+        var out: TopoDS_Shape = undefined;
+        const f = rt.virtualFn(*const fn (*TopoDS_Shape, *BRepPrimAPI_MakeSweep) callconv(.c) void, self, 9);
+        try rt.guard(void, f, .{ &out, self });
+        return out;
     }
 };
 

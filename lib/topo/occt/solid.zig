@@ -110,7 +110,7 @@ pub const Frame = struct {
         return .{ .o = .{ 0, 0, h } };
     }
 
-    fn at(f: Frame, p: Point) d.gp_Pnt {
+    pub fn at(f: Frame, p: Point) d.gp_Pnt {
         return pnt(f.o[0] + p.x * f.x[0] + p.y * f.y[0], f.o[1] + p.x * f.x[1] + p.y * f.y[1], f.o[2] + p.x * f.x[2] + p.y * f.y[2]);
     }
 
@@ -142,10 +142,23 @@ pub const Progress = struct {
     }
 };
 
-/// The shape a builder made, copied out (the builder can then go).
+/// Faces named by the operation that made them, carried through every
+/// builder below while set (`names.zig`; the blocks' engine sets it).
+pub const names = @import("names.zig");
+pub threadlocal var tracker: ?*names.Tracker = null;
+
+/// What the next extrusion or sweep (`prism`, `revolve`) names: its base
+/// face's edges drawn from these runs in this frame, its caps or not.
+const Pending = struct { f: Frame, runs: []const []const Segment, bottom: bool, top: bool };
+threadlocal var pending: ?Pending = null;
+
+/// The shape a builder made, copied out (the builder can then go); the
+/// tracker's names moved through it.
 pub fn madeBy(builder: anytype, what: []const u8) Error!Shape {
     if (!try builder.as(d.BRepBuilderAPI_Command).IsDone()) return notDone(what);
-    return .{ .s = (try builder.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+    const out: Shape = .{ .s = (try builder.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+    if (tracker) |t| t.step(builder.as(d.BRepBuilderAPI_MakeShape));
+    return out;
 }
 
 /// A shape known to be an edge, face or wire seen as one (TopoDS::Edge and
@@ -455,6 +468,7 @@ pub fn extrude(wires: []const []const Segment, z0: f64, z1: f64) Error!Shape {
     try mk.init(base.asConst(d.TopoDS_Shape), &v, false, true);
     defer mk.deinit();
     if (!try mk.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
+    if (tracker) |t| t.made(mk.as(d.BRepPrimAPI_MakeSweep), base.asConst(d.TopoDS_Shape), Frame.atZ(z0), wires, true, true);
     return .{ .s = (try mk.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
@@ -481,9 +495,11 @@ pub fn extrudeFace(wires: []const []const Segment, z0: f64, z1: f64) Error!Shape
     if (!try mf.asConst(d.BRepBuilderAPI_Command).IsDone()) return notDone("face");
     const v: d.gp_Vec = .{ .coord = .{ .x = 0, .y = 0, .z = z1 - z0 } };
     var mk: d.BRepPrimAPI_MakePrism = undefined;
-    try mk.init((try mf.Face()).asConst(d.TopoDS_Shape), &v, false, true);
+    const base = (try mf.Face()).asConst(d.TopoDS_Shape);
+    try mk.init(base, &v, false, true);
     defer mk.deinit();
     if (!try mk.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
+    if (tracker) |t| t.made(mk.as(d.BRepPrimAPI_MakeSweep), base, f, wires, true, true);
     return .{ .s = (try mk.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
@@ -495,8 +511,7 @@ pub fn cut(a: *const Shape, b: *const Shape) Error!Shape {
     var op: d.BRepAlgoAPI_Cut = undefined;
     try op.init(&a.s, &b.s, &pr.r);
     defer op.deinit();
-    if (!try op.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("cut");
-    return .{ .s = (try op.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+    return madeBy(&op, "cut");
 }
 
 /// The overlap of a and b.
@@ -572,7 +587,11 @@ pub fn unify(s: *const Shape, unify_edges: bool, unify_faces: bool) Error!Shape 
     try u.init(&s.s, unify_edges, unify_faces, false);
     defer u.deinit();
     try u.Build();
-    return .{ .s = (try u.Shape()).clone() };
+    const out: Shape = .{ .s = (try u.Shape()).clone() };
+    if (tracker) |t| if (u.History()) |h| {
+        if (!h.isNull()) t.stepHistory(h.get());
+    } else |_| {};
+    return out;
 }
 
 pub fn vec(v: [3]f64) d.gp_Vec {
@@ -584,7 +603,9 @@ pub fn prism(base: *const d.TopoDS_Shape, v: [3]f64) Error!Shape {
     var op: d.BRepPrimAPI_MakePrism = undefined;
     try op.init(base, &vec(v), false, true);
     defer op.deinit();
-    return madeBy(&op, "extrusion");
+    const out = try madeBy(&op, "extrusion");
+    if (tracker) |t| if (pending) |p| t.made(op.as(d.BRepPrimAPI_MakeSweep), base, p.f, p.runs, p.bottom, p.top);
+    return out;
 }
 
 /// The face of `wires` in `f` as given: `wires[0]` its outer boundary,
@@ -700,7 +721,7 @@ fn p3(p: d.gp_Pnt) [3]f64 {
     return .{ p.coord.x, p.coord.y, p.coord.z };
 }
 
-fn edgeInfo(e: *const d.TopoDS_Edge) Error!EdgeInfo {
+pub fn edgeInfo(e: *const d.TopoDS_Edge) Error!EdgeInfo {
     if (try d.BRep_Tool.Degenerated(e)) return .{ .degenerate = true };
     var cv: d.BRepAdaptor_Curve = undefined;
     try cv.init(e);
@@ -756,6 +777,38 @@ fn roundEdges(s: *const Shape, es: []const *const d.TopoDS_Edge, size: f64, cham
     for (es) |e| try mk.Add(size, e);
     try mk.as(d.BRepBuilderAPI_MakeShape).Build(&pr.r);
     return madeBy(&mk, "fillet (too large a radius for the faces beside it?)");
+}
+
+/// Every edge of these faces of s rounded (`round`), each once; seams and
+/// degenerate edges left out.
+pub fn roundFaces(s: *const Shape, faces: []const *const d.TopoDS_Shape, size: f64, chamfer: bool) Error!Shape {
+    const A = std.heap.page_allocator;
+    // Edges held by s's own map: an explorer's current edge does not outlive
+    // its step.
+    var em: ShapeMap = undefined;
+    try em.of(&s.s, .EDGE);
+    defer em.deinit();
+    const seen = A.alloc(bool, em.count() + 1) catch return error.OutOfMemory;
+    defer A.free(seen);
+    @memset(seen, false);
+    var picked: std.ArrayList(*const d.TopoDS_Edge) = .empty;
+    defer picked.deinit(A);
+    for (faces) |fc| {
+        var x: Explorer = undefined;
+        try x.init(fc, .EDGE);
+        defer x.deinit();
+        var st = false;
+        while (try x.next(&st)) |e| {
+            const ed = asEdge(e);
+            if (try d.BRep_Tool.Degenerated(ed) or try d.BRep_Tool.IsClosed(ed, asFace(fc))) continue;
+            const i = try em.index(e);
+            if (i == 0 or seen[i]) continue;
+            seen[i] = true;
+            picked.append(A, asEdge(try em.get(i))) catch return error.OutOfMemory;
+        }
+    }
+    if (picked.items.len == 0) return error.Degenerate;
+    return roundEdges(s, picked.items, size, chamfer);
 }
 
 /// Every edge wholly inside the box lo..hi rounded (`round`); none there:
@@ -899,7 +952,9 @@ pub fn sweep(profile: []const []const Segment, spine: []const Segment) Error!Sha
         for (pieces.items) |*p| p.deinit();
         pieces.deinit(A);
     }
-    for (spine) |sg| {
+    const open = !spine[0].start().eql(spine[spine.len - 1].end());
+    defer pending = null;
+    for (spine, 0..) |sg, si| {
         const p0 = sg.start();
         const t = startDir(sg);
         const len = std.math.hypot(t.x, t.y);
@@ -907,6 +962,7 @@ pub fn sweep(profile: []const []const Segment, spine: []const Segment) Error!Sha
         const f: Frame = .{ .o = .{ p0.x, p0.y, 0 }, .x = .{ t.y / len, -t.x / len, 0 }, .y = .{ 0, 0, 1 } };
         var prof = try face(f, profile);
         defer prof.deinit();
+        pending = .{ .f = f, .runs = profile, .bottom = open and si == 0, .top = open and si == spine.len - 1 };
         const piece: Shape = switch (sg) {
             .line => |l| try prism(shapeOf(&prof), .{ l[1].x - l[0].x, l[1].y - l[0].y, 0 }),
             .arc => |ar| blk: {
@@ -972,7 +1028,9 @@ fn revolve(base: *const d.TopoDS_Shape, centre: [3]f64, side: f64, angle: f64) E
     var op: d.BRepPrimAPI_MakeRevol = undefined;
     try op.init(base, &ax, angle, false);
     defer op.deinit();
-    return madeBy(&op, "revolution");
+    const out = try madeBy(&op, "revolution");
+    if (tracker) |t| if (pending) |p| t.made(op.as(d.BRepPrimAPI_MakeSweep), base, p.f, p.runs, p.bottom, p.top);
+    return out;
 }
 
 /// The general pipe: each of the profile's wires swept along the spine as
@@ -985,10 +1043,11 @@ fn pipeSweep(profile: []const []const Segment, spine: []const Segment) Error!Sha
     const len = std.math.hypot(t.x, t.y);
     if (len < 1e-12) return error.Degenerate;
     const f: Frame = .{ .o = .{ p0.x, p0.y, 0 }, .x = .{ t.y / len, -t.x / len, 0 }, .y = .{ 0, 0, 1 } };
-    var shape = try pipe(&path, f, profile[0]);
+    const open = !spine[0].start().eql(spine[spine.len - 1].end());
+    var shape = try pipe(&path, f, profile[0], profile, open);
     errdefer shape.deinit();
     for (profile[1..]) |h| {
-        var hole = try pipe(&path, f, h);
+        var hole = try pipe(&path, f, h, profile, false);
         defer hole.deinit();
         const next = try cut(&shape, &hole);
         shape.deinit();
@@ -997,7 +1056,7 @@ fn pipeSweep(profile: []const []const Segment, spine: []const Segment) Error!Sha
     return shape;
 }
 
-fn pipe(path: *const d.TopoDS_Wire, f: Frame, segs: []const Segment) Error!Shape {
+fn pipe(path: *const d.TopoDS_Wire, f: Frame, segs: []const Segment, runs: []const []const Segment, caps: bool) Error!Shape {
     var w = try wire(f, segs, false);
     defer w.deinit();
     var ps: d.BRepOffsetAPI_MakePipeShell = undefined;
@@ -1012,6 +1071,7 @@ fn pipe(path: *const d.TopoDS_Wire, f: Frame, segs: []const Segment) Error!Shape
     try ps.Build(&pr.r);
     if (!try ps.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("sweep");
     if (!try ps.MakeSolid()) return notDone("sweep: making a solid");
+    if (tracker) |t| t.made(ps.as(d.BRepPrimAPI_MakeSweep), w.asConst(d.TopoDS_Shape), f, runs, caps, caps);
     return .{ .s = (try ps.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
