@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("occt_shim");
 const topo = @import("graven_topo");
 const occt_topo = @import("occt_topo");
+const solid = @import("occt_solid");
 
 fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
     return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0, .arc = @splat(0) };
@@ -133,6 +134,7 @@ fn meshed() !void {
 }
 
 pub fn main() !void {
+    try direct();
     try topoBackends();
     try sweeps();
     try sections();
@@ -606,4 +608,101 @@ fn projections() !void {
     if (!(removed > disc_area * 0.8 and removed < disc_area * 1.2)) return error.VolumeMismatch;
     c.os_solid_free(r.out[0]);
     if (r.kept[0]) |x| c.os_solid_free(x);
+}
+
+
+/// The generated direct bindings (occt/solid.zig over occt/direct.zig, no
+/// shim): vtable slots, an exception through the catch frame, then
+/// extrusions, a pocket and sweeps, each checked against the shim's solid
+/// for the same curves (and exact volumes where there are any).
+fn direct() !void {
+    const g = topo.curve;
+    const d = solid.d;
+    const bad = d.rt.checkSlots();
+    std.debug.print("direct: vtable slots wrong: {d}\n", .{bad});
+    if (bad != 0) return error.VtableSlots;
+    if (d.gp_Dir.init(0, 0, 0)) |_| return error.ExpectedFailure else |e| {
+        std.debug.print("direct: gp_Dir(0, 0, 0) -> error.{s} ({s})\n", .{ @errorName(e), solid.exceptionMessage() });
+        if (e != error.Standard_ConstructionError) return error.WrongError;
+    }
+
+    const pi = std.math.pi;
+    const P = g.Point;
+    const L = struct {
+        fn l(x0: f64, y0: f64, x1: f64, y1: f64) g.Segment {
+            return .{ .line = .{ P{ .x = x0, .y = y0 }, P{ .x = x1, .y = y1 } } };
+        }
+    }.l;
+    // The plate of `solids`: 20 x 10 x 2 with a round hole of radius 2,
+    // here one whole arc (the shim: four conics).
+    const plate = [_]g.Segment{ L(0, 0, 20, 0), L(20, 0, 20, 10), L(20, 10, 0, 10), L(0, 10, 0, 0) };
+    const hole = [_]g.Segment{.{ .arc = g.Arc.circle(.{ .x = 5, .y = 5 }, 2, 0, 2 * pi) }};
+    var body = try solid.extrude(&.{ &plate, &hole }, 0, 2);
+    defer body.deinit();
+    const body_v = (200 - pi * 4) * 2;
+    try near("direct: plate with a hole", try body.volume(), body_v, 1e-9);
+    const sp = [_]c.os_segment{ line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0) };
+    const sh = circle(5, 5, 2);
+    const shim_body = try extrude(&.{ contour(&sp), contour(&sh) }, 0, 2);
+    defer c.os_solid_free(shim_body);
+    var shim_v: f64 = 0;
+    var valid: c_int = 0;
+    try check(c.os_solid_props(shim_body, &shim_v, &valid));
+    try near("direct vs shim: plate", try body.volume(), shim_v, 1e-9);
+
+    // A pocket 1 deep: a cubic "D" (area 48 / 4 = 12, scaled by half) and a
+    // reversed elliptic arc closing a half-ellipse (area pi * 3 * 1.5 / 2).
+    const dshape = [_]g.Segment{ .{ .cubic = .{ P{ .x = 12, .y = 2 }, P{ .x = 16, .y = 2 }, P{ .x = 16, .y = 7 }, P{ .x = 12, .y = 7 } } }, L(12, 7, 12, 2) };
+    var pocketed = try solid.pocket(&body, &.{&dshape}, 2, 1);
+    defer pocketed.deinit();
+    try near("direct: pocket (cubic D, 1 deep)", try pocketed.volume(), body_v - 12, 1e-6);
+    const half = [_]g.Segment{ .{ .arc = g.Arc.ellipse(.{ .x = 15, .y = 9 }, .{ .x = -3, .y = 0 }, .{ .x = 0, .y = 0.8 }, 0, -pi) }, L(18, 9, 12, 9) };
+    var pocketed2 = try solid.pocket(&pocketed, &.{&half}, 2, 0.5);
+    defer pocketed2.deinit();
+    try near("direct: pocket (reversed elliptic arc, 0.5 deep)", try pocketed2.volume(), body_v - 12 - 0.5 * pi * 3 * 0.8 / 2.0, 1e-6);
+
+    // Sweeps, as `pipes`: a 2 x 3 profile along a Bezier S-curve, and round
+    // an ellipse 30 x 20 (here one arc), against the shim's.
+    const prof = [_]g.Segment{ L(-1, 0, 1, 0), L(1, 0, 1, 3), L(1, 3, -1, 3), L(-1, 3, -1, 0) };
+    const s_curve = [_]g.Segment{.{ .cubic = .{ P{ .x = 0, .y = 0 }, P{ .x = 20, .y = 0 }, P{ .x = 20, .y = 20 }, P{ .x = 40, .y = 20 } } }};
+    var sw = try solid.sweep(&.{&prof}, &s_curve);
+    defer sw.deinit();
+    const sprof = [_]c.os_segment{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
+    const pw = [_]c.os_contour{contour(&sprof)};
+    const pf: c.os_face2d = .{ .wires = &pw, .n_wires = 1 };
+    const shim_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0, .arc = @splat(0) }};
+    var ss: ?*c.os_solid = null;
+    try check(c.os_solid_sweep(&pf, &contour(&shim_curve), &ss));
+    defer c.os_solid_free(ss);
+    try check(c.os_solid_props(ss.?, &shim_v, &valid));
+    try near("direct vs shim: sweep along a Bezier", try sw.volume(), shim_v, 1e-6);
+
+    const ell = [_]g.Segment{.{ .arc = g.Arc.ellipse(.{ .x = 0, .y = 0 }, .{ .x = 15, .y = 0 }, .{ .x = 0, .y = 10 }, 0, 2 * pi) }};
+    var se = try solid.sweep(&.{&prof}, &ell);
+    defer se.deinit();
+    const a_: f64 = 15;
+    const b_: f64 = 10;
+    const h = (a_ - b_) * (a_ - b_) / ((a_ + b_) * (a_ + b_));
+    const perim = pi * (a_ + b_) * (1 + 3 * h / (10 + std.math.sqrt(4 - 3 * h)));
+    try near("direct: sweep round an ellipse", try se.volume(), 6 * perim, 1e-3);
+
+    // A profile with a hole swept along a line: a prism (6 - pi * 0.25) x 10.
+    const ring = [_]g.Segment{.{ .arc = g.Arc.circle(.{ .x = 0, .y = 1.5 }, 0.5, 0, 2 * pi) }};
+    var sl = try solid.sweep(&.{ &prof, &ring }, &.{L(0, 0, 10, 0)});
+    defer sl.deinit();
+    try near("direct: sweep with a hole along a line", try sl.volume(), (6 - pi * 0.25) * 10, 1e-6);
+
+    // Errors come back as errors.
+    const open = [_]g.Segment{ L(0, 0, 1, 0), L(1, 0, 1, 1) };
+    if (solid.extrude(&.{&open}, 0, 1)) |s0| {
+        var s1 = s0;
+        s1.deinit();
+        return error.ExpectedFailure;
+    } else |e| std.debug.print("direct: an open outline -> error.{s}\n", .{@errorName(e)});
+}
+
+fn near(name: []const u8, v: f64, expected: f64, rel: f64) !void {
+    const r = (v - expected) / @max(1.0, @abs(expected));
+    std.debug.print("{s}: volume {d:.9} (expected {d:.9}, rel {e})\n", .{ name, v, expected, r });
+    if (@abs(r) > rel) return error.VolumeMismatch;
 }

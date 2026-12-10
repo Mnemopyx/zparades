@@ -64,13 +64,57 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     });
 }
 
+/// Solids from 2D geometry over the generated direct bindings to OCCT
+/// (`occt/solid.zig` over `occt/direct.zig`, no C shim). A module that
+/// imports it must link OCCT (`linkOcct`).
+pub fn solidModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = here(b, "occt/solid.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_topo", .module = topo }},
+    });
+}
+
+/// `zig build occt-bind`: regenerates occt/direct.zig and occt/direct.cpp
+/// from occt/bind/spec.zig against every target's prebuilt OCCT (Linux and
+/// Windows x86-64): their headers' syntax trees, record and vtable layouts
+/// and archive symbols, read through zig c++ (occt/bind/gen.zig).
+/// It needs both targets' OCCT archives, so it asks for them only with
+/// `-Dbind` (`zig build occt-bind -Dbind`): other builds fetch only their own.
+pub fn bindStep(b: *std.Build) void {
+    const step = b.step("occt-bind", "Regenerate the direct OCCT bindings from lib/topo/occt/bind/spec.zig (with -Dbind)");
+    const wanted = b.option(bool, "bind", "With occt-bind: fetch every target's OCCT and regenerate the direct bindings") orelse false;
+    if (!wanted) {
+        step.dependOn(&b.addFail("occt-bind needs every target's OCCT archive: run zig build occt-bind -Dbind").step);
+        return;
+    }
+    const linux = b.lazyDependency("occt_x86_64_linux_gnu", .{});
+    const windows = b.lazyDependency("occt_x86_64_windows_gnu", .{});
+    if (linux == null or windows == null) return;
+    const gen = b.addExecutable(.{ .name = "occt-bind", .root_module = b.createModule(.{
+        .root_source_file = here(b, "occt/bind/gen.zig"),
+        .target = b.graph.host,
+        .optimize = .ReleaseSafe,
+    }) });
+    const run = b.addRunArtifact(gen);
+    run.addArg(b.graph.zig_exe);
+    run.addDirectoryArg(here(b, "occt"));
+    run.addArg(".zig-cache/occt-bind");
+    run.addPrefixedDirectoryArg("linux=x86_64-linux-gnu.2.28=", linux.?.path(""));
+    run.addPrefixedDirectoryArg("windows=x86_64-windows-gnu=", windows.?.path(""));
+    run.has_side_effects = true;
+    step.dependOn(&run.step);
+}
+
 /// The OCCT test (`occt/test.zig`): the shim's solids, STEP, meshes and
-/// sweeps, and the OCCT backend's booleans checked against `reference`,
-/// the library's exact backend (`topo.exact`).
+/// sweeps, and the OCCT backend's booleans checked against the library's
+/// exact backend (`topo.exact`).
 pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, shim_mod: *std.Build.Module, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
     const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"), shim_mod);
     mod.addImport("graven_topo", topo);
     mod.addImport("occt_topo", backend);
+    mod.addImport("occt_solid", solidModule(b, target, optimize, topo));
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 
@@ -157,6 +201,10 @@ pub fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
     mod.addIncludePath(here(b, "occt"));
     mod.addIncludePath(occt.path(b, "include/opencascade"));
     mod.addCSourceFile(.{ .file = here(b, "occt/occt_shim.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX" } });
+    // The direct bindings' C++ half (generated: the catch frame, thunks and
+    // the static_asserts on every layout direct.zig assumes; offsets of
+    // private fields need -fno-access-control).
+    mod.addCSourceFile(.{ .file = here(b, "occt/direct.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX", "-Xclang", "-fno-access-control" } });
     for (occt_toolkits) |tk| mod.addObjectFile(occt.path(b, b.fmt("lib/lib{s}.a", .{tk})));
     if (mod.resolved_target.?.result.os.tag == .windows)
         for (occt_windows_libs) |lib| mod.linkSystemLibrary(lib, .{});
