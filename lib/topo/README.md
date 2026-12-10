@@ -1,17 +1,20 @@
 # Topology library (`lib/topo`)
 
-A build123d-style topology layer in Zig over more than one geometry backend, and its OCCT backend with the C shim over OCCT. It is gathered here as a library of its own inside Graven (the owner, 2026-12-07) so its boundary can be seen and kept before it moves to a repository of its own. Licence: LGPL-3.0-or-later, as all of `lib/`.
+A build123d-style topology layer in Zig over more than one geometry backend: exact 2D geometry and constraints of its own, a builder, and OCCT for 3D and import/export. The owner, 2026-12-10: it becomes a project of its own (a name starting with z, not yet chosen), used by Graven and perhaps other apps. It is gathered here as a library of its own inside Graven (the owner, 2026-12-07) so its boundary can be seen and kept before it moves to a repository of its own. Licence: LGPL-3.0-or-later, as all of `lib/`.
 
 ## What is in it
 
 | File | What |
 | --- | --- |
 | `curve.zig` | The curves everything is made of: `Point`, `Segment` (line, quadratic and cubic Bézier, exact conic), `Wire` (from `wire.zig`), `Region` (wires and a fill rule; was `Outline`), `Box`, `Affine`, `Transform`, arcs and elliptical arcs as exact conics. Graven's `geom` re-exports them (moved from `lib/geom/root.zig`, 2026-12-07) |
-| `builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08); Graven's expression table (`lib/constraint/exprs.zig`) serves its `Resolver`, Wasm extensions draw through it (`path_*` imports) |
+| `builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08); the expression table (`constraint/exprs.zig`) serves its `Resolver`, Wasm extensions draw through it (`path_*` imports) |
 | `wire.zig` | `Name`, `Edge`, `Vertex`, `Wire`, `Measure`: the one path type, segments with optional parallel names (Graven's contours and the topology's wires became one, 2026-12-07) |
 | `boolean.zig` | Exact booleans of outlines (sub-curves exact, arcs kept as arcs, results traced to their sources), point-in-outline, clipping (moved from `lib/geom`) |
 | `arclength.zig` | Lengths along curves and places at lengths along a path (moved from `lib/geom`) |
 | `root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
+| `fill.zig`, `earcut.zig`, `grow.zig`, `simplify.zig`, `dubins.zig`, `path.zig`, `stroke.zig`, `wrap.zig`, `trim.zig`, `tessellate.zig` | Planar operations (moved from Graven's `lib/geom`, 2026-12-10; `geom` re-exports them): overlap removal, triangulation with holes, outline growth, simplification to a tolerance, bounded-bend routes, polyline paths (nearest point, inside, area), strokes as outlines, wraps round points, open paths trimmed at their ends, tessellations |
+| `exact.zig`, `exact_tests.zig` | The exact backend: `Backend` over `boolean.zig`, each result edge named after its input edge (was Graven's `lib/topo_exact`, 2026-12-10) |
+| `constraint/` | Constraints (was Graven's `lib/constraint`, 2026-12-10; module `graven_constraint`, made by `constraintModule`): unknowns, the least-change solver and its analysis, dual numbers, expressions and the expression table, typed units, dimensions as drawn, the geometry and every constraint kind over it, groups |
 | `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/occt_shim.h`, `occt/occt_shim.cpp` | The C API over OCCT 8.0.1: 2D face booleans with edge history, solids (extrude, sweep along any spine, cut, fuse, common, translate, fillet, chamfer), meshes, STEP read and write with XDE names and colours, glTF and OBJ |
 | `occt/bind/spec.zig`, `occt/bind/gen.zig` | The direct-binding generator (2026-12-10): `zig build occt-bind -Dbind` reads, for Linux and Windows, clang's syntax tree of OCCT's headers (`zig c++ -Xclang -ast-dump=json`), its record and vtable layouts and every archive's symbol index, and writes `direct.zig` and `direct.cpp` for what `spec.zig` lists. OCCT 8 specific, not a general C++ binder |
@@ -27,7 +30,7 @@ A build123d-style topology layer in Zig over more than one geometry backend, and
 1. **Nothing of Graven's for its curves** (since 2026-12-07). The basic types, arc lengths and the exact booleans moved here from `lib/geom`, and `geom` now imports topo and re-exports them, so the rest of Graven is unchanged. The module needs only Zig's standard library. Fold step 2a (same day): `Contour` is now the named `Wire`, and every boolean carries names (`boolean.Source` and `combineTraced` are gone). Step 2b: `Outline` became `Region` (`wires`, `fill`). Step 2c: native arcs (`Segment.arc`, `curve.Arc`: an ellipse's arc kept whole, centre, conjugate semi-diameters, start angle and sweep, its ends exact); sketches and `Edge.arc` make one arc per arc drawn; the booleans cut arcs as arcs; SVG output still takes them as conics; the OCCT shim takes them whole (`OS_ARC`, built as OCCT circles and ellipses, read back so; 2026-12-08).
 2. **OCCT 8.0.1, as prebuilt static archives.** Named in Graven's `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`. These stay where they are while the OCCT rebuild for glibc 2.28 is in flight; they go with the library when it moves.
 3. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
-4. **The OCCT test's second backend.** `occt/test.zig` compares OCCT's booleans with Graven's exact backend (`graven_topo_exact`, passed in by `build.zig`'s `occtTest`). Outside Graven the comparison needs a reference backend of the library's own, or moves to Graven's tests.
+4. ~~The OCCT test's second backend.~~ Since 2026-12-10 the exact backend is the library's own (`topo.exact`), so `occt/test.zig` needs nothing of Graven's.
 5. **Two small Graven-isms in the shim.** glTF output names its generator "Graven", and a comment speaks of Graven's units (mm, z up). A generator name passed in fixes both.
 
 Nothing else: no Graven document model, fonts, platform layer or GUI.
@@ -36,7 +39,8 @@ Nothing else: no Graven document model, fonts, platform layer or GUI.
 
 | User | Uses |
 | --- | --- |
-| `lib/topo_exact` | Graven's backend (exact 2D booleans over `geom.boolean`): stays in Graven |
+| `lib/geom` | re-exports the curves and the planar operations; keeps Graven's own: snap, spring, the stroke font, MSDF |
+| everything using `graven_constraint` (`lib/sketch`, `lib/layout`, the GUI) | the constraint library |
 | `lib/sketch` | `Edge`, `closedWires`, `facesEvenOdd`: sketch profiles as named faces |
 | `lib/layout/fab.zig` | `outlineOf`: Part Design's pad and pocket take faces |
 | `bridge/occt/fab.zig`, `view3d.zig` (graven-fab, the GUI's 3D views) | the shim directly (`os_solid_*`, `os_doc_*`, meshes, STEP): no Zig layer for solids yet |
