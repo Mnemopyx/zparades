@@ -785,6 +785,22 @@ fn blocks() !void {
         std.debug.print("fab-like block (shim engine): 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
         if (!(fv < 1200 and fv > 1200 - 3 * 40 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
     }
+    // Optional operations, as graven-fab skips a face or a rounding that
+    // fails and goes on: a flat extrusion left out of the compound, a
+    // rounding too large giving its solid back unchanged.
+    {
+        var fb: topo.Block = .init(gpa, .{ .solids = shim.solids() });
+        defer fb.deinit();
+        const sq = fb.face(fb.wire(try topo.roundRect(a, 0, 0, 10, 10, 0, 900)), &.{});
+        const good = fb.optional().extrude(sq, .of(0), .of(4));
+        const flat = fb.optional().extrude(sq, .of(2), .of(2));
+        const both = fb.compound(&.{ good, flat });
+        const kept = fb.at(@src()).optional().roundAt(both, .of(4), .of(30), false);
+        try fb.end();
+        const kv = try shim.solids().volumeOf(fb.get(kept));
+        std.debug.print("optional ops: {d} skipped ({f}; {f}), volume {d:.6} (400), flat present: {}\n", .{ fb.skips().len, fb.skips()[0], fb.skips()[1], kv, fb.has(flat) });
+        if (fb.skips().len != 2 or fb.has(flat) or @abs(kv - 400) > 1e-6) return error.OptionalMismatch;
+    }
 
     var mb: [200]u8 = undefined;
     if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });

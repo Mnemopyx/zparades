@@ -138,6 +138,8 @@ pub const Op = struct {
     args: Args,
     /// Where it was recorded, if the caller said (`at(@src())`).
     src: ?std.builtin.SourceLocation = null,
+    /// Its failure skips it rather than stopping the block (`optional()`).
+    optional: bool = false,
 
     pub fn kind(op: Op) OpKind {
         return op.args;
@@ -214,7 +216,15 @@ const Value_ = union(Kind) {
     solid: Solid,
 };
 
-const Done = struct { value: Value_, hash: u64 };
+const Done = struct {
+    value: Value_,
+    hash: u64,
+    /// An optional operation that failed and has nothing to give.
+    absent: bool = false,
+    /// The value is an input's, given back unchanged (an optional
+    /// operation that failed): the input's to release, not this one's.
+    shared: bool = false,
+};
 
 var next_block = std.atomic.Value(u32).init(1);
 
@@ -230,7 +240,10 @@ pub const Block = struct {
     /// Results of the operations run so far (`ops[0..done.items.len]`).
     done: std.ArrayList(Done) = .empty,
     failed: ?Failure = null,
+    /// Optional operations that failed, in order (`optional()`).
+    skipped: std.ArrayList(Failure) = .empty,
     src: ?std.builtin.SourceLocation = null,
+    opt: bool = false,
 
     pub const Error = Allocator.Error || error{
         /// An operation failed: `failure()` says which, where and why.
@@ -242,11 +255,12 @@ pub const Block = struct {
     }
 
     pub fn deinit(b: *Block) void {
-        if (b.ctx.solids) |e| for (b.done.items) |d| switch (d.value) {
+        if (b.ctx.solids) |e| for (b.done.items) |d| if (!d.absent and !d.shared) switch (d.value) {
             .solid => |s| e.release(e.ctx, s),
             else => {},
         };
         b.done.deinit(b.gpa);
+        b.skipped.deinit(b.gpa);
         b.ops.deinit(b.gpa);
         b.index.deinit(b.gpa);
         b.arena.deinit();
@@ -267,6 +281,29 @@ pub const Block = struct {
         return if (b.ctx.solids) |e| e.kernel else "";
     }
 
+    /// Makes the next operation recorded optional: if it fails when run, the
+    /// block goes on. An operation that changes a solid (round_at,
+    /// cut_solid) then gives that solid unchanged; one that makes a solid
+    /// anew (extrude, sweep) gives nothing, which a compound leaves out and
+    /// any other operation refuses (`error.Absent`). Each such failure is in
+    /// `skips()`: `b.optional().roundAt(body, .of(4), .of(1), false)`.
+    pub fn optional(b: *Block) *Block {
+        b.opt = true;
+        return b;
+    }
+
+    /// The optional operations that failed and were skipped, in order.
+    pub fn skips(b: *const Block) []const Failure {
+        return b.skipped.items;
+    }
+
+    /// Whether `r` gave something (false: an optional operation that failed
+    /// with nothing to give back).
+    pub fn has(b: *const Block, r: anytype) bool {
+        const i = b.index.get(r.id) orelse return false;
+        return i < b.done.items.len and !b.done.items[i].absent;
+    }
+
     /// Names the source line of the next operation recorded:
     /// `b.at(@src()).extrude(...)`.
     pub fn at(b: *Block, src: std.builtin.SourceLocation) *Block {
@@ -281,10 +318,12 @@ pub const Block = struct {
         b.next_id += 1;
         const src = b.src;
         b.src = null;
+        const opt = b.opt;
+        b.opt = false;
         const r: Ref(k) = .{ .id = id, .block = b.id };
         if (b.failed != null) return r;
         b.index.put(b.gpa, id, @intCast(b.ops.items.len)) catch |e| return b.fail(r, null, src, e);
-        b.ops.append(b.gpa, .{ .id = id, .args = args, .src = src }) catch |e| {
+        b.ops.append(b.gpa, .{ .id = id, .args = args, .src = src, .optional = opt }) catch |e| {
             _ = b.index.remove(id);
             return b.fail(r, null, src, e);
         };
@@ -399,21 +438,49 @@ pub const Block = struct {
             const op = b.ops.items[b.done.items.len];
             const d = b.run(op) catch |e| {
                 if (e == error.OutOfMemory) return error.OutOfMemory;
-                b.failed = .{
+                const f: Failure = .{
                     .op = op.id,
                     .kind = op.kind(),
                     .src = op.src,
                     .err = e,
-                    .why = if (b.ctx.solids != null and op.args.makes() == .solid) b.ctx.solids.?.why(b.ctx.solids.?.ctx) else "",
+                    .why = if (b.ctx.solids != null and op.args.makes() == .solid) try b.arena.allocator().dupe(u8, b.ctx.solids.?.why(b.ctx.solids.?.ctx)) else "",
                 };
-                return error.Failed;
+                if (!op.optional or e == error.Absent) {
+                    b.failed = f;
+                    return error.Failed;
+                }
+                try b.skipped.append(b.gpa, f);
+                try b.done.append(b.gpa, b.fallback(op));
+                continue;
             };
             try b.done.append(b.gpa, d);
         }
     }
 
-    fn input(b: *const Block, id: OpId) Done {
+    /// An input's result (`error.Absent`: a skipped optional operation's
+    /// nothing).
+    fn input(b: *const Block, id: OpId) error{Absent}!Done {
+        const d = b.inputMaybe(id);
+        return if (d.absent) error.Absent else d;
+    }
+
+    fn inputMaybe(b: *const Block, id: OpId) Done {
         return b.done.items[b.index.get(id).?];
+    }
+
+    /// What a skipped optional operation gives: the solid it changes, as
+    /// it was, or nothing.
+    fn fallback(b: *const Block, op: Op) Done {
+        const from: ?OpId = switch (op.args) {
+            .round_at => |ra| ra.solid,
+            .cut_solid => |xy| xy[0],
+            else => null,
+        };
+        if (from) |id| {
+            const d = b.inputMaybe(id);
+            return .{ .value = d.value, .hash = d.hash, .absent = d.absent, .shared = true };
+        }
+        return .{ .value = undefined, .hash = 0, .absent = true };
     }
 
     fn run(b: *Block, op: Op) anyerror!Done {
@@ -433,19 +500,19 @@ pub const Block = struct {
                 break :blk .{ .wire = w };
             },
             .face => |f| blk: {
-                const outer = b.input(f.outer);
+                const outer = try b.input(f.outer);
                 hashIn(&h, outer);
                 const hs = try a.alloc(Wire, f.holes.len);
                 for (f.holes, hs) |id, *d| {
-                    const in = b.input(id);
+                    const in = try b.input(id);
                     hashIn(&h, in);
                     d.* = in.value.wire;
                 }
                 break :blk .{ .faces = try ops.face(a, outer.value.wire, hs) };
             },
             inline .fuse, .cut, .common => |xy, k| blk: {
-                const x = b.input(xy[0]);
-                const y = b.input(xy[1]);
+                const x = try b.input(xy[0]);
+                const y = try b.input(xy[1]);
                 hashIn(&h, x);
                 hashIn(&h, y);
                 const op2: root.Op = @field(root.Op, @tagName(k));
@@ -453,7 +520,7 @@ pub const Block = struct {
             },
             .extrude => |e| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
-                const f = b.input(e.faces);
+                const f = try b.input(e.faces);
                 hashIn(&h, f);
                 const z0 = try e.z0.get(r);
                 const z1 = try e.z1.get(r);
@@ -463,33 +530,35 @@ pub const Block = struct {
             },
             .cut_solid => |xy| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
-                const x = b.input(xy[0]);
-                const y = b.input(xy[1]);
+                const x = try b.input(xy[0]);
+                const y = try b.input(xy[1]);
                 hashIn(&h, x);
                 hashIn(&h, y);
                 break :blk .{ .solid = try ops.cutSolid(eng, x.value.solid, y.value.solid) };
             },
             .sweep => |s| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
-                const p = b.input(s.profile);
-                const sp = b.input(s.spine);
+                const p = try b.input(s.profile);
+                const sp = try b.input(s.spine);
                 hashIn(&h, p);
                 hashIn(&h, sp);
                 break :blk .{ .solid = try ops.sweep(eng, p.value.faces, sp.value.wire) };
             },
             .compound => |ids| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
-                const parts = try a.alloc(Solid, ids.len);
-                for (ids, parts) |id, *d| {
-                    const in = b.input(id);
+                // Parts a skipped optional operation left out are left out.
+                var parts: std.ArrayList(Solid) = .empty;
+                for (ids) |id| {
+                    const in = b.inputMaybe(id);
+                    if (in.absent) continue;
                     hashIn(&h, in);
-                    d.* = in.value.solid;
+                    try parts.append(a, in.value.solid);
                 }
-                break :blk .{ .solid = try ops.compound(eng, parts) };
+                break :blk .{ .solid = try ops.compound(eng, parts.items) };
             },
             .round_at => |ra| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
-                const in = b.input(ra.solid);
+                const in = try b.input(ra.solid);
                 hashIn(&h, in);
                 const z = try ra.z.get(r);
                 const size = try ra.size.get(r);
