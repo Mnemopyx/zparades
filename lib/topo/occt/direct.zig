@@ -255,6 +255,187 @@ pub const delete_slot = 3;
 pub const allocate = @extern(*const fn (usize) callconv(.c) ?*anyopaque, .{ .name = if (windows) "_ZN8Standard8AllocateEy" else "_ZN8Standard8AllocateEm" });
 pub const free = @extern(*const fn (?*anyopaque) callconv(.c) void, .{ .name = "_ZN8Standard4FreeEPv" });
 
+/// `TopAbs_ShapeEnum` (enum)
+pub const TopAbs_ShapeEnum = enum(c_int) {
+    COMPOUND = 0,
+    COMPSOLID = 1,
+    SOLID = 2,
+    SHELL = 3,
+    FACE = 4,
+    WIRE = 5,
+    EDGE = 6,
+    VERTEX = 7,
+    SHAPE = 8,
+    _,
+};
+
+/// `TopAbs_Orientation` (enum)
+pub const TopAbs_Orientation = enum(c_int) {
+    FORWARD = 0,
+    REVERSED = 1,
+    INTERNAL = 2,
+    EXTERNAL = 3,
+    _,
+};
+
+/// `TopAbs_State` (enum)
+pub const TopAbs_State = enum(c_int) {
+    IN = 0,
+    OUT = 1,
+    ON = 2,
+    UNKNOWN = 3,
+    _,
+};
+
+/// `GeomAbs_SurfaceType` (enum)
+pub const GeomAbs_SurfaceType = enum(c_int) {
+    Plane = 0,
+    Cylinder = 1,
+    Cone = 2,
+    Sphere = 3,
+    Torus = 4,
+    BezierSurface = 5,
+    BSplineSurface = 6,
+    SurfaceOfRevolution = 7,
+    SurfaceOfExtrusion = 8,
+    OffsetSurface = 9,
+    OtherSurface = 10,
+    _,
+};
+
+/// `GeomAbs_CurveType` (enum)
+pub const GeomAbs_CurveType = enum(c_int) {
+    Line = 0,
+    Circle = 1,
+    Ellipse = 2,
+    Hyperbola = 3,
+    Parabola = 4,
+    BezierCurve = 5,
+    BSplineCurve = 6,
+    OffsetCurve = 7,
+    OtherCurve = 8,
+    _,
+};
+
+/// `GeomAbs_Shape` (enum)
+pub const GeomAbs_Shape = enum(c_int) {
+    C0 = 0,
+    G1 = 1,
+    C1 = 2,
+    G2 = 3,
+    C2 = 4,
+    C3 = 5,
+    CN = 6,
+    _,
+};
+
+/// `gp_TrsfForm` (enum)
+pub const gp_TrsfForm = enum(c_int) {
+    Identity = 0,
+    Rotation = 1,
+    Translation = 2,
+    PntMirror = 3,
+    Ax1Mirror = 4,
+    Ax2Mirror = 5,
+    Scale = 6,
+    CompoundTrsf = 7,
+    Other = 8,
+    _,
+};
+
+/// `IFSelect_ReturnStatus` (enum)
+pub const IFSelect_ReturnStatus = enum(c_int) {
+    RetVoid = 0,
+    RetDone = 1,
+    RetError = 2,
+    RetFail = 3,
+    RetStop = 4,
+    _,
+};
+
+/// `STEPControl_StepModelType` (enum)
+pub const STEPControl_StepModelType = enum(c_int) {
+    AsIs = 0,
+    ManifoldSolidBrep = 1,
+    BrepWithVoids = 2,
+    FacetedBrep = 3,
+    FacetedBrepAndBrepWithVoids = 4,
+    ShellBasedSurfaceModel = 5,
+    GeometricCurveSet = 6,
+    Hybrid = 7,
+    _,
+};
+
+/// `XCAFDoc_ColorType` (enum)
+pub const XCAFDoc_ColorType = enum(c_int) {
+    ColorGen = 0,
+    ColorSurf = 1,
+    ColorCurv = 2,
+    _,
+};
+
+/// `Quantity_TypeOfColor` (enum)
+pub const Quantity_TypeOfColor = enum(c_int) {
+    RGB = 0,
+    sRGB = 1,
+    HLS = 2,
+    CIELab = 3,
+    CIELch = 4,
+    _,
+};
+
+/// `RWMesh_CoordinateSystem` (enum)
+pub const RWMesh_CoordinateSystem = enum(c_int) {
+    Undefined = -1,
+    posYfwd_posZup = 0,
+    negZfwd_posYup = 1,
+    _,
+};
+
+/// `RWGltf_WriterTrsfFormat` (enum)
+pub const RWGltf_WriterTrsfFormat = enum(c_int) {
+    Compact = 0,
+    Mat4 = 1,
+    TRS = 2,
+    _,
+};
+
+/// `ChFi3d_FilletShape` (enum)
+pub const ChFi3d_FilletShape = enum(c_int) {
+    Rational = 0,
+    QuasiAngular = 1,
+    Polynomial = 2,
+    _,
+};
+
+/// `Extrema_ExtFlag` (enum)
+pub const Extrema_ExtFlag = enum(c_int) {
+    MIN = 0,
+    MAX = 1,
+    MINMAX = 2,
+    _,
+};
+
+/// `Extrema_ExtAlgo` (enum)
+pub const Extrema_ExtAlgo = enum(c_int) {
+    Grad = 0,
+    Tree = 1,
+    _,
+};
+
+/// `Convert_ParameterisationType` (enum)
+pub const Convert_ParameterisationType = enum(c_int) {
+    TgtThetaOver2 = 0,
+    TgtThetaOver2_1 = 1,
+    TgtThetaOver2_2 = 2,
+    TgtThetaOver2_3 = 3,
+    TgtThetaOver2_4 = 4,
+    QuasiAngular = 5,
+    RationalC1 = 6,
+    Polynomial = 7,
+    _,
+};
+
 /// `gp_XYZ` (value, 24 bytes)
 pub const gp_XYZ = extern struct {
     x: f64,
@@ -350,12 +531,138 @@ pub const gp_Ax3 = extern struct {
     vxdir: gp_Dir,
 
     pub const cpp_name = "gp_Ax3";
+    pub fn init(a0: *const gp_Pnt, a1: *const gp_Dir, a2: *const gp_Dir) Error!gp_Ax3 {
+        var self: gp_Ax3 = undefined;
+        const f = @extern(*const fn (*gp_Ax3, *const gp_Pnt, *const gp_Dir, *const gp_Dir) callconv(.c) void, .{ .name = "_ZN6gp_Ax3C2ERK6gp_PntRK6gp_DirS5_" });
+        try rt.guard(void, f, .{ &self, a0, a1, a2 });
+        return self;
+    }
 };
 comptime {
     std.debug.assert(@sizeOf(gp_Ax3) == 96 and @alignOf(gp_Ax3) == 8);
     std.debug.assert(@offsetOf(gp_Ax3, "axis") == 0);
     std.debug.assert(@offsetOf(gp_Ax3, "vydir") == 48);
     std.debug.assert(@offsetOf(gp_Ax3, "vxdir") == 72);
+}
+
+/// `gp_Mat` (value, 72 bytes)
+pub const gp_Mat = extern struct {
+    myMat: [3][3]f64,
+
+    pub const cpp_name = "gp_Mat";
+};
+comptime {
+    std.debug.assert(@sizeOf(gp_Mat) == 72 and @alignOf(gp_Mat) == 8);
+    std.debug.assert(@offsetOf(gp_Mat, "myMat") == 0);
+}
+
+/// `gp_Trsf` (value, 112 bytes)
+pub const gp_Trsf = extern struct {
+    scale: f64,
+    shape: gp_TrsfForm,
+    matrix: gp_Mat,
+    loc: gp_XYZ,
+
+    pub const cpp_name = "gp_Trsf";
+    pub fn init() gp_Trsf {
+        var self: gp_Trsf = undefined;
+        const f = @extern(*const fn (*gp_Trsf) callconv(.c) void, .{ .name = "graven_occt_t1" });
+        f(&self);
+        return self;
+    }
+    pub fn SetTranslation(self: *gp_Trsf, a0: *const gp_Vec) void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Vec) callconv(.c) void, .{ .name = "graven_occt_t2" });
+        f(self, a0);
+    }
+    pub fn SetMirrorPlane(self: *gp_Trsf, a0: *const gp_Ax2) void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Ax2) callconv(.c) void, .{ .name = "_ZN7gp_Trsf9SetMirrorERK6gp_Ax2" });
+        f(self, a0);
+    }
+    pub fn SetTransformationFromTo(self: *gp_Trsf, a0: *const gp_Ax3, a1: *const gp_Ax3) Error!void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Ax3, *const gp_Ax3) callconv(.c) void, .{ .name = "_ZN7gp_Trsf17SetTransformationERK6gp_Ax3S2_" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn SetTransformation(self: *gp_Trsf, a0: *const gp_Ax3) Error!void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Ax3) callconv(.c) void, .{ .name = "_ZN7gp_Trsf17SetTransformationERK6gp_Ax3" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Invert(self: *gp_Trsf) Error!void {
+        const f = @extern(*const fn (*gp_Trsf) callconv(.c) void, .{ .name = "_ZN7gp_Trsf6InvertEv" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Multiply(self: *gp_Trsf, a0: *const gp_Trsf) Error!void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Trsf) callconv(.c) void, .{ .name = "_ZN7gp_Trsf8MultiplyERKS_" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn PreMultiply(self: *gp_Trsf, a0: *const gp_Trsf) Error!void {
+        const f = @extern(*const fn (*gp_Trsf, *const gp_Trsf) callconv(.c) void, .{ .name = "_ZN7gp_Trsf11PreMultiplyERKS_" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Value(self: *const gp_Trsf, a0: c_int, a1: c_int) Error!f64 {
+        const f = @extern(*const fn (*const gp_Trsf, c_int, c_int) callconv(.c) f64, .{ .name = "graven_occt_t3" });
+        return try rt.guard(f64, f, .{ self, a0, a1 });
+    }
+};
+comptime {
+    std.debug.assert(@sizeOf(gp_Trsf) == 112 and @alignOf(gp_Trsf) == 8);
+    std.debug.assert(@offsetOf(gp_Trsf, "scale") == 0);
+    std.debug.assert(@offsetOf(gp_Trsf, "shape") == 8);
+    std.debug.assert(@offsetOf(gp_Trsf, "matrix") == 16);
+    std.debug.assert(@offsetOf(gp_Trsf, "loc") == 88);
+}
+
+/// `Poly_Triangle` (value, 12 bytes)
+pub const Poly_Triangle = extern struct {
+    myNodes: [3]c_int,
+
+    pub const cpp_name = "Poly_Triangle";
+};
+comptime {
+    std.debug.assert(@sizeOf(Poly_Triangle) == 12 and @alignOf(Poly_Triangle) == 4);
+    std.debug.assert(@offsetOf(Poly_Triangle, "myNodes") == 0);
+}
+
+/// `Bnd_Box` (value, 64 bytes)
+pub const Bnd_Box = extern struct {
+    Xmin: f64,
+    Xmax: f64,
+    Ymin: f64,
+    Ymax: f64,
+    Zmin: f64,
+    Zmax: f64,
+    Gap: f64,
+    Flags: c_int,
+
+    pub const cpp_name = "Bnd_Box";
+    pub fn init() Bnd_Box {
+        var self: Bnd_Box = undefined;
+        const f = @extern(*const fn (*Bnd_Box) callconv(.c) void, .{ .name = "graven_occt_t4" });
+        f(&self);
+        return self;
+    }
+    pub fn IsVoid(self: *const Bnd_Box) bool {
+        const f = @extern(*const fn (*const Bnd_Box) callconv(.c) bool, .{ .name = "graven_occt_t5" });
+        return f(self);
+    }
+    pub fn SquareExtent(self: *const Bnd_Box) f64 {
+        const f = @extern(*const fn (*const Bnd_Box) callconv(.c) f64, .{ .name = "graven_occt_t6" });
+        return f(self);
+    }
+    pub fn Get(self: *const Bnd_Box, a0: *f64, a1: *f64, a2: *f64, a3: *f64, a4: *f64, a5: *f64) Error!void {
+        const f = @extern(*const fn (*const Bnd_Box, *f64, *f64, *f64, *f64, *f64, *f64) callconv(.c) void, .{ .name = "_ZNK7Bnd_Box3GetERdS0_S0_S0_S0_S0_" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3, a4, a5 });
+    }
+};
+comptime {
+    std.debug.assert(@sizeOf(Bnd_Box) == 64 and @alignOf(Bnd_Box) == 8);
+    std.debug.assert(@offsetOf(Bnd_Box, "Xmin") == 0);
+    std.debug.assert(@offsetOf(Bnd_Box, "Xmax") == 8);
+    std.debug.assert(@offsetOf(Bnd_Box, "Ymin") == 16);
+    std.debug.assert(@offsetOf(Bnd_Box, "Ymax") == 24);
+    std.debug.assert(@offsetOf(Bnd_Box, "Zmin") == 32);
+    std.debug.assert(@offsetOf(Bnd_Box, "Zmax") == 40);
+    std.debug.assert(@offsetOf(Bnd_Box, "Gap") == 48);
+    std.debug.assert(@offsetOf(Bnd_Box, "Flags") == 56);
 }
 
 /// `gp_Pln` (value, 96 bytes)
@@ -381,16 +688,38 @@ pub const TopoDS_Shape = extern struct {
 
     pub const cpp_name = "TopoDS_Shape";
     pub fn IsNull(self: *const TopoDS_Shape) Error!bool {
-        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t1" });
+        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t7" });
         return try rt.guard(bool, f, .{ self });
     }
     pub fn IsSame(self: *const TopoDS_Shape, a0: *const TopoDS_Shape) Error!bool {
-        const f = @extern(*const fn (*const TopoDS_Shape, *const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t2" });
+        const f = @extern(*const fn (*const TopoDS_Shape, *const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t8" });
         return try rt.guard(bool, f, .{ self, a0 });
     }
     pub fn isClosed(self: *const TopoDS_Shape) Error!bool {
-        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t3" });
+        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) bool, .{ .name = "graven_occt_t9" });
         return try rt.guard(bool, f, .{ self });
+    }
+    pub fn ShapeType(self: *const TopoDS_Shape) Error!TopAbs_ShapeEnum {
+        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) TopAbs_ShapeEnum, .{ .name = "graven_occt_t10" });
+        return try rt.guard(TopAbs_ShapeEnum, f, .{ self });
+    }
+    pub fn Orientation(self: *const TopoDS_Shape) Error!TopAbs_Orientation {
+        const f = @extern(*const fn (*const TopoDS_Shape) callconv(.c) TopAbs_Orientation, .{ .name = "graven_occt_t11" });
+        return try rt.guard(TopAbs_Orientation, f, .{ self });
+    }
+    pub fn setOrientation(self: *TopoDS_Shape, a0: TopAbs_Orientation) Error!void {
+        const f = @extern(*const fn (*TopoDS_Shape, TopAbs_Orientation) callconv(.c) void, .{ .name = "graven_occt_t12" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Oriented(self: *const TopoDS_Shape, a0: TopAbs_Orientation) Error!TopoDS_Shape {
+        var out: TopoDS_Shape = undefined;
+        const f = @extern(*const fn (*TopoDS_Shape, *const TopoDS_Shape, TopAbs_Orientation) callconv(.c) void, .{ .name = "graven_occt_t13" });
+        try rt.guard(void, f, .{ &out, self, a0 });
+        return out;
+    }
+    pub fn Reverse(self: *TopoDS_Shape) Error!void {
+        const f = @extern(*const fn (*TopoDS_Shape) callconv(.c) void, .{ .name = "graven_occt_t14" });
+        try rt.guard(void, f, .{ self });
     }
     pub fn deinit(self: *TopoDS_Shape) void {
         const f = @extern(*const fn (*TopoDS_Shape) callconv(.c) void, .{ .name = "_ZN12TopoDS_ShapeD2Ev" });
@@ -398,7 +727,7 @@ pub const TopoDS_Shape = extern struct {
     }
     pub fn clone(self: *const TopoDS_Shape) TopoDS_Shape {
         var out: TopoDS_Shape = undefined;
-        const f = @extern(*const fn (*TopoDS_Shape, *const TopoDS_Shape) callconv(.c) void, .{ .name = "graven_occt_t4" });
+        const f = @extern(*const fn (*TopoDS_Shape, *const TopoDS_Shape) callconv(.c) void, .{ .name = "graven_occt_t15" });
         f(&out, self);
         return out;
     }
@@ -417,12 +746,12 @@ pub const TopoDS_Edge = extern struct {
         return rt.upcastConst(B, self);
     }
     pub fn deinit(self: *TopoDS_Edge) void {
-        const f = @extern(*const fn (*TopoDS_Edge) callconv(.c) void, .{ .name = "graven_occt_t5" });
+        const f = @extern(*const fn (*TopoDS_Edge) callconv(.c) void, .{ .name = "graven_occt_t16" });
         f(self);
     }
     pub fn clone(self: *const TopoDS_Edge) TopoDS_Edge {
         var out: TopoDS_Edge = undefined;
-        const f = @extern(*const fn (*TopoDS_Edge, *const TopoDS_Edge) callconv(.c) void, .{ .name = "graven_occt_t6" });
+        const f = @extern(*const fn (*TopoDS_Edge, *const TopoDS_Edge) callconv(.c) void, .{ .name = "graven_occt_t17" });
         f(&out, self);
         return out;
     }
@@ -441,12 +770,12 @@ pub const TopoDS_Wire = extern struct {
         return rt.upcastConst(B, self);
     }
     pub fn deinit(self: *TopoDS_Wire) void {
-        const f = @extern(*const fn (*TopoDS_Wire) callconv(.c) void, .{ .name = "graven_occt_t7" });
+        const f = @extern(*const fn (*TopoDS_Wire) callconv(.c) void, .{ .name = "graven_occt_t18" });
         f(self);
     }
     pub fn clone(self: *const TopoDS_Wire) TopoDS_Wire {
         var out: TopoDS_Wire = undefined;
-        const f = @extern(*const fn (*TopoDS_Wire, *const TopoDS_Wire) callconv(.c) void, .{ .name = "graven_occt_t8" });
+        const f = @extern(*const fn (*TopoDS_Wire, *const TopoDS_Wire) callconv(.c) void, .{ .name = "graven_occt_t19" });
         f(&out, self);
         return out;
     }
@@ -465,14 +794,344 @@ pub const TopoDS_Face = extern struct {
         return rt.upcastConst(B, self);
     }
     pub fn deinit(self: *TopoDS_Face) void {
-        const f = @extern(*const fn (*TopoDS_Face) callconv(.c) void, .{ .name = "graven_occt_t9" });
+        const f = @extern(*const fn (*TopoDS_Face) callconv(.c) void, .{ .name = "graven_occt_t20" });
         f(self);
     }
     pub fn clone(self: *const TopoDS_Face) TopoDS_Face {
         var out: TopoDS_Face = undefined;
-        const f = @extern(*const fn (*TopoDS_Face, *const TopoDS_Face) callconv(.c) void, .{ .name = "graven_occt_t10" });
+        const f = @extern(*const fn (*TopoDS_Face, *const TopoDS_Face) callconv(.c) void, .{ .name = "graven_occt_t21" });
         f(&out, self);
         return out;
+    }
+};
+
+/// `TopoDS_Compound` (object, 24 bytes)
+pub const TopoDS_Compound = extern struct {
+    _: [24]u8 align(8),
+
+    pub const cpp_name = "TopoDS_Compound";
+    pub const Base = TopoDS_Shape;
+    pub fn as(self: *TopoDS_Compound, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TopoDS_Compound, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn deinit(self: *TopoDS_Compound) void {
+        const f = @extern(*const fn (*TopoDS_Compound) callconv(.c) void, .{ .name = "graven_occt_t22" });
+        f(self);
+    }
+    pub fn clone(self: *const TopoDS_Compound) TopoDS_Compound {
+        var out: TopoDS_Compound = undefined;
+        const f = @extern(*const fn (*TopoDS_Compound, *const TopoDS_Compound) callconv(.c) void, .{ .name = "graven_occt_t23" });
+        f(&out, self);
+        return out;
+    }
+};
+
+/// `TopLoc_Location` (object, 8 bytes)
+pub const TopLoc_Location = extern struct {
+    _: [8]u8 align(8),
+
+    pub const cpp_name = "TopLoc_Location";
+    pub fn init(self: *TopLoc_Location) void {
+        const f = @extern(*const fn (*TopLoc_Location) callconv(.c) void, .{ .name = "graven_occt_t24" });
+        f(self);
+    }
+    pub fn Transformation(self: *const TopLoc_Location) Error!*const gp_Trsf {
+        const f = @extern(*const fn (*const TopLoc_Location) callconv(.c) *const gp_Trsf, .{ .name = "_ZNK15TopLoc_Location14TransformationEv" });
+        return try rt.guard(*const gp_Trsf, f, .{ self });
+    }
+    pub fn deinit(self: *TopLoc_Location) void {
+        const f = @extern(*const fn (*TopLoc_Location) callconv(.c) void, .{ .name = "_ZN15TopLoc_LocationD2Ev" });
+        f(self);
+    }
+    pub fn clone(self: *const TopLoc_Location) TopLoc_Location {
+        var out: TopLoc_Location = undefined;
+        const f = @extern(*const fn (*TopLoc_Location, *const TopLoc_Location) callconv(.c) void, .{ .name = "graven_occt_t25" });
+        f(&out, self);
+        return out;
+    }
+};
+
+/// `TopoDS_Builder` (object, 1 bytes)
+pub const TopoDS_Builder = extern struct {
+    _: [1]u8 align(1),
+
+    pub const cpp_name = "TopoDS_Builder";
+    pub fn MakeCompound(self: *const TopoDS_Builder, a0: *TopoDS_Compound) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Builder, *TopoDS_Compound) callconv(.c) void, .{ .name = "_ZNK14TopoDS_Builder12MakeCompoundER15TopoDS_Compound" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Add(self: *const TopoDS_Builder, a0: *TopoDS_Shape, a1: *const TopoDS_Shape) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Builder, *TopoDS_Shape, *const TopoDS_Shape) callconv(.c) void, .{ .name = "_ZNK14TopoDS_Builder3AddER12TopoDS_ShapeRKS0_" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+};
+
+/// `BRep_Builder` (object, 1 bytes)
+pub const BRep_Builder = extern struct {
+    _: [1]u8 align(1),
+
+    pub const cpp_name = "BRep_Builder";
+    pub const Base = TopoDS_Builder;
+    pub fn as(self: *BRep_Builder, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRep_Builder, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRep_Builder) Error!void {
+        const f = @extern(*const fn (*BRep_Builder) callconv(.c) void, .{ .name = "graven_occt_t26" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn deinit(self: *BRep_Builder) void {
+        const f = @extern(*const fn (*BRep_Builder) callconv(.c) void, .{ .name = "graven_occt_t27" });
+        f(self);
+    }
+};
+
+/// `TopExp_Explorer` (object, 1184 bytes)
+pub const TopExp_Explorer = extern struct {
+    _: [1184]u8 align(8),
+
+    pub const cpp_name = "TopExp_Explorer";
+    pub fn init(self: *TopExp_Explorer, a0: *const TopoDS_Shape, a1: TopAbs_ShapeEnum, a2: TopAbs_ShapeEnum) Error!void {
+        const f = @extern(*const fn (*TopExp_Explorer, *const TopoDS_Shape, TopAbs_ShapeEnum, TopAbs_ShapeEnum) callconv(.c) void, .{ .name = "_ZN15TopExp_ExplorerC1ERK12TopoDS_Shape16TopAbs_ShapeEnumS3_" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+    pub fn More(self: *const TopExp_Explorer) bool {
+        const f = @extern(*const fn (*const TopExp_Explorer) callconv(.c) bool, .{ .name = "graven_occt_t28" });
+        return f(self);
+    }
+    pub fn Next(self: *TopExp_Explorer) Error!void {
+        const f = @extern(*const fn (*TopExp_Explorer) callconv(.c) void, .{ .name = "_ZN15TopExp_Explorer4NextEv" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Current(self: *const TopExp_Explorer) *const TopoDS_Shape {
+        const f = @extern(*const fn (*const TopExp_Explorer) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK15TopExp_Explorer7CurrentEv" });
+        return f(self);
+    }
+    pub fn deinit(self: *TopExp_Explorer) void {
+        const f = @extern(*const fn (*TopExp_Explorer) callconv(.c) void, .{ .name = "_ZN15TopExp_ExplorerD1Ev" });
+        f(self);
+    }
+};
+
+/// `NCollection_BaseList` (object, 40 bytes)
+pub const NCollection_BaseList = extern struct {
+    _: [40]u8 align(8),
+
+    pub const cpp_name = "NCollection_BaseList";
+    pub fn Extent(self: *const NCollection_BaseList) c_int {
+        const f = @extern(*const fn (*const NCollection_BaseList) callconv(.c) c_int, .{ .name = "graven_occt_t29" });
+        return f(self);
+    }
+};
+
+/// `NCollection_List<TopoDS_Shape>` (object, 40 bytes)
+pub const ListOfShape = extern struct {
+    _: [40]u8 align(8),
+
+    pub const cpp_name = "NCollection_List<TopoDS_Shape>";
+    pub const Base = NCollection_BaseList;
+    pub fn as(self: *ListOfShape, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const ListOfShape, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *ListOfShape) Error!void {
+        const f = @extern(*const fn (*ListOfShape) callconv(.c) void, .{ .name = "_ZN16NCollection_ListI12TopoDS_ShapeEC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Append(self: *ListOfShape, a0: *const TopoDS_Shape) Error!*TopoDS_Shape {
+        const f = @extern(*const fn (*ListOfShape, *const TopoDS_Shape) callconv(.c) *TopoDS_Shape, .{ .name = "_ZN16NCollection_ListI12TopoDS_ShapeE6AppendERKS0_" });
+        return try rt.guard(*TopoDS_Shape, f, .{ self, a0 });
+    }
+    pub fn First(self: *const ListOfShape) Error!*const TopoDS_Shape {
+        const f = @extern(*const fn (*const ListOfShape) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK16NCollection_ListI12TopoDS_ShapeE5FirstEv" });
+        return try rt.guard(*const TopoDS_Shape, f, .{ self });
+    }
+    pub fn Last(self: *const ListOfShape) Error!*const TopoDS_Shape {
+        const f = @extern(*const fn (*const ListOfShape) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK16NCollection_ListI12TopoDS_ShapeE4LastEv" });
+        return try rt.guard(*const TopoDS_Shape, f, .{ self });
+    }
+    pub fn deinit(self: *ListOfShape) void {
+        const f = @extern(*const fn (*ListOfShape) callconv(.c) void, .{ .name = "_ZN16NCollection_ListI12TopoDS_ShapeED1Ev" });
+        f(self);
+    }
+};
+
+/// `NCollection_TListIterator<TopoDS_Shape>` (object, 16 bytes)
+pub const ListOfShapeIterator = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "NCollection_TListIterator<TopoDS_Shape>";
+    pub fn init(self: *ListOfShapeIterator, a0: *const NCollection_BaseList) void {
+        const f = @extern(*const fn (*ListOfShapeIterator, *const NCollection_BaseList) callconv(.c) void, .{ .name = "_ZN25NCollection_TListIteratorI12TopoDS_ShapeEC1ERK20NCollection_BaseList" });
+        f(self, a0);
+    }
+    pub fn More(self: *const ListOfShapeIterator) bool {
+        const f = @extern(*const fn (*const ListOfShapeIterator) callconv(.c) bool, .{ .name = "_ZNK25NCollection_TListIteratorI12TopoDS_ShapeE4MoreEv" });
+        return f(self);
+    }
+    pub fn Next(self: *ListOfShapeIterator) void {
+        const f = @extern(*const fn (*ListOfShapeIterator) callconv(.c) void, .{ .name = "_ZN25NCollection_TListIteratorI12TopoDS_ShapeE4NextEv" });
+        f(self);
+    }
+    pub fn Value(self: *const ListOfShapeIterator) *const TopoDS_Shape {
+        const f = @extern(*const fn (*const ListOfShapeIterator) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK25NCollection_TListIteratorI12TopoDS_ShapeE5ValueEv" });
+        return f(self);
+    }
+    pub fn deinit(self: *ListOfShapeIterator) void {
+        const f = @extern(*const fn (*ListOfShapeIterator) callconv(.c) void, .{ .name = "graven_occt_t30" });
+        f(self);
+    }
+};
+
+/// `NCollection_BaseMap` (object, 56 bytes)
+pub const NCollection_BaseMap = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_BaseMap";
+    pub fn Extent(self: *const NCollection_BaseMap) c_int {
+        const f = @extern(*const fn (*const NCollection_BaseMap) callconv(.c) c_int, .{ .name = "graven_occt_t31" });
+        return f(self);
+    }
+};
+
+/// `NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>` (object, 56 bytes)
+pub const IndexedMapOfShape = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>";
+    pub const Base = NCollection_BaseMap;
+    pub fn as(self: *IndexedMapOfShape, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const IndexedMapOfShape, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *IndexedMapOfShape) Error!void {
+        const f = @extern(*const fn (*IndexedMapOfShape) callconv(.c) void, .{ .name = "_ZN22NCollection_IndexedMapI12TopoDS_Shape23TopTools_ShapeMapHasherEC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Add(self: *IndexedMapOfShape, a0: *const TopoDS_Shape) Error!c_int {
+        const f = @extern(*const fn (*IndexedMapOfShape, *const TopoDS_Shape) callconv(.c) c_int, .{ .name = "_ZN22NCollection_IndexedMapI12TopoDS_Shape23TopTools_ShapeMapHasherE3AddERKS0_" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+    pub fn FindIndex(self: *const IndexedMapOfShape, a0: *const TopoDS_Shape) Error!c_int {
+        const f = @extern(*const fn (*const IndexedMapOfShape, *const TopoDS_Shape) callconv(.c) c_int, .{ .name = "_ZNK22NCollection_IndexedMapI12TopoDS_Shape23TopTools_ShapeMapHasherE9FindIndexERKS0_" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+    pub fn FindKey(self: *const IndexedMapOfShape, a0: c_int) Error!*const TopoDS_Shape {
+        const f = @extern(*const fn (*const IndexedMapOfShape, c_int) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK22NCollection_IndexedMapI12TopoDS_Shape23TopTools_ShapeMapHasherE7FindKeyEi" });
+        return try rt.guard(*const TopoDS_Shape, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *IndexedMapOfShape) void {
+        const f = @extern(*const fn (*IndexedMapOfShape) callconv(.c) void, .{ .name = "_ZN22NCollection_IndexedMapI12TopoDS_Shape23TopTools_ShapeMapHasherED1Ev" });
+        f(self);
+    }
+};
+
+/// `NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>` (object, 56 bytes)
+pub const IndexedDataMapOfShapeListOfShape = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>";
+    pub const Base = NCollection_BaseMap;
+    pub fn as(self: *IndexedDataMapOfShapeListOfShape, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const IndexedDataMapOfShapeListOfShape, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *IndexedDataMapOfShapeListOfShape) Error!void {
+        const f = @extern(*const fn (*IndexedDataMapOfShapeListOfShape) callconv(.c) void, .{ .name = "_ZN26NCollection_IndexedDataMapI12TopoDS_Shape16NCollection_ListIS0_E23TopTools_ShapeMapHasherEC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn FindIndex(self: *const IndexedDataMapOfShapeListOfShape, a0: *const TopoDS_Shape) Error!c_int {
+        const f = @extern(*const fn (*const IndexedDataMapOfShapeListOfShape, *const TopoDS_Shape) callconv(.c) c_int, .{ .name = "_ZNK26NCollection_IndexedDataMapI12TopoDS_Shape16NCollection_ListIS0_E23TopTools_ShapeMapHasherE9FindIndexERKS0_" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+    pub fn FindFromIndex(self: *const IndexedDataMapOfShapeListOfShape, a0: c_int) Error!*const ListOfShape {
+        const f = @extern(*const fn (*const IndexedDataMapOfShapeListOfShape, c_int) callconv(.c) *const ListOfShape, .{ .name = "_ZNK26NCollection_IndexedDataMapI12TopoDS_Shape16NCollection_ListIS0_E23TopTools_ShapeMapHasherE13FindFromIndexEi" });
+        return try rt.guard(*const ListOfShape, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *IndexedDataMapOfShapeListOfShape) void {
+        const f = @extern(*const fn (*IndexedDataMapOfShapeListOfShape) callconv(.c) void, .{ .name = "_ZN26NCollection_IndexedDataMapI12TopoDS_Shape16NCollection_ListIS0_E23TopTools_ShapeMapHasherED1Ev" });
+        f(self);
+    }
+};
+
+/// `TopExp` (static, 1 bytes)
+pub const TopExp = extern struct {
+
+    pub const cpp_name = "TopExp";
+    pub fn MapShapes(a0: *const TopoDS_Shape, a1: TopAbs_ShapeEnum, a2: *IndexedMapOfShape) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Shape, TopAbs_ShapeEnum, *IndexedMapOfShape) callconv(.c) void, .{ .name = "_ZN6TopExp9MapShapesERK12TopoDS_Shape16TopAbs_ShapeEnumR22NCollection_IndexedMapIS0_23TopTools_ShapeMapHasherE" });
+        try rt.guard(void, f, .{ a0, a1, a2 });
+    }
+    pub fn MapShapesAndAncestors(a0: *const TopoDS_Shape, a1: TopAbs_ShapeEnum, a2: TopAbs_ShapeEnum, a3: *IndexedDataMapOfShapeListOfShape) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Shape, TopAbs_ShapeEnum, TopAbs_ShapeEnum, *IndexedDataMapOfShapeListOfShape) callconv(.c) void, .{ .name = "_ZN6TopExp21MapShapesAndAncestorsERK12TopoDS_Shape16TopAbs_ShapeEnumS3_R26NCollection_IndexedDataMapIS0_16NCollection_ListIS0_E23TopTools_ShapeMapHasherE" });
+        try rt.guard(void, f, .{ a0, a1, a2, a3 });
+    }
+};
+
+/// `TCollection_AsciiString` (object, 16 bytes)
+pub const TCollection_AsciiString = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "TCollection_AsciiString";
+    pub fn init(self: *TCollection_AsciiString, a0: ?[*:0]const u8) Error!void {
+        const f = @extern(*const fn (*TCollection_AsciiString, ?[*:0]const u8) callconv(.c) void, .{ .name = "_ZN23TCollection_AsciiStringC2EPKc" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *TCollection_AsciiString) void {
+        const f = @extern(*const fn (*TCollection_AsciiString) callconv(.c) void, .{ .name = "_ZN23TCollection_AsciiStringD1Ev" });
+        f(self);
+    }
+};
+
+/// `TCollection_ExtendedString` (object, 16 bytes)
+pub const TCollection_ExtendedString = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "TCollection_ExtendedString";
+    pub fn init(self: *TCollection_ExtendedString, a0: ?[*:0]const u8, a1: bool) Error!void {
+        const f = @extern(*const fn (*TCollection_ExtendedString, ?[*:0]const u8, bool) callconv(.c) void, .{ .name = "_ZN26TCollection_ExtendedStringC1EPKcb" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *TCollection_ExtendedString) void {
+        const f = @extern(*const fn (*TCollection_ExtendedString) callconv(.c) void, .{ .name = "_ZN26TCollection_ExtendedStringD1Ev" });
+        f(self);
+    }
+};
+
+/// `NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>` (object, 56 bytes)
+pub const IndexedDataMapOfStringString = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>";
+    pub const Base = NCollection_BaseMap;
+    pub fn as(self: *IndexedDataMapOfStringString, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const IndexedDataMapOfStringString, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *IndexedDataMapOfStringString) Error!void {
+        const f = @extern(*const fn (*IndexedDataMapOfStringString) callconv(.c) void, .{ .name = "_ZN26NCollection_IndexedDataMapI23TCollection_AsciiStringS0_25NCollection_DefaultHasherIS0_EEC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Add(self: *IndexedDataMapOfStringString, a0: *const TCollection_AsciiString, a1: *const TCollection_AsciiString) Error!c_int {
+        const f = @extern(*const fn (*IndexedDataMapOfStringString, *const TCollection_AsciiString, *const TCollection_AsciiString) callconv(.c) c_int, .{ .name = "_ZN26NCollection_IndexedDataMapI23TCollection_AsciiStringS0_25NCollection_DefaultHasherIS0_EE3AddERKS0_S5_" });
+        return try rt.guard(c_int, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *IndexedDataMapOfStringString) void {
+        const f = @extern(*const fn (*IndexedDataMapOfStringString) callconv(.c) void, .{ .name = "_ZN26NCollection_IndexedDataMapI23TCollection_AsciiStringS0_25NCollection_DefaultHasherIS0_EED1Ev" });
+        f(self);
     }
 };
 
@@ -482,7 +1141,7 @@ pub const Message_ProgressRange = extern struct {
 
     pub const cpp_name = "Message_ProgressRange";
     pub fn init(self: *Message_ProgressRange) Error!void {
-        const f = @extern(*const fn (*Message_ProgressRange) callconv(.c) void, .{ .name = "graven_occt_t11" });
+        const f = @extern(*const fn (*Message_ProgressRange) callconv(.c) void, .{ .name = "graven_occt_t32" });
         try rt.guard(void, f, .{ self });
     }
     pub fn deinit(self: *Message_ProgressRange) void {
@@ -497,6 +1156,10 @@ pub const Standard_Transient = extern struct {
 
     pub const cpp_name = "Standard_Transient";
     pub const transient = true;
+    pub fn isKind(self: *const Standard_Transient, a0: ?[*:0]const u8) Error!bool {
+        const f = @extern(*const fn (*const Standard_Transient, ?[*:0]const u8) callconv(.c) bool, .{ .name = "_ZNK18Standard_Transient6IsKindEPKc" });
+        return try rt.guard(bool, f, .{ self, a0 });
+    }
 };
 
 /// `Geom_Geometry` (transient, 16 bytes)
@@ -512,6 +1175,12 @@ pub const Geom_Geometry = extern struct {
     pub fn asConst(self: *const Geom_Geometry, comptime B: type) *const B {
         return rt.upcastConst(B, self);
     }
+    pub fn Copy(self: *const Geom_Geometry) Error!Handle(Geom_Geometry) {
+        var out: Handle(Geom_Geometry) = undefined;
+        const f = rt.virtualFn(*const fn (*Handle(Geom_Geometry), *const Geom_Geometry) callconv(.c) void, self, 5);
+        try rt.guard(void, f, .{ &out, self });
+        return out;
+    }
 };
 
 /// `Geom_Curve` (transient, 16 bytes)
@@ -525,6 +1194,27 @@ pub const Geom_Curve = extern struct {
         return rt.upcast(B, self);
     }
     pub fn asConst(self: *const Geom_Curve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn Value(self: *const Geom_Curve, a0: f64) Error!gp_Pnt {
+        var out: gp_Pnt = undefined;
+        const f = @extern(*const fn (*gp_Pnt, *const Geom_Curve, f64) callconv(.c) void, .{ .name = "graven_occt_t33" });
+        try rt.guard(void, f, .{ &out, self, a0 });
+        return out;
+    }
+};
+
+/// `Geom_Line` (transient, 64 bytes)
+pub const Geom_Line = extern struct {
+    _: [64]u8 align(8),
+
+    pub const cpp_name = "Geom_Line";
+    pub const Base = Geom_Curve;
+    pub const transient = true;
+    pub fn as(self: *Geom_Line, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Geom_Line, comptime B: type) *const B {
         return rt.upcastConst(B, self);
     }
 };
@@ -542,6 +1232,10 @@ pub const Geom_Conic = extern struct {
     pub fn asConst(self: *const Geom_Conic, comptime B: type) *const B {
         return rt.upcastConst(B, self);
     }
+    pub fn Position(self: *const Geom_Conic) Error!*const gp_Ax2 {
+        const f = @extern(*const fn (*const Geom_Conic) callconv(.c) *const gp_Ax2, .{ .name = "graven_occt_t34" });
+        return try rt.guard(*const gp_Ax2, f, .{ self });
+    }
 };
 
 /// `Geom_BoundedCurve` (transient, 16 bytes)
@@ -556,6 +1250,36 @@ pub const Geom_BoundedCurve = extern struct {
     }
     pub fn asConst(self: *const Geom_BoundedCurve, comptime B: type) *const B {
         return rt.upcastConst(B, self);
+    }
+};
+
+/// `Geom_TrimmedCurve` (transient, 40 bytes)
+pub const Geom_TrimmedCurve = extern struct {
+    _: [40]u8 align(8),
+
+    pub const cpp_name = "Geom_TrimmedCurve";
+    pub const Base = Geom_BoundedCurve;
+    pub const transient = true;
+    pub fn as(self: *Geom_TrimmedCurve, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Geom_TrimmedCurve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn new(a0: *const Handle(Geom_Curve), a1: f64, a2: f64, a3: bool, a4: bool) Error!Handle(Geom_TrimmedCurve) {
+        const self: *Geom_TrimmedCurve = @ptrCast(@alignCast(allocate(@sizeOf(Geom_TrimmedCurve)) orelse return error.OutOfMemory));
+        const f = @extern(*const fn (*Geom_TrimmedCurve, *const Handle(Geom_Curve), f64, f64, bool, bool) callconv(.c) void, .{ .name = "_ZN17Geom_TrimmedCurveC1ERKN11opencascade6handleI10Geom_CurveEEddbb" });
+        rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 }) catch |e| {
+            free(self);
+            return e;
+        };
+        return Handle(Geom_TrimmedCurve).adopt(self);
+    }
+    pub fn BasisCurve(self: *const Geom_TrimmedCurve) Error!Handle(Geom_Curve) {
+        var out: Handle(Geom_Curve) = undefined;
+        const f = @extern(*const fn (*Handle(Geom_Curve), *const Geom_TrimmedCurve) callconv(.c) void, .{ .name = "_ZNK17Geom_TrimmedCurve10BasisCurveEv" });
+        try rt.guard(void, f, .{ &out, self });
+        return out;
     }
 };
 
@@ -581,6 +1305,10 @@ pub const Geom_Circle = extern struct {
         };
         return Handle(Geom_Circle).adopt(self);
     }
+    pub fn Radius(self: *const Geom_Circle) Error!f64 {
+        const f = @extern(*const fn (*const Geom_Circle) callconv(.c) f64, .{ .name = "_ZNK11Geom_Circle6RadiusEv" });
+        return try rt.guard(f64, f, .{ self });
+    }
 };
 
 /// `Geom_Ellipse` (transient, 128 bytes)
@@ -604,6 +1332,14 @@ pub const Geom_Ellipse = extern struct {
             return e;
         };
         return Handle(Geom_Ellipse).adopt(self);
+    }
+    pub fn MajorRadius(self: *const Geom_Ellipse) Error!f64 {
+        const f = @extern(*const fn (*const Geom_Ellipse) callconv(.c) f64, .{ .name = "_ZNK12Geom_Ellipse11MajorRadiusEv" });
+        return try rt.guard(f64, f, .{ self });
+    }
+    pub fn MinorRadius(self: *const Geom_Ellipse) Error!f64 {
+        const f = @extern(*const fn (*const Geom_Ellipse) callconv(.c) f64, .{ .name = "_ZNK12Geom_Ellipse11MinorRadiusEv" });
+        return try rt.guard(f64, f, .{ self });
     }
 };
 
@@ -637,6 +1373,107 @@ pub const Geom_BezierCurve = extern struct {
             return e;
         };
         return Handle(Geom_BezierCurve).adopt(self);
+    }
+    pub fn Segment(self: *Geom_BezierCurve, a0: f64, a1: f64) Error!void {
+        const f = @extern(*const fn (*Geom_BezierCurve, f64, f64) callconv(.c) void, .{ .name = "_ZN16Geom_BezierCurve7SegmentEdd" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn NbPoles(self: *const Geom_BezierCurve) Error!c_int {
+        const f = @extern(*const fn (*const Geom_BezierCurve) callconv(.c) c_int, .{ .name = "_ZNK16Geom_BezierCurve7NbPolesEv" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn Pole(self: *const Geom_BezierCurve, a0: c_int) Error!*const gp_Pnt {
+        const f = @extern(*const fn (*const Geom_BezierCurve, c_int) callconv(.c) *const gp_Pnt, .{ .name = "_ZNK16Geom_BezierCurve4PoleEi" });
+        return try rt.guard(*const gp_Pnt, f, .{ self, a0 });
+    }
+    pub fn Weight(self: *const Geom_BezierCurve, a0: c_int) Error!f64 {
+        const f = @extern(*const fn (*const Geom_BezierCurve, c_int) callconv(.c) f64, .{ .name = "_ZNK16Geom_BezierCurve6WeightEi" });
+        return try rt.guard(f64, f, .{ self, a0 });
+    }
+    pub fn IsRational(self: *const Geom_BezierCurve) Error!bool {
+        const f = @extern(*const fn (*const Geom_BezierCurve) callconv(.c) bool, .{ .name = "_ZNK16Geom_BezierCurve10IsRationalEv" });
+        return try rt.guard(bool, f, .{ self });
+    }
+};
+
+/// `Geom_BSplineCurve` (transient, 256 bytes)
+pub const Geom_BSplineCurve = extern struct {
+    _: [256]u8 align(8),
+
+    pub const cpp_name = "Geom_BSplineCurve";
+    pub const Base = Geom_BoundedCurve;
+    pub const transient = true;
+    pub fn as(self: *Geom_BSplineCurve, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Geom_BSplineCurve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn Segment(self: *Geom_BSplineCurve, a0: f64, a1: f64, a2: f64) Error!void {
+        const f = @extern(*const fn (*Geom_BSplineCurve, f64, f64, f64) callconv(.c) void, .{ .name = "_ZN17Geom_BSplineCurve7SegmentEddd" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+};
+
+/// `GeomConvert` (static, 1 bytes)
+pub const GeomConvert = extern struct {
+
+    pub const cpp_name = "GeomConvert";
+    pub fn CurveToBSplineCurve(a0: *const Handle(Geom_Curve), a1: Convert_ParameterisationType) Error!Handle(Geom_BSplineCurve) {
+        var out: Handle(Geom_BSplineCurve) = undefined;
+        const f = @extern(*const fn (*Handle(Geom_BSplineCurve), *const Handle(Geom_Curve), Convert_ParameterisationType) callconv(.c) void, .{ .name = "_ZN11GeomConvert19CurveToBSplineCurveERKN11opencascade6handleI10Geom_CurveEE28Convert_ParameterisationType" });
+        try rt.guard(void, f, .{ &out, a0, a1 });
+        return out;
+    }
+};
+
+/// `GeomConvert_BSplineCurveToBezierCurve` (object, 8 bytes)
+pub const GeomConvert_BSplineCurveToBezierCurve = extern struct {
+    _: [8]u8 align(8),
+
+    pub const cpp_name = "GeomConvert_BSplineCurveToBezierCurve";
+    pub fn init(self: *GeomConvert_BSplineCurveToBezierCurve, a0: *const Handle(Geom_BSplineCurve)) Error!void {
+        const f = @extern(*const fn (*GeomConvert_BSplineCurveToBezierCurve, *const Handle(Geom_BSplineCurve)) callconv(.c) void, .{ .name = "_ZN37GeomConvert_BSplineCurveToBezierCurveC1ERKN11opencascade6handleI17Geom_BSplineCurveEE" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn NbArcs(self: *const GeomConvert_BSplineCurveToBezierCurve) Error!c_int {
+        const f = @extern(*const fn (*const GeomConvert_BSplineCurveToBezierCurve) callconv(.c) c_int, .{ .name = "_ZNK37GeomConvert_BSplineCurveToBezierCurve6NbArcsEv" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn Arc(self: *GeomConvert_BSplineCurveToBezierCurve, a0: c_int) Error!Handle(Geom_BezierCurve) {
+        var out: Handle(Geom_BezierCurve) = undefined;
+        const f = @extern(*const fn (*Handle(Geom_BezierCurve), *GeomConvert_BSplineCurveToBezierCurve, c_int) callconv(.c) void, .{ .name = "_ZN37GeomConvert_BSplineCurveToBezierCurve3ArcEi" });
+        try rt.guard(void, f, .{ &out, self, a0 });
+        return out;
+    }
+    pub fn deinit(self: *GeomConvert_BSplineCurveToBezierCurve) void {
+        const f = @extern(*const fn (*GeomConvert_BSplineCurveToBezierCurve) callconv(.c) void, .{ .name = "_ZN37GeomConvert_BSplineCurveToBezierCurveD2Ev" });
+        f(self);
+    }
+};
+
+/// `GeomConvert_ApproxCurve` (object, 24 bytes)
+pub const GeomConvert_ApproxCurve = extern struct {
+    _: [24]u8 align(8),
+
+    pub const cpp_name = "GeomConvert_ApproxCurve";
+    pub fn init(self: *GeomConvert_ApproxCurve, a0: *const Handle(Geom_Curve), a1: f64, a2: GeomAbs_Shape, a3: c_int, a4: c_int) Error!void {
+        const f = @extern(*const fn (*GeomConvert_ApproxCurve, *const Handle(Geom_Curve), f64, GeomAbs_Shape, c_int, c_int) callconv(.c) void, .{ .name = "_ZN23GeomConvert_ApproxCurveC1ERKN11opencascade6handleI10Geom_CurveEEd13GeomAbs_Shapeii" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 });
+    }
+    pub fn HasResult(self: *const GeomConvert_ApproxCurve) Error!bool {
+        const f = @extern(*const fn (*const GeomConvert_ApproxCurve) callconv(.c) bool, .{ .name = "_ZNK23GeomConvert_ApproxCurve9HasResultEv" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn Curve(self: *const GeomConvert_ApproxCurve) Error!Handle(Geom_BSplineCurve) {
+        var out: Handle(Geom_BSplineCurve) = undefined;
+        const f = @extern(*const fn (*Handle(Geom_BSplineCurve), *const GeomConvert_ApproxCurve) callconv(.c) void, .{ .name = "_ZNK23GeomConvert_ApproxCurve5CurveEv" });
+        try rt.guard(void, f, .{ &out, self });
+        return out;
+    }
+    pub fn deinit(self: *GeomConvert_ApproxCurve) void {
+        const f = @extern(*const fn (*GeomConvert_ApproxCurve) callconv(.c) void, .{ .name = "_ZN23GeomConvert_ApproxCurveD2Ev" });
+        f(self);
     }
 };
 
@@ -765,6 +1602,10 @@ pub const BRepBuilderAPI_MakeWire = extern struct {
         const f = @extern(*const fn (*BRepBuilderAPI_MakeWire, *const TopoDS_Edge) callconv(.c) void, .{ .name = "_ZN23BRepBuilderAPI_MakeWire3AddERK11TopoDS_Edge" });
         try rt.guard(void, f, .{ self, a0 });
     }
+    pub fn Edge(self: *const BRepBuilderAPI_MakeWire) Error!*const TopoDS_Edge {
+        const f = @extern(*const fn (*const BRepBuilderAPI_MakeWire) callconv(.c) *const TopoDS_Edge, .{ .name = "_ZNK23BRepBuilderAPI_MakeWire4EdgeEv" });
+        return try rt.guard(*const TopoDS_Edge, f, .{ self });
+    }
     pub fn Wire(self: *BRepBuilderAPI_MakeWire) Error!*const TopoDS_Wire {
         const f = @extern(*const fn (*BRepBuilderAPI_MakeWire) callconv(.c) *const TopoDS_Wire, .{ .name = "_ZN23BRepBuilderAPI_MakeWire4WireEv" });
         return try rt.guard(*const TopoDS_Wire, f, .{ self });
@@ -845,7 +1686,7 @@ pub const ShapeFix_Face = extern struct {
     }
     pub fn Face(self: *const ShapeFix_Face) Error!TopoDS_Face {
         var out: TopoDS_Face = undefined;
-        const f = @extern(*const fn (*TopoDS_Face, *const ShapeFix_Face) callconv(.c) void, .{ .name = "graven_occt_t12" });
+        const f = @extern(*const fn (*TopoDS_Face, *const ShapeFix_Face) callconv(.c) void, .{ .name = "graven_occt_t35" });
         try rt.guard(void, f, .{ &out, self });
         return out;
     }
@@ -917,6 +1758,16 @@ pub const BRepAlgoAPI_BuilderAlgo = extern struct {
     pub fn asConst(self: *const BRepAlgoAPI_BuilderAlgo, comptime B: type) *const B {
         return rt.upcastConst(B, self);
     }
+    pub fn SetArguments(self: *BRepAlgoAPI_BuilderAlgo, a0: *const ListOfShape) Error!void {
+        const f = @extern(*const fn (*BRepAlgoAPI_BuilderAlgo, *const ListOfShape) callconv(.c) void, .{ .name = "graven_occt_t36" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn History(self: *const BRepAlgoAPI_BuilderAlgo) Error!Handle(BRepTools_History) {
+        var out: Handle(BRepTools_History) = undefined;
+        const f = @extern(*const fn (*Handle(BRepTools_History), *const BRepAlgoAPI_BuilderAlgo) callconv(.c) void, .{ .name = "graven_occt_t37" });
+        try rt.guard(void, f, .{ &out, self });
+        return out;
+    }
 };
 
 /// `BRepAlgoAPI_BooleanOperation` (object, 264 bytes)
@@ -930,6 +1781,10 @@ pub const BRepAlgoAPI_BooleanOperation = extern struct {
     }
     pub fn asConst(self: *const BRepAlgoAPI_BooleanOperation, comptime B: type) *const B {
         return rt.upcastConst(B, self);
+    }
+    pub fn SetTools(self: *BRepAlgoAPI_BooleanOperation, a0: *const ListOfShape) Error!void {
+        const f = @extern(*const fn (*BRepAlgoAPI_BooleanOperation, *const ListOfShape) callconv(.c) void, .{ .name = "graven_occt_t38" });
+        try rt.guard(void, f, .{ self, a0 });
     }
 };
 
@@ -951,6 +1806,115 @@ pub const BRepAlgoAPI_Cut = extern struct {
     }
     pub fn deinit(self: *BRepAlgoAPI_Cut) void {
         const f = @extern(*const fn (*BRepAlgoAPI_Cut) callconv(.c) void, .{ .name = "_ZN15BRepAlgoAPI_CutD1Ev" });
+        f(self);
+    }
+};
+
+/// `BRepAlgoAPI_Fuse` (object, 264 bytes)
+pub const BRepAlgoAPI_Fuse = extern struct {
+    _: [264]u8 align(8),
+
+    pub const cpp_name = "BRepAlgoAPI_Fuse";
+    pub const Base = BRepAlgoAPI_BooleanOperation;
+    pub fn as(self: *BRepAlgoAPI_Fuse, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepAlgoAPI_Fuse, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepAlgoAPI_Fuse) Error!void {
+        const f = @extern(*const fn (*BRepAlgoAPI_Fuse) callconv(.c) void, .{ .name = "_ZN16BRepAlgoAPI_FuseC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn initPair(self: *BRepAlgoAPI_Fuse, a0: *const TopoDS_Shape, a1: *const TopoDS_Shape, a2: *const Message_ProgressRange) Error!void {
+        const f = @extern(*const fn (*BRepAlgoAPI_Fuse, *const TopoDS_Shape, *const TopoDS_Shape, *const Message_ProgressRange) callconv(.c) void, .{ .name = "_ZN16BRepAlgoAPI_FuseC1ERK12TopoDS_ShapeS2_RK21Message_ProgressRange" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+    pub fn deinit(self: *BRepAlgoAPI_Fuse) void {
+        const f = @extern(*const fn (*BRepAlgoAPI_Fuse) callconv(.c) void, .{ .name = "_ZN16BRepAlgoAPI_FuseD1Ev" });
+        f(self);
+    }
+};
+
+/// `BRepAlgoAPI_Common` (object, 264 bytes)
+pub const BRepAlgoAPI_Common = extern struct {
+    _: [264]u8 align(8),
+
+    pub const cpp_name = "BRepAlgoAPI_Common";
+    pub const Base = BRepAlgoAPI_BooleanOperation;
+    pub fn as(self: *BRepAlgoAPI_Common, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepAlgoAPI_Common, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepAlgoAPI_Common, a0: *const TopoDS_Shape, a1: *const TopoDS_Shape, a2: *const Message_ProgressRange) Error!void {
+        const f = @extern(*const fn (*BRepAlgoAPI_Common, *const TopoDS_Shape, *const TopoDS_Shape, *const Message_ProgressRange) callconv(.c) void, .{ .name = "_ZN18BRepAlgoAPI_CommonC1ERK12TopoDS_ShapeS2_RK21Message_ProgressRange" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+    pub fn deinit(self: *BRepAlgoAPI_Common) void {
+        const f = @extern(*const fn (*BRepAlgoAPI_Common) callconv(.c) void, .{ .name = "_ZN18BRepAlgoAPI_CommonD1Ev" });
+        f(self);
+    }
+};
+
+/// `BRepTools_History` (transient, 184 bytes)
+pub const BRepTools_History = extern struct {
+    _: [184]u8 align(8),
+
+    pub const cpp_name = "BRepTools_History";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *BRepTools_History, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepTools_History, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn IsRemoved(self: *const BRepTools_History, a0: *const TopoDS_Shape) Error!bool {
+        const f = @extern(*const fn (*const BRepTools_History, *const TopoDS_Shape) callconv(.c) bool, .{ .name = "_ZNK17BRepTools_History9IsRemovedERK12TopoDS_Shape" });
+        return try rt.guard(bool, f, .{ self, a0 });
+    }
+    pub fn Modified(self: *const BRepTools_History, a0: *const TopoDS_Shape) Error!*const ListOfShape {
+        const f = @extern(*const fn (*const BRepTools_History, *const TopoDS_Shape) callconv(.c) *const ListOfShape, .{ .name = "_ZNK17BRepTools_History8ModifiedERK12TopoDS_Shape" });
+        return try rt.guard(*const ListOfShape, f, .{ self, a0 });
+    }
+    pub fn Merge(self: *BRepTools_History, a0: *const Handle(BRepTools_History)) Error!void {
+        const f = @extern(*const fn (*BRepTools_History, *const Handle(BRepTools_History)) callconv(.c) void, .{ .name = "_ZN17BRepTools_History5MergeERKN11opencascade6handleIS_EE" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+};
+
+/// `ShapeUpgrade_UnifySameDomain` (object, 328 bytes)
+pub const ShapeUpgrade_UnifySameDomain = extern struct {
+    _: [328]u8 align(8),
+
+    pub const cpp_name = "ShapeUpgrade_UnifySameDomain";
+    pub const Base = Standard_Transient;
+    pub fn as(self: *ShapeUpgrade_UnifySameDomain, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const ShapeUpgrade_UnifySameDomain, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *ShapeUpgrade_UnifySameDomain, a0: *const TopoDS_Shape, a1: bool, a2: bool, a3: bool) Error!void {
+        const f = @extern(*const fn (*ShapeUpgrade_UnifySameDomain, *const TopoDS_Shape, bool, bool, bool) callconv(.c) void, .{ .name = "_ZN28ShapeUpgrade_UnifySameDomainC1ERK12TopoDS_Shapebbb" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn Build(self: *ShapeUpgrade_UnifySameDomain) Error!void {
+        const f = @extern(*const fn (*ShapeUpgrade_UnifySameDomain) callconv(.c) void, .{ .name = "_ZN28ShapeUpgrade_UnifySameDomain5BuildEv" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Shape(self: *const ShapeUpgrade_UnifySameDomain) Error!*const TopoDS_Shape {
+        const f = @extern(*const fn (*const ShapeUpgrade_UnifySameDomain) callconv(.c) *const TopoDS_Shape, .{ .name = "graven_occt_t39" });
+        return try rt.guard(*const TopoDS_Shape, f, .{ self });
+    }
+    pub fn History(self: *ShapeUpgrade_UnifySameDomain) Error!*Handle(BRepTools_History) {
+        const f = @extern(*const fn (*ShapeUpgrade_UnifySameDomain) callconv(.c) *Handle(BRepTools_History), .{ .name = "graven_occt_t40" });
+        return try rt.guard(*Handle(BRepTools_History), f, .{ self });
+    }
+    pub fn deinit(self: *ShapeUpgrade_UnifySameDomain) void {
+        const f = @extern(*const fn (*ShapeUpgrade_UnifySameDomain) callconv(.c) void, .{ .name = "_ZN28ShapeUpgrade_UnifySameDomainD2Ev" });
         f(self);
     }
 };
@@ -993,6 +1957,1244 @@ pub const BRepOffsetAPI_MakePipeShell = extern struct {
     }
 };
 
+/// `BRepPrimAPI_MakeOneAxis` (object, 80 bytes)
+pub const BRepPrimAPI_MakeOneAxis = extern struct {
+    _: [80]u8 align(8),
+
+    pub const cpp_name = "BRepPrimAPI_MakeOneAxis";
+    pub const Base = BRepBuilderAPI_MakeShape;
+    pub fn as(self: *BRepPrimAPI_MakeOneAxis, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepPrimAPI_MakeOneAxis, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepPrimAPI_MakeRevol` (object, 528 bytes)
+pub const BRepPrimAPI_MakeRevol = extern struct {
+    _: [528]u8 align(8),
+
+    pub const cpp_name = "BRepPrimAPI_MakeRevol";
+    pub const Base = BRepPrimAPI_MakeSweep;
+    pub fn as(self: *BRepPrimAPI_MakeRevol, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepPrimAPI_MakeRevol, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepPrimAPI_MakeRevol, a0: *const TopoDS_Shape, a1: *const gp_Ax1, a2: f64, a3: bool) Error!void {
+        const f = @extern(*const fn (*BRepPrimAPI_MakeRevol, *const TopoDS_Shape, *const gp_Ax1, f64, bool) callconv(.c) void, .{ .name = "_ZN21BRepPrimAPI_MakeRevolC1ERK12TopoDS_ShapeRK6gp_Ax1db" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn deinit(self: *BRepPrimAPI_MakeRevol) void {
+        const f = @extern(*const fn (*BRepPrimAPI_MakeRevol) callconv(.c) void, .{ .name = "_ZN21BRepPrimAPI_MakeRevolD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepBuilderAPI_ModifyShape` (object, 432 bytes)
+pub const BRepBuilderAPI_ModifyShape = extern struct {
+    _: [432]u8 align(8),
+
+    pub const cpp_name = "BRepBuilderAPI_ModifyShape";
+    pub const Base = BRepBuilderAPI_MakeShape;
+    pub fn as(self: *BRepBuilderAPI_ModifyShape, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepBuilderAPI_ModifyShape, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepBuilderAPI_Transform` (object, 560 bytes)
+pub const BRepBuilderAPI_Transform = extern struct {
+    _: [560]u8 align(8),
+
+    pub const cpp_name = "BRepBuilderAPI_Transform";
+    pub const Base = BRepBuilderAPI_ModifyShape;
+    pub fn as(self: *BRepBuilderAPI_Transform, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepBuilderAPI_Transform, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepBuilderAPI_Transform, a0: *const TopoDS_Shape, a1: *const gp_Trsf, a2: bool, a3: bool) Error!void {
+        const f = @extern(*const fn (*BRepBuilderAPI_Transform, *const TopoDS_Shape, *const gp_Trsf, bool, bool) callconv(.c) void, .{ .name = "_ZN24BRepBuilderAPI_TransformC1ERK12TopoDS_ShapeRK7gp_Trsfbb" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn deinit(self: *BRepBuilderAPI_Transform) void {
+        const f = @extern(*const fn (*BRepBuilderAPI_Transform) callconv(.c) void, .{ .name = "_ZN24BRepBuilderAPI_TransformD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepCheck_Analyzer` (object, 88 bytes)
+pub const BRepCheck_Analyzer = extern struct {
+    _: [88]u8 align(8),
+
+    pub const cpp_name = "BRepCheck_Analyzer";
+    pub fn init(self: *BRepCheck_Analyzer, a0: *const TopoDS_Shape, a1: bool, a2: bool, a3: bool) Error!void {
+        const f = @extern(*const fn (*BRepCheck_Analyzer, *const TopoDS_Shape, bool, bool, bool) callconv(.c) void, .{ .name = "_ZN18BRepCheck_AnalyzerC2ERK12TopoDS_Shapebbb" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn IsValid(self: *const BRepCheck_Analyzer) Error!bool {
+        const f = @extern(*const fn (*const BRepCheck_Analyzer) callconv(.c) bool, .{ .name = "graven_occt_t41" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn deinit(self: *BRepCheck_Analyzer) void {
+        const f = @extern(*const fn (*BRepCheck_Analyzer) callconv(.c) void, .{ .name = "_ZN18BRepCheck_AnalyzerD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepFilletAPI_LocalOperation` (object, 80 bytes)
+pub const BRepFilletAPI_LocalOperation = extern struct {
+    _: [80]u8 align(8),
+
+    pub const cpp_name = "BRepFilletAPI_LocalOperation";
+    pub const Base = BRepBuilderAPI_MakeShape;
+    pub fn as(self: *BRepFilletAPI_LocalOperation, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepFilletAPI_LocalOperation, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepFilletAPI_MakeFillet` (object, 960 bytes)
+pub const BRepFilletAPI_MakeFillet = extern struct {
+    _: [960]u8 align(8),
+
+    pub const cpp_name = "BRepFilletAPI_MakeFillet";
+    pub const Base = BRepFilletAPI_LocalOperation;
+    pub fn as(self: *BRepFilletAPI_MakeFillet, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepFilletAPI_MakeFillet, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepFilletAPI_MakeFillet, a0: *const TopoDS_Shape, a1: ChFi3d_FilletShape) Error!void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeFillet, *const TopoDS_Shape, ChFi3d_FilletShape) callconv(.c) void, .{ .name = "_ZN24BRepFilletAPI_MakeFilletC1ERK12TopoDS_Shape18ChFi3d_FilletShape" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn Add(self: *BRepFilletAPI_MakeFillet, a0: f64, a1: *const TopoDS_Edge) Error!void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeFillet, f64, *const TopoDS_Edge) callconv(.c) void, .{ .name = "_ZN24BRepFilletAPI_MakeFillet3AddEdRK11TopoDS_Edge" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *BRepFilletAPI_MakeFillet) void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeFillet) callconv(.c) void, .{ .name = "_ZN24BRepFilletAPI_MakeFilletD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepFilletAPI_MakeChamfer` (object, 960 bytes)
+pub const BRepFilletAPI_MakeChamfer = extern struct {
+    _: [960]u8 align(8),
+
+    pub const cpp_name = "BRepFilletAPI_MakeChamfer";
+    pub const Base = BRepFilletAPI_LocalOperation;
+    pub fn as(self: *BRepFilletAPI_MakeChamfer, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepFilletAPI_MakeChamfer, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepFilletAPI_MakeChamfer, a0: *const TopoDS_Shape) Error!void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeChamfer, *const TopoDS_Shape) callconv(.c) void, .{ .name = "_ZN25BRepFilletAPI_MakeChamferC1ERK12TopoDS_Shape" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Add(self: *BRepFilletAPI_MakeChamfer, a0: f64, a1: *const TopoDS_Edge) Error!void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeChamfer, f64, *const TopoDS_Edge) callconv(.c) void, .{ .name = "_ZN25BRepFilletAPI_MakeChamfer3AddEdRK11TopoDS_Edge" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *BRepFilletAPI_MakeChamfer) void {
+        const f = @extern(*const fn (*BRepFilletAPI_MakeChamfer) callconv(.c) void, .{ .name = "_ZN25BRepFilletAPI_MakeChamferD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepOffsetAPI_MakeOffsetShape` (object, 2240 bytes)
+pub const BRepOffsetAPI_MakeOffsetShape = extern struct {
+    _: [2240]u8 align(8),
+
+    pub const cpp_name = "BRepOffsetAPI_MakeOffsetShape";
+    pub const Base = BRepBuilderAPI_MakeShape;
+    pub fn as(self: *BRepOffsetAPI_MakeOffsetShape, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepOffsetAPI_MakeOffsetShape, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepOffsetAPI_MakeThickSolid` (object, 2240 bytes)
+pub const BRepOffsetAPI_MakeThickSolid = extern struct {
+    _: [2240]u8 align(8),
+
+    pub const cpp_name = "BRepOffsetAPI_MakeThickSolid";
+    pub const Base = BRepOffsetAPI_MakeOffsetShape;
+    pub fn as(self: *BRepOffsetAPI_MakeThickSolid, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepOffsetAPI_MakeThickSolid, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepOffsetAPI_MakeThickSolid) Error!void {
+        const f = @extern(*const fn (*BRepOffsetAPI_MakeThickSolid) callconv(.c) void, .{ .name = "_ZN28BRepOffsetAPI_MakeThickSolidC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn MakeThickSolidBySimple(self: *BRepOffsetAPI_MakeThickSolid, a0: *const TopoDS_Shape, a1: f64) Error!void {
+        const f = @extern(*const fn (*BRepOffsetAPI_MakeThickSolid, *const TopoDS_Shape, f64) callconv(.c) void, .{ .name = "_ZN28BRepOffsetAPI_MakeThickSolid22MakeThickSolidBySimpleERK12TopoDS_Shaped" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *BRepOffsetAPI_MakeThickSolid) void {
+        const f = @extern(*const fn (*BRepOffsetAPI_MakeThickSolid) callconv(.c) void, .{ .name = "graven_occt_t42" });
+        f(self);
+    }
+};
+
+/// `BRepBuilderAPI_Sewing` (transient, 968 bytes)
+pub const BRepBuilderAPI_Sewing = extern struct {
+    _: [968]u8 align(8),
+
+    pub const cpp_name = "BRepBuilderAPI_Sewing";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *BRepBuilderAPI_Sewing, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepBuilderAPI_Sewing, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn new(a0: f64, a1: bool, a2: bool, a3: bool, a4: bool) Error!Handle(BRepBuilderAPI_Sewing) {
+        const self: *BRepBuilderAPI_Sewing = @ptrCast(@alignCast(allocate(@sizeOf(BRepBuilderAPI_Sewing)) orelse return error.OutOfMemory));
+        const f = @extern(*const fn (*BRepBuilderAPI_Sewing, f64, bool, bool, bool, bool) callconv(.c) void, .{ .name = "_ZN21BRepBuilderAPI_SewingC1Edbbbb" });
+        rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 }) catch |e| {
+            free(self);
+            return e;
+        };
+        return Handle(BRepBuilderAPI_Sewing).adopt(self);
+    }
+    pub fn Add(self: *BRepBuilderAPI_Sewing, a0: *const TopoDS_Shape) Error!void {
+        const f = @extern(*const fn (*BRepBuilderAPI_Sewing, *const TopoDS_Shape) callconv(.c) void, .{ .name = "_ZN21BRepBuilderAPI_Sewing3AddERK12TopoDS_Shape" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Perform(self: *BRepBuilderAPI_Sewing, a0: *const Message_ProgressRange) Error!void {
+        const f = @extern(*const fn (*BRepBuilderAPI_Sewing, *const Message_ProgressRange) callconv(.c) void, .{ .name = "_ZN21BRepBuilderAPI_Sewing7PerformERK21Message_ProgressRange" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn SewedShape(self: *const BRepBuilderAPI_Sewing) Error!*const TopoDS_Shape {
+        const f = @extern(*const fn (*const BRepBuilderAPI_Sewing) callconv(.c) *const TopoDS_Shape, .{ .name = "_ZNK21BRepBuilderAPI_Sewing10SewedShapeEv" });
+        return try rt.guard(*const TopoDS_Shape, f, .{ self });
+    }
+};
+
+/// `BRepExtrema_DistShapeShape` (object, 792 bytes)
+pub const BRepExtrema_DistShapeShape = extern struct {
+    _: [792]u8 align(8),
+
+    pub const cpp_name = "BRepExtrema_DistShapeShape";
+    pub fn init(self: *BRepExtrema_DistShapeShape, a0: *const TopoDS_Shape, a1: *const TopoDS_Shape, a2: Extrema_ExtFlag, a3: Extrema_ExtAlgo, a4: *const Message_ProgressRange) Error!void {
+        const f = @extern(*const fn (*BRepExtrema_DistShapeShape, *const TopoDS_Shape, *const TopoDS_Shape, Extrema_ExtFlag, Extrema_ExtAlgo, *const Message_ProgressRange) callconv(.c) void, .{ .name = "_ZN26BRepExtrema_DistShapeShapeC1ERK12TopoDS_ShapeS2_15Extrema_ExtFlag15Extrema_ExtAlgoRK21Message_ProgressRange" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 });
+    }
+    pub fn IsDone(self: *const BRepExtrema_DistShapeShape) Error!bool {
+        const f = @extern(*const fn (*const BRepExtrema_DistShapeShape) callconv(.c) bool, .{ .name = "graven_occt_t43" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn Value(self: *const BRepExtrema_DistShapeShape) Error!f64 {
+        const f = @extern(*const fn (*const BRepExtrema_DistShapeShape) callconv(.c) f64, .{ .name = "_ZNK26BRepExtrema_DistShapeShape5ValueEv" });
+        return try rt.guard(f64, f, .{ self });
+    }
+    pub fn deinit(self: *BRepExtrema_DistShapeShape) void {
+        const f = @extern(*const fn (*BRepExtrema_DistShapeShape) callconv(.c) void, .{ .name = "_ZN26BRepExtrema_DistShapeShapeD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepClass3d_SClassifier` (object, 32 bytes)
+pub const BRepClass3d_SClassifier = extern struct {
+    _: [32]u8 align(8),
+
+    pub const cpp_name = "BRepClass3d_SClassifier";
+    pub fn State(self: *const BRepClass3d_SClassifier) Error!TopAbs_State {
+        const f = @extern(*const fn (*const BRepClass3d_SClassifier) callconv(.c) TopAbs_State, .{ .name = "_ZNK23BRepClass3d_SClassifier5StateEv" });
+        return try rt.guard(TopAbs_State, f, .{ self });
+    }
+};
+
+/// `BRepClass3d_SolidClassifier` (object, 2600 bytes)
+pub const BRepClass3d_SolidClassifier = extern struct {
+    _: [2600]u8 align(8),
+
+    pub const cpp_name = "BRepClass3d_SolidClassifier";
+    pub const Base = BRepClass3d_SClassifier;
+    pub fn as(self: *BRepClass3d_SolidClassifier, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepClass3d_SolidClassifier, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepClass3d_SolidClassifier, a0: *const TopoDS_Shape) Error!void {
+        const f = @extern(*const fn (*BRepClass3d_SolidClassifier, *const TopoDS_Shape) callconv(.c) void, .{ .name = "_ZN27BRepClass3d_SolidClassifierC1ERK12TopoDS_Shape" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Perform(self: *BRepClass3d_SolidClassifier, a0: *const gp_Pnt, a1: f64) Error!void {
+        const f = @extern(*const fn (*BRepClass3d_SolidClassifier, *const gp_Pnt, f64) callconv(.c) void, .{ .name = "_ZN27BRepClass3d_SolidClassifier7PerformERK6gp_Pntd" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *BRepClass3d_SolidClassifier) void {
+        const f = @extern(*const fn (*BRepClass3d_SolidClassifier) callconv(.c) void, .{ .name = "_ZN27BRepClass3d_SolidClassifierD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepGProp_Face` (object, 704 bytes)
+pub const BRepGProp_Face = extern struct {
+    _: [704]u8 align(8),
+
+    pub const cpp_name = "BRepGProp_Face";
+    pub fn init(self: *BRepGProp_Face, a0: *const TopoDS_Face, a1: bool) Error!void {
+        const f = @extern(*const fn (*BRepGProp_Face, *const TopoDS_Face, bool) callconv(.c) void, .{ .name = "graven_occt_t44" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn Bounds(self: *const BRepGProp_Face, a0: *f64, a1: *f64, a2: *f64, a3: *f64) Error!void {
+        const f = @extern(*const fn (*const BRepGProp_Face, *f64, *f64, *f64, *f64) callconv(.c) void, .{ .name = "_ZNK14BRepGProp_Face6BoundsERdS0_S0_S0_" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn Normal(self: *const BRepGProp_Face, a0: f64, a1: f64, a2: *gp_Pnt, a3: *gp_Vec) Error!void {
+        const f = @extern(*const fn (*const BRepGProp_Face, f64, f64, *gp_Pnt, *gp_Vec) callconv(.c) void, .{ .name = "_ZNK14BRepGProp_Face6NormalEddR6gp_PntR6gp_Vec" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn deinit(self: *BRepGProp_Face) void {
+        const f = @extern(*const fn (*BRepGProp_Face) callconv(.c) void, .{ .name = "_ZN14BRepGProp_FaceD2Ev" });
+        f(self);
+    }
+};
+
+/// `Adaptor3d_Curve` (object, 16 bytes)
+pub const Adaptor3d_Curve = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "Adaptor3d_Curve";
+    pub const Base = Standard_Transient;
+    pub fn as(self: *Adaptor3d_Curve, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Adaptor3d_Curve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn FirstParameter(self: *const Adaptor3d_Curve) Error!f64 {
+        const f = rt.virtualFn(*const fn (*const Adaptor3d_Curve) callconv(.c) f64, self, 5);
+        return try rt.guard(f64, f, .{ self });
+    }
+    pub fn LastParameter(self: *const Adaptor3d_Curve) Error!f64 {
+        const f = rt.virtualFn(*const fn (*const Adaptor3d_Curve) callconv(.c) f64, self, 6);
+        return try rt.guard(f64, f, .{ self });
+    }
+    pub fn Value(self: *const Adaptor3d_Curve, a0: f64) Error!gp_Pnt {
+        var out: gp_Pnt = undefined;
+        const f = @extern(*const fn (*gp_Pnt, *const Adaptor3d_Curve, f64) callconv(.c) void, .{ .name = "graven_occt_t45" });
+        try rt.guard(void, f, .{ &out, self, a0 });
+        return out;
+    }
+    pub fn GetType(self: *const Adaptor3d_Curve) Error!GeomAbs_CurveType {
+        const f = rt.virtualFn(*const fn (*const Adaptor3d_Curve) callconv(.c) GeomAbs_CurveType, self, 15);
+        return try rt.guard(GeomAbs_CurveType, f, .{ self });
+    }
+};
+
+/// `GeomAdaptor_TransformedCurve` (object, 304 bytes)
+pub const GeomAdaptor_TransformedCurve = extern struct {
+    _: [304]u8 align(8),
+
+    pub const cpp_name = "GeomAdaptor_TransformedCurve";
+    pub const Base = Adaptor3d_Curve;
+    pub fn as(self: *GeomAdaptor_TransformedCurve, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const GeomAdaptor_TransformedCurve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepAdaptor_Curve` (object, 328 bytes)
+pub const BRepAdaptor_Curve = extern struct {
+    _: [328]u8 align(8),
+
+    pub const cpp_name = "BRepAdaptor_Curve";
+    pub const Base = GeomAdaptor_TransformedCurve;
+    pub fn as(self: *BRepAdaptor_Curve, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepAdaptor_Curve, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepAdaptor_Curve, a0: *const TopoDS_Edge) Error!void {
+        const f = @extern(*const fn (*BRepAdaptor_Curve, *const TopoDS_Edge) callconv(.c) void, .{ .name = "_ZN17BRepAdaptor_CurveC1ERK11TopoDS_Edge" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *BRepAdaptor_Curve) void {
+        const f = @extern(*const fn (*BRepAdaptor_Curve) callconv(.c) void, .{ .name = "_ZN17BRepAdaptor_CurveD2Ev" });
+        f(self);
+    }
+};
+
+/// `Adaptor3d_Surface` (object, 16 bytes)
+pub const Adaptor3d_Surface = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "Adaptor3d_Surface";
+    pub const Base = Standard_Transient;
+    pub fn as(self: *Adaptor3d_Surface, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Adaptor3d_Surface, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn GetType(self: *const Adaptor3d_Surface) Error!GeomAbs_SurfaceType {
+        const f = rt.virtualFn(*const fn (*const Adaptor3d_Surface) callconv(.c) GeomAbs_SurfaceType, self, 25);
+        return try rt.guard(GeomAbs_SurfaceType, f, .{ self });
+    }
+    pub fn Plane(self: *const Adaptor3d_Surface) Error!gp_Pln {
+        const f = rt.virtualFn(*const fn (*const Adaptor3d_Surface) callconv(.c) gp_Pln, self, 26);
+        return try rt.guard(gp_Pln, f, .{ self });
+    }
+};
+
+/// `GeomAdaptor_TransformedSurface` (object, 536 bytes)
+pub const GeomAdaptor_TransformedSurface = extern struct {
+    _: [536]u8 align(8),
+
+    pub const cpp_name = "GeomAdaptor_TransformedSurface";
+    pub const Base = Adaptor3d_Surface;
+    pub fn as(self: *GeomAdaptor_TransformedSurface, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const GeomAdaptor_TransformedSurface, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `BRepAdaptor_Surface` (object, 560 bytes)
+pub const BRepAdaptor_Surface = extern struct {
+    _: [560]u8 align(8),
+
+    pub const cpp_name = "BRepAdaptor_Surface";
+    pub const Base = GeomAdaptor_TransformedSurface;
+    pub fn as(self: *BRepAdaptor_Surface, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepAdaptor_Surface, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepAdaptor_Surface, a0: *const TopoDS_Face, a1: bool) Error!void {
+        const f = @extern(*const fn (*BRepAdaptor_Surface, *const TopoDS_Face, bool) callconv(.c) void, .{ .name = "_ZN19BRepAdaptor_SurfaceC1ERK11TopoDS_Faceb" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn deinit(self: *BRepAdaptor_Surface) void {
+        const f = @extern(*const fn (*BRepAdaptor_Surface) callconv(.c) void, .{ .name = "_ZN19BRepAdaptor_SurfaceD2Ev" });
+        f(self);
+    }
+};
+
+/// `GeomLProp_SLPropsBase<BRepAdaptor_Surface>` (object, 864 bytes)
+pub const BRepLProp_SLProps = extern struct {
+    _: [864]u8 align(8),
+
+    pub const cpp_name = "GeomLProp_SLPropsBase<BRepAdaptor_Surface>";
+    pub fn init(self: *BRepLProp_SLProps, a0: *const BRepAdaptor_Surface, a1: f64, a2: f64, a3: c_int, a4: f64) Error!void {
+        const f = @extern(*const fn (*BRepLProp_SLProps, *const BRepAdaptor_Surface, f64, f64, c_int, f64) callconv(.c) void, .{ .name = "_ZN21GeomLProp_SLPropsBaseI19BRepAdaptor_SurfaceN18LProp_SurfaceUtils12DirectAccessEEC1ERKS0_ddid" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 });
+    }
+    pub fn IsNormalDefined(self: *BRepLProp_SLProps) Error!bool {
+        const f = @extern(*const fn (*BRepLProp_SLProps) callconv(.c) bool, .{ .name = "_ZN21GeomLProp_SLPropsBaseI19BRepAdaptor_SurfaceN18LProp_SurfaceUtils12DirectAccessEE15IsNormalDefinedEv" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn Normal(self: *BRepLProp_SLProps) Error!*const gp_Dir {
+        const f = @extern(*const fn (*BRepLProp_SLProps) callconv(.c) *const gp_Dir, .{ .name = "_ZN21GeomLProp_SLPropsBaseI19BRepAdaptor_SurfaceN18LProp_SurfaceUtils12DirectAccessEE6NormalEv" });
+        return try rt.guard(*const gp_Dir, f, .{ self });
+    }
+    pub fn deinit(self: *BRepLProp_SLProps) void {
+        const f = @extern(*const fn (*BRepLProp_SLProps) callconv(.c) void, .{ .name = "graven_occt_t46" });
+        f(self);
+    }
+};
+
+/// `GCPnts_QuasiUniformDeflection` (object, 136 bytes)
+pub const GCPnts_QuasiUniformDeflection = extern struct {
+    _: [136]u8 align(8),
+
+    pub const cpp_name = "GCPnts_QuasiUniformDeflection";
+    pub fn init(self: *GCPnts_QuasiUniformDeflection, a0: *const Adaptor3d_Curve, a1: f64, a2: GeomAbs_Shape) Error!void {
+        const f = @extern(*const fn (*GCPnts_QuasiUniformDeflection, *const Adaptor3d_Curve, f64, GeomAbs_Shape) callconv(.c) void, .{ .name = "_ZN29GCPnts_QuasiUniformDeflectionC1ERK15Adaptor3d_Curved13GeomAbs_Shape" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+    pub fn IsDone(self: *const GCPnts_QuasiUniformDeflection) Error!bool {
+        const f = @extern(*const fn (*const GCPnts_QuasiUniformDeflection) callconv(.c) bool, .{ .name = "graven_occt_t47" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn NbPoints(self: *const GCPnts_QuasiUniformDeflection) Error!c_int {
+        const f = @extern(*const fn (*const GCPnts_QuasiUniformDeflection) callconv(.c) c_int, .{ .name = "graven_occt_t48" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn Value(self: *const GCPnts_QuasiUniformDeflection, a0: c_int) Error!gp_Pnt {
+        const f = @extern(*const fn (*const GCPnts_QuasiUniformDeflection, c_int) callconv(.c) gp_Pnt, .{ .name = "_ZNK29GCPnts_QuasiUniformDeflection5ValueEi" });
+        return try rt.guard(gp_Pnt, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *GCPnts_QuasiUniformDeflection) void {
+        const f = @extern(*const fn (*GCPnts_QuasiUniformDeflection) callconv(.c) void, .{ .name = "_ZN29GCPnts_QuasiUniformDeflectionD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRepTools` (static, 1 bytes)
+pub const BRepTools = extern struct {
+
+    pub const cpp_name = "BRepTools";
+    pub fn UVBounds(a0: *const TopoDS_Face, a1: *f64, a2: *f64, a3: *f64, a4: *f64) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Face, *f64, *f64, *f64, *f64) callconv(.c) void, .{ .name = "_ZN9BRepTools8UVBoundsERK11TopoDS_FaceRdS3_S3_S3_" });
+        try rt.guard(void, f, .{ a0, a1, a2, a3, a4 });
+    }
+    pub fn OuterWire(a0: *const TopoDS_Face) Error!TopoDS_Wire {
+        var out: TopoDS_Wire = undefined;
+        const f = @extern(*const fn (*TopoDS_Wire, *const TopoDS_Face) callconv(.c) void, .{ .name = "_ZN9BRepTools9OuterWireERK11TopoDS_Face" });
+        try rt.guard(void, f, .{ &out, a0 });
+        return out;
+    }
+};
+
+/// `BRepTools_WireExplorer` (object, 208 bytes)
+pub const BRepTools_WireExplorer = extern struct {
+    _: [208]u8 align(8),
+
+    pub const cpp_name = "BRepTools_WireExplorer";
+    pub fn init(self: *BRepTools_WireExplorer, a0: *const TopoDS_Wire, a1: *const TopoDS_Face) Error!void {
+        const f = @extern(*const fn (*BRepTools_WireExplorer, *const TopoDS_Wire, *const TopoDS_Face) callconv(.c) void, .{ .name = "_ZN22BRepTools_WireExplorerC1ERK11TopoDS_WireRK11TopoDS_Face" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn More(self: *const BRepTools_WireExplorer) Error!bool {
+        const f = @extern(*const fn (*const BRepTools_WireExplorer) callconv(.c) bool, .{ .name = "_ZNK22BRepTools_WireExplorer4MoreEv" });
+        return try rt.guard(bool, f, .{ self });
+    }
+    pub fn Next(self: *BRepTools_WireExplorer) Error!void {
+        const f = @extern(*const fn (*BRepTools_WireExplorer) callconv(.c) void, .{ .name = "_ZN22BRepTools_WireExplorer4NextEv" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Current(self: *const BRepTools_WireExplorer) Error!*const TopoDS_Edge {
+        const f = @extern(*const fn (*const BRepTools_WireExplorer) callconv(.c) *const TopoDS_Edge, .{ .name = "_ZNK22BRepTools_WireExplorer7CurrentEv" });
+        return try rt.guard(*const TopoDS_Edge, f, .{ self });
+    }
+    pub fn deinit(self: *BRepTools_WireExplorer) void {
+        const f = @extern(*const fn (*BRepTools_WireExplorer) callconv(.c) void, .{ .name = "_ZN22BRepTools_WireExplorerD2Ev" });
+        f(self);
+    }
+};
+
+/// `BRep_Tool` (static, 1 bytes)
+pub const BRep_Tool = extern struct {
+
+    pub const cpp_name = "BRep_Tool";
+    pub fn Curve(a0: *const TopoDS_Edge, a1: *f64, a2: *f64) Error!Handle(Geom_Curve) {
+        var out: Handle(Geom_Curve) = undefined;
+        const f = @extern(*const fn (*Handle(Geom_Curve), *const TopoDS_Edge, *f64, *f64) callconv(.c) void, .{ .name = "_ZN9BRep_Tool5CurveERK11TopoDS_EdgeRdS3_" });
+        try rt.guard(void, f, .{ &out, a0, a1, a2 });
+        return out;
+    }
+    pub fn Triangulation(a0: *const TopoDS_Face, a1: *TopLoc_Location, a2: c_uint) Error!*const Handle(Poly_Triangulation) {
+        const f = @extern(*const fn (*const TopoDS_Face, *TopLoc_Location, c_uint) callconv(.c) *const Handle(Poly_Triangulation), .{ .name = "_ZN9BRep_Tool13TriangulationERK11TopoDS_FaceR15TopLoc_Locationj" });
+        return try rt.guard(*const Handle(Poly_Triangulation), f, .{ a0, a1, a2 });
+    }
+    pub fn PolygonOnTriangulation(a0: *const TopoDS_Edge, a1: *const Handle(Poly_Triangulation), a2: *const TopLoc_Location) Error!*const Handle(Poly_PolygonOnTriangulation) {
+        const f = @extern(*const fn (*const TopoDS_Edge, *const Handle(Poly_Triangulation), *const TopLoc_Location) callconv(.c) *const Handle(Poly_PolygonOnTriangulation), .{ .name = "_ZN9BRep_Tool22PolygonOnTriangulationERK11TopoDS_EdgeRKN11opencascade6handleI18Poly_TriangulationEERK15TopLoc_Location" });
+        return try rt.guard(*const Handle(Poly_PolygonOnTriangulation), f, .{ a0, a1, a2 });
+    }
+    pub fn Degenerated(a0: *const TopoDS_Edge) Error!bool {
+        const f = @extern(*const fn (*const TopoDS_Edge) callconv(.c) bool, .{ .name = "_ZN9BRep_Tool11DegeneratedERK11TopoDS_Edge" });
+        return try rt.guard(bool, f, .{ a0 });
+    }
+    pub fn IsClosed(a0: *const TopoDS_Edge, a1: *const TopoDS_Face) Error!bool {
+        const f = @extern(*const fn (*const TopoDS_Edge, *const TopoDS_Face) callconv(.c) bool, .{ .name = "_ZN9BRep_Tool8IsClosedERK11TopoDS_EdgeRK11TopoDS_Face" });
+        return try rt.guard(bool, f, .{ a0, a1 });
+    }
+    pub fn HasContinuity(a0: *const TopoDS_Edge, a1: *const TopoDS_Face, a2: *const TopoDS_Face) Error!bool {
+        const f = @extern(*const fn (*const TopoDS_Edge, *const TopoDS_Face, *const TopoDS_Face) callconv(.c) bool, .{ .name = "_ZN9BRep_Tool13HasContinuityERK11TopoDS_EdgeRK11TopoDS_FaceS5_" });
+        return try rt.guard(bool, f, .{ a0, a1, a2 });
+    }
+    pub fn Continuity(a0: *const TopoDS_Edge, a1: *const TopoDS_Face, a2: *const TopoDS_Face) Error!GeomAbs_Shape {
+        const f = @extern(*const fn (*const TopoDS_Edge, *const TopoDS_Face, *const TopoDS_Face) callconv(.c) GeomAbs_Shape, .{ .name = "_ZN9BRep_Tool10ContinuityERK11TopoDS_EdgeRK11TopoDS_FaceS5_" });
+        return try rt.guard(GeomAbs_Shape, f, .{ a0, a1, a2 });
+    }
+};
+
+/// `BRepBndLib` (static, 1 bytes)
+pub const BRepBndLib = extern struct {
+
+    pub const cpp_name = "BRepBndLib";
+    pub fn Add(a0: *const TopoDS_Shape, a1: *Bnd_Box, a2: bool) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Shape, *Bnd_Box, bool) callconv(.c) void, .{ .name = "_ZN10BRepBndLib3AddERK12TopoDS_ShapeR7Bnd_Boxb" });
+        try rt.guard(void, f, .{ a0, a1, a2 });
+    }
+};
+
+/// `Poly_Triangulation` (transient, 320 bytes)
+pub const Poly_Triangulation = extern struct {
+    _: [if (windows) 208 else 320]u8 align(8),
+
+    pub const cpp_name = "Poly_Triangulation";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *Poly_Triangulation, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Poly_Triangulation, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn NbNodes(self: *const Poly_Triangulation) Error!c_int {
+        const f = @extern(*const fn (*const Poly_Triangulation) callconv(.c) c_int, .{ .name = "graven_occt_t49" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn NbTriangles(self: *const Poly_Triangulation) Error!c_int {
+        const f = @extern(*const fn (*const Poly_Triangulation) callconv(.c) c_int, .{ .name = "graven_occt_t50" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn Node(self: *const Poly_Triangulation, a0: c_int) Error!gp_Pnt {
+        var out: gp_Pnt = undefined;
+        const f = @extern(*const fn (*gp_Pnt, *const Poly_Triangulation, c_int) callconv(.c) void, .{ .name = "graven_occt_t51" });
+        try rt.guard(void, f, .{ &out, self, a0 });
+        return out;
+    }
+    pub fn Triangle(self: *const Poly_Triangulation, a0: c_int) Error!*const Poly_Triangle {
+        const f = @extern(*const fn (*const Poly_Triangulation, c_int) callconv(.c) *const Poly_Triangle, .{ .name = "graven_occt_t52" });
+        return try rt.guard(*const Poly_Triangle, f, .{ self, a0 });
+    }
+};
+
+/// `Poly_PolygonOnTriangulation` (transient, 72 bytes)
+pub const Poly_PolygonOnTriangulation = extern struct {
+    _: [72]u8 align(8),
+
+    pub const cpp_name = "Poly_PolygonOnTriangulation";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *Poly_PolygonOnTriangulation, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Poly_PolygonOnTriangulation, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn NbNodes(self: *const Poly_PolygonOnTriangulation) Error!c_int {
+        const f = @extern(*const fn (*const Poly_PolygonOnTriangulation) callconv(.c) c_int, .{ .name = "graven_occt_t53" });
+        return try rt.guard(c_int, f, .{ self });
+    }
+    pub fn Node(self: *const Poly_PolygonOnTriangulation, a0: c_int) Error!c_int {
+        const f = @extern(*const fn (*const Poly_PolygonOnTriangulation, c_int) callconv(.c) c_int, .{ .name = "graven_occt_t54" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+};
+
+/// `BRepMesh_DiscretRoot` (object, 48 bytes)
+pub const BRepMesh_DiscretRoot = extern struct {
+    _: [48]u8 align(8),
+
+    pub const cpp_name = "BRepMesh_DiscretRoot";
+    pub const Base = Standard_Transient;
+    pub fn as(self: *BRepMesh_DiscretRoot, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepMesh_DiscretRoot, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn IsDone(self: *const BRepMesh_DiscretRoot) Error!bool {
+        const f = @extern(*const fn (*const BRepMesh_DiscretRoot) callconv(.c) bool, .{ .name = "graven_occt_t55" });
+        return try rt.guard(bool, f, .{ self });
+    }
+};
+
+/// `BRepMesh_IncrementalMesh` (object, 120 bytes)
+pub const BRepMesh_IncrementalMesh = extern struct {
+    _: [120]u8 align(8),
+
+    pub const cpp_name = "BRepMesh_IncrementalMesh";
+    pub const Base = BRepMesh_DiscretRoot;
+    pub fn as(self: *BRepMesh_IncrementalMesh, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const BRepMesh_IncrementalMesh, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *BRepMesh_IncrementalMesh, a0: *const TopoDS_Shape, a1: f64, a2: bool, a3: f64, a4: bool) Error!void {
+        const f = @extern(*const fn (*BRepMesh_IncrementalMesh, *const TopoDS_Shape, f64, bool, f64, bool) callconv(.c) void, .{ .name = "_ZN24BRepMesh_IncrementalMeshC1ERK12TopoDS_Shapedbdb" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3, a4 });
+    }
+    pub fn deinit(self: *BRepMesh_IncrementalMesh) void {
+        const f = @extern(*const fn (*BRepMesh_IncrementalMesh) callconv(.c) void, .{ .name = "_ZN24BRepMesh_IncrementalMeshD1Ev" });
+        f(self);
+    }
+};
+
+/// `BRepLib` (static, 1 bytes)
+pub const BRepLib = extern struct {
+
+    pub const cpp_name = "BRepLib";
+    pub fn EncodeRegularity(a0: *const TopoDS_Shape, a1: f64) Error!void {
+        const f = @extern(*const fn (*const TopoDS_Shape, f64) callconv(.c) void, .{ .name = "_ZN7BRepLib16EncodeRegularityERK12TopoDS_Shaped" });
+        try rt.guard(void, f, .{ a0, a1 });
+    }
+};
+
+/// `Message_Printer` (transient, 16 bytes)
+pub const Message_Printer = extern struct {
+    _: [16]u8 align(8),
+
+    pub const cpp_name = "Message_Printer";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *Message_Printer, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Message_Printer, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `Message_Messenger` (transient, 72 bytes)
+pub const Message_Messenger = extern struct {
+    _: [72]u8 align(8),
+
+    pub const cpp_name = "Message_Messenger";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *Message_Messenger, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Message_Messenger, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn RemovePrinters(self: *Message_Messenger, a0: *const Handle(Standard_Type)) Error!c_int {
+        const f = @extern(*const fn (*Message_Messenger, *const Handle(Standard_Type)) callconv(.c) c_int, .{ .name = "_ZN17Message_Messenger14RemovePrintersERKN11opencascade6handleI13Standard_TypeEE" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+};
+
+/// `Standard_Type` (transient, 48 bytes)
+pub const Standard_Type = extern struct {
+    _: [48]u8 align(8),
+
+    pub const cpp_name = "Standard_Type";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *Standard_Type, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const Standard_Type, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `Message_PrinterOStream` (static, 32 bytes)
+pub const Message_PrinterOStream = extern struct {
+
+    pub const cpp_name = "Message_PrinterOStream";
+    pub const Base = Message_Printer;
+    pub fn get_type_descriptor() Error!*const Handle(Standard_Type) {
+        const f = @extern(*const fn () callconv(.c) *const Handle(Standard_Type), .{ .name = "_ZN22Message_PrinterOStream19get_type_descriptorEv" });
+        return try rt.guard(*const Handle(Standard_Type), f, .{  });
+    }
+};
+
+/// `Message` (static, 1 bytes)
+pub const Message = extern struct {
+
+    pub const cpp_name = "Message";
+    pub fn DefaultMessenger() Error!*const Handle(Message_Messenger) {
+        const f = @extern(*const fn () callconv(.c) *const Handle(Message_Messenger), .{ .name = "_ZN7Message16DefaultMessengerEv" });
+        return try rt.guard(*const Handle(Message_Messenger), f, .{  });
+    }
+};
+
+/// `Interface_Static` (static, 648 bytes)
+pub const Interface_Static = extern struct {
+
+    pub const cpp_name = "Interface_Static";
+    pub fn SetCVal(a0: ?[*:0]const u8, a1: ?[*:0]const u8) Error!bool {
+        const f = @extern(*const fn (?[*:0]const u8, ?[*:0]const u8) callconv(.c) bool, .{ .name = "_ZN16Interface_Static7SetCValEPKcS1_" });
+        return try rt.guard(bool, f, .{ a0, a1 });
+    }
+};
+
+/// `XSControl_Reader` (object, 136 bytes)
+pub const XSControl_Reader = extern struct {
+    _: [136]u8 align(8),
+
+    pub const cpp_name = "XSControl_Reader";
+    pub fn ReadFile(self: *XSControl_Reader, a0: ?[*:0]const u8) Error!IFSelect_ReturnStatus {
+        const f = rt.virtualFn(*const fn (*XSControl_Reader, ?[*:0]const u8) callconv(.c) IFSelect_ReturnStatus, self, 2);
+        return try rt.guard(IFSelect_ReturnStatus, f, .{ self, a0 });
+    }
+    pub fn TransferRoots(self: *XSControl_Reader, a0: *const Message_ProgressRange) Error!c_int {
+        const f = @extern(*const fn (*XSControl_Reader, *const Message_ProgressRange) callconv(.c) c_int, .{ .name = "_ZN16XSControl_Reader13TransferRootsERK21Message_ProgressRange" });
+        return try rt.guard(c_int, f, .{ self, a0 });
+    }
+    pub fn OneShape(self: *const XSControl_Reader) Error!TopoDS_Shape {
+        var out: TopoDS_Shape = undefined;
+        const f = @extern(*const fn (*TopoDS_Shape, *const XSControl_Reader) callconv(.c) void, .{ .name = "_ZNK16XSControl_Reader8OneShapeEv" });
+        try rt.guard(void, f, .{ &out, self });
+        return out;
+    }
+};
+
+/// `STEPControl_Reader` (object, 136 bytes)
+pub const STEPControl_Reader = extern struct {
+    _: [136]u8 align(8),
+
+    pub const cpp_name = "STEPControl_Reader";
+    pub const Base = XSControl_Reader;
+    pub fn as(self: *STEPControl_Reader, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const STEPControl_Reader, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *STEPControl_Reader) Error!void {
+        const f = @extern(*const fn (*STEPControl_Reader) callconv(.c) void, .{ .name = "_ZN18STEPControl_ReaderC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn deinit(self: *STEPControl_Reader) void {
+        const f = @extern(*const fn (*STEPControl_Reader) callconv(.c) void, .{ .name = "graven_occt_t56" });
+        f(self);
+    }
+};
+
+/// `TDF_Label` (object, 8 bytes)
+pub const TDF_Label = extern struct {
+    _: [8]u8 align(8),
+
+    pub const cpp_name = "TDF_Label";
+    pub fn deinit(self: *TDF_Label) void {
+        const f = @extern(*const fn (*TDF_Label) callconv(.c) void, .{ .name = "graven_occt_t57" });
+        f(self);
+    }
+    pub fn clone(self: *const TDF_Label) TDF_Label {
+        var out: TDF_Label = undefined;
+        const f = @extern(*const fn (*TDF_Label, *const TDF_Label) callconv(.c) void, .{ .name = "graven_occt_t58" });
+        f(&out, self);
+        return out;
+    }
+};
+
+/// `NCollection_BaseSequence` (object, 56 bytes)
+pub const NCollection_BaseSequence = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_BaseSequence";
+    pub fn Length(self: *const NCollection_BaseSequence) c_int {
+        const f = @extern(*const fn (*const NCollection_BaseSequence) callconv(.c) c_int, .{ .name = "graven_occt_t59" });
+        return f(self);
+    }
+};
+
+/// `NCollection_Sequence<TDF_Label>` (object, 56 bytes)
+pub const LabelSequence = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "NCollection_Sequence<TDF_Label>";
+    pub const Base = NCollection_BaseSequence;
+    pub fn as(self: *LabelSequence, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const LabelSequence, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn init(self: *LabelSequence) Error!void {
+        const f = @extern(*const fn (*LabelSequence) callconv(.c) void, .{ .name = "_ZN20NCollection_SequenceI9TDF_LabelEC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn Value(self: *const LabelSequence, a0: c_int) Error!*const TDF_Label {
+        const f = @extern(*const fn (*const LabelSequence, c_int) callconv(.c) *const TDF_Label, .{ .name = "_ZNK20NCollection_SequenceI9TDF_LabelE5ValueEi" });
+        return try rt.guard(*const TDF_Label, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *LabelSequence) void {
+        const f = @extern(*const fn (*LabelSequence) callconv(.c) void, .{ .name = "_ZN20NCollection_SequenceI9TDF_LabelED1Ev" });
+        f(self);
+    }
+};
+
+/// `CDM_Document` (transient, 304 bytes)
+pub const CDM_Document = extern struct {
+    _: [304]u8 align(8),
+
+    pub const cpp_name = "CDM_Document";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *CDM_Document, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const CDM_Document, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `TDocStd_Document` (transient, 520 bytes)
+pub const TDocStd_Document = extern struct {
+    _: [520]u8 align(8),
+
+    pub const cpp_name = "TDocStd_Document";
+    pub const Base = CDM_Document;
+    pub const transient = true;
+    pub fn as(self: *TDocStd_Document, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDocStd_Document, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn Main(self: *const TDocStd_Document) Error!TDF_Label {
+        const f = @extern(*const fn (*const TDocStd_Document) callconv(.c) TDF_Label, .{ .name = "_ZNK16TDocStd_Document4MainEv" });
+        return try rt.guard(TDF_Label, f, .{ self });
+    }
+};
+
+/// `CDM_Application` (transient, 80 bytes)
+pub const CDM_Application = extern struct {
+    _: [80]u8 align(8),
+
+    pub const cpp_name = "CDM_Application";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *CDM_Application, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const CDM_Application, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `CDF_Application` (transient, 232 bytes)
+pub const CDF_Application = extern struct {
+    _: [232]u8 align(8),
+
+    pub const cpp_name = "CDF_Application";
+    pub const Base = CDM_Application;
+    pub const transient = true;
+    pub fn as(self: *CDF_Application, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const CDF_Application, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `TDocStd_Application` (transient, 248 bytes)
+pub const TDocStd_Application = extern struct {
+    _: [248]u8 align(8),
+
+    pub const cpp_name = "TDocStd_Application";
+    pub const Base = CDF_Application;
+    pub const transient = true;
+    pub fn as(self: *TDocStd_Application, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDocStd_Application, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn NewDocument(self: *TDocStd_Application, a0: *const TCollection_ExtendedString, a1: *Handle(TDocStd_Document)) Error!void {
+        const f = @extern(*const fn (*TDocStd_Application, *const TCollection_ExtendedString, *Handle(TDocStd_Document)) callconv(.c) void, .{ .name = "_ZN19TDocStd_Application11NewDocumentERK26TCollection_ExtendedStringRN11opencascade6handleI16TDocStd_DocumentEE" });
+        try rt.guard(void, f, .{ self, a0, a1 });
+    }
+    pub fn Close(self: *TDocStd_Application, a0: *const Handle(TDocStd_Document)) Error!void {
+        const f = @extern(*const fn (*TDocStd_Application, *const Handle(TDocStd_Document)) callconv(.c) void, .{ .name = "_ZN19TDocStd_Application5CloseERKN11opencascade6handleI16TDocStd_DocumentEE" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+};
+
+/// `XCAFApp_Application` (transient, 248 bytes)
+pub const XCAFApp_Application = extern struct {
+    _: [248]u8 align(8),
+
+    pub const cpp_name = "XCAFApp_Application";
+    pub const Base = TDocStd_Application;
+    pub const transient = true;
+    pub fn as(self: *XCAFApp_Application, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const XCAFApp_Application, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn GetApplication() Error!Handle(XCAFApp_Application) {
+        var out: Handle(XCAFApp_Application) = undefined;
+        const f = @extern(*const fn (*Handle(XCAFApp_Application)) callconv(.c) void, .{ .name = "_ZN19XCAFApp_Application14GetApplicationEv" });
+        try rt.guard(void, f, .{ &out });
+        return out;
+    }
+};
+
+/// `TDF_Attribute` (transient, 56 bytes)
+pub const TDF_Attribute = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "TDF_Attribute";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *TDF_Attribute, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDF_Attribute, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `TDataStd_GenericEmpty` (transient, 56 bytes)
+pub const TDataStd_GenericEmpty = extern struct {
+    _: [56]u8 align(8),
+
+    pub const cpp_name = "TDataStd_GenericEmpty";
+    pub const Base = TDF_Attribute;
+    pub const transient = true;
+    pub fn as(self: *TDataStd_GenericEmpty, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDataStd_GenericEmpty, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `XCAFDoc_DocumentTool` (static, 56 bytes)
+pub const XCAFDoc_DocumentTool = extern struct {
+
+    pub const cpp_name = "XCAFDoc_DocumentTool";
+    pub const Base = TDataStd_GenericEmpty;
+    pub fn ShapeTool(a0: *const TDF_Label) Error!Handle(XCAFDoc_ShapeTool) {
+        var out: Handle(XCAFDoc_ShapeTool) = undefined;
+        const f = @extern(*const fn (*Handle(XCAFDoc_ShapeTool), *const TDF_Label) callconv(.c) void, .{ .name = "_ZN20XCAFDoc_DocumentTool9ShapeToolERK9TDF_Label" });
+        try rt.guard(void, f, .{ &out, a0 });
+        return out;
+    }
+    pub fn ColorTool(a0: *const TDF_Label) Error!Handle(XCAFDoc_ColorTool) {
+        var out: Handle(XCAFDoc_ColorTool) = undefined;
+        const f = @extern(*const fn (*Handle(XCAFDoc_ColorTool), *const TDF_Label) callconv(.c) void, .{ .name = "_ZN20XCAFDoc_DocumentTool9ColorToolERK9TDF_Label" });
+        try rt.guard(void, f, .{ &out, a0 });
+        return out;
+    }
+};
+
+/// `XCAFDoc_ShapeTool` (transient, 232 bytes)
+pub const XCAFDoc_ShapeTool = extern struct {
+    _: [232]u8 align(8),
+
+    pub const cpp_name = "XCAFDoc_ShapeTool";
+    pub const Base = TDataStd_GenericEmpty;
+    pub const transient = true;
+    pub fn as(self: *XCAFDoc_ShapeTool, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const XCAFDoc_ShapeTool, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn AddShape(self: *XCAFDoc_ShapeTool, a0: *const TopoDS_Shape, a1: bool, a2: bool) Error!TDF_Label {
+        const f = @extern(*const fn (*XCAFDoc_ShapeTool, *const TopoDS_Shape, bool, bool) callconv(.c) TDF_Label, .{ .name = "_ZN17XCAFDoc_ShapeTool8AddShapeERK12TopoDS_Shapebb" });
+        return try rt.guard(TDF_Label, f, .{ self, a0, a1, a2 });
+    }
+    pub fn GetFreeShapes(self: *const XCAFDoc_ShapeTool, a0: *LabelSequence) Error!void {
+        const f = @extern(*const fn (*const XCAFDoc_ShapeTool, *LabelSequence) callconv(.c) void, .{ .name = "_ZNK17XCAFDoc_ShapeTool13GetFreeShapesER20NCollection_SequenceI9TDF_LabelE" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn GetShape(a0: *const TDF_Label) Error!TopoDS_Shape {
+        var out: TopoDS_Shape = undefined;
+        const f = @extern(*const fn (*TopoDS_Shape, *const TDF_Label) callconv(.c) void, .{ .name = "_ZN17XCAFDoc_ShapeTool8GetShapeERK9TDF_Label" });
+        try rt.guard(void, f, .{ &out, a0 });
+        return out;
+    }
+};
+
+/// `Quantity_Color` (object, 12 bytes)
+pub const Quantity_Color = extern struct {
+    _: [12]u8 align(4),
+
+    pub const cpp_name = "Quantity_Color";
+    pub fn init(self: *Quantity_Color, a0: f64, a1: f64, a2: f64, a3: Quantity_TypeOfColor) Error!void {
+        const f = @extern(*const fn (*Quantity_Color, f64, f64, f64, Quantity_TypeOfColor) callconv(.c) void, .{ .name = "_ZN14Quantity_ColorC1Eddd20Quantity_TypeOfColor" });
+        try rt.guard(void, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn deinit(self: *Quantity_Color) void {
+        const f = @extern(*const fn (*Quantity_Color) callconv(.c) void, .{ .name = "graven_occt_t60" });
+        f(self);
+    }
+};
+
+/// `XCAFDoc_ColorTool` (transient, 64 bytes)
+pub const XCAFDoc_ColorTool = extern struct {
+    _: [64]u8 align(8),
+
+    pub const cpp_name = "XCAFDoc_ColorTool";
+    pub const Base = TDataStd_GenericEmpty;
+    pub const transient = true;
+    pub fn as(self: *XCAFDoc_ColorTool, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const XCAFDoc_ColorTool, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn SetColor(self: *const XCAFDoc_ColorTool, a0: *const TDF_Label, a1: *const Quantity_Color, a2: XCAFDoc_ColorType) Error!void {
+        const f = @extern(*const fn (*const XCAFDoc_ColorTool, *const TDF_Label, *const Quantity_Color, XCAFDoc_ColorType) callconv(.c) void, .{ .name = "_ZNK17XCAFDoc_ColorTool8SetColorERK9TDF_LabelRK14Quantity_Color17XCAFDoc_ColorType" });
+        try rt.guard(void, f, .{ self, a0, a1, a2 });
+    }
+};
+
+/// `TDataStd_GenericExtString` (transient, 88 bytes)
+pub const TDataStd_GenericExtString = extern struct {
+    _: [88]u8 align(8),
+
+    pub const cpp_name = "TDataStd_GenericExtString";
+    pub const Base = TDF_Attribute;
+    pub const transient = true;
+    pub fn as(self: *TDataStd_GenericExtString, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDataStd_GenericExtString, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+};
+
+/// `TDataStd_Name` (transient, 88 bytes)
+pub const TDataStd_Name = extern struct {
+    _: [88]u8 align(8),
+
+    pub const cpp_name = "TDataStd_Name";
+    pub const Base = TDataStd_GenericExtString;
+    pub const transient = true;
+    pub fn as(self: *TDataStd_Name, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const TDataStd_Name, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn Set(a0: *const TDF_Label, a1: *const TCollection_ExtendedString) Error!Handle(TDataStd_Name) {
+        var out: Handle(TDataStd_Name) = undefined;
+        const f = @extern(*const fn (*Handle(TDataStd_Name), *const TDF_Label, *const TCollection_ExtendedString) callconv(.c) void, .{ .name = "_ZN13TDataStd_Name3SetERK9TDF_LabelRK26TCollection_ExtendedString" });
+        try rt.guard(void, f, .{ &out, a0, a1 });
+        return out;
+    }
+};
+
+/// `STEPCAFControl_Writer` (object, 456 bytes)
+pub const STEPCAFControl_Writer = extern struct {
+    _: [456]u8 align(8),
+
+    pub const cpp_name = "STEPCAFControl_Writer";
+    pub fn init(self: *STEPCAFControl_Writer) Error!void {
+        const f = @extern(*const fn (*STEPCAFControl_Writer) callconv(.c) void, .{ .name = "_ZN21STEPCAFControl_WriterC1Ev" });
+        try rt.guard(void, f, .{ self });
+    }
+    pub fn SetColorMode(self: *STEPCAFControl_Writer, a0: bool) Error!void {
+        const f = @extern(*const fn (*STEPCAFControl_Writer, bool) callconv(.c) void, .{ .name = "graven_occt_t61" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn SetNameMode(self: *STEPCAFControl_Writer, a0: bool) Error!void {
+        const f = @extern(*const fn (*STEPCAFControl_Writer, bool) callconv(.c) void, .{ .name = "graven_occt_t62" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Transfer(self: *STEPCAFControl_Writer, a0: *const Handle(TDocStd_Document), a1: STEPControl_StepModelType, a2: ?[*:0]const u8, a3: *const Message_ProgressRange) Error!bool {
+        const f = @extern(*const fn (*STEPCAFControl_Writer, *const Handle(TDocStd_Document), STEPControl_StepModelType, ?[*:0]const u8, *const Message_ProgressRange) callconv(.c) bool, .{ .name = "_ZN21STEPCAFControl_Writer8TransferERKN11opencascade6handleI16TDocStd_DocumentEE25STEPControl_StepModelTypePKcRK21Message_ProgressRange" });
+        return try rt.guard(bool, f, .{ self, a0, a1, a2, a3 });
+    }
+    pub fn Write(self: *STEPCAFControl_Writer, a0: ?[*:0]const u8) Error!IFSelect_ReturnStatus {
+        const f = @extern(*const fn (*STEPCAFControl_Writer, ?[*:0]const u8) callconv(.c) IFSelect_ReturnStatus, .{ .name = "_ZN21STEPCAFControl_Writer5WriteEPKc" });
+        return try rt.guard(IFSelect_ReturnStatus, f, .{ self, a0 });
+    }
+    pub fn deinit(self: *STEPCAFControl_Writer) void {
+        const f = @extern(*const fn (*STEPCAFControl_Writer) callconv(.c) void, .{ .name = "_ZN21STEPCAFControl_WriterD2Ev" });
+        f(self);
+    }
+};
+
+/// `RWMesh_CoordinateSystemConverter` (object, 520 bytes)
+pub const RWMesh_CoordinateSystemConverter = extern struct {
+    _: [520]u8 align(8),
+
+    pub const cpp_name = "RWMesh_CoordinateSystemConverter";
+    pub fn SetInputLengthUnit(self: *RWMesh_CoordinateSystemConverter, a0: f64) Error!void {
+        const f = @extern(*const fn (*RWMesh_CoordinateSystemConverter, f64) callconv(.c) void, .{ .name = "graven_occt_t63" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn SetOutputLengthUnit(self: *RWMesh_CoordinateSystemConverter, a0: f64) Error!void {
+        const f = @extern(*const fn (*RWMesh_CoordinateSystemConverter, f64) callconv(.c) void, .{ .name = "graven_occt_t64" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn SetInputCoordinateSystem(self: *RWMesh_CoordinateSystemConverter, a0: RWMesh_CoordinateSystem) Error!void {
+        const f = @extern(*const fn (*RWMesh_CoordinateSystemConverter, RWMesh_CoordinateSystem) callconv(.c) void, .{ .name = "graven_occt_t65" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+};
+
+/// `RWGltf_CafWriter` (transient, 936 bytes)
+pub const RWGltf_CafWriter = extern struct {
+    _: [936]u8 align(8),
+
+    pub const cpp_name = "RWGltf_CafWriter";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *RWGltf_CafWriter, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const RWGltf_CafWriter, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn new(a0: *const TCollection_AsciiString, a1: bool) Error!Handle(RWGltf_CafWriter) {
+        const self: *RWGltf_CafWriter = @ptrCast(@alignCast(allocate(@sizeOf(RWGltf_CafWriter)) orelse return error.OutOfMemory));
+        const f = @extern(*const fn (*RWGltf_CafWriter, *const TCollection_AsciiString, bool) callconv(.c) void, .{ .name = "_ZN16RWGltf_CafWriterC1ERK23TCollection_AsciiStringb" });
+        rt.guard(void, f, .{ self, a0, a1 }) catch |e| {
+            free(self);
+            return e;
+        };
+        return Handle(RWGltf_CafWriter).adopt(self);
+    }
+    pub fn ChangeCoordinateSystemConverter(self: *RWGltf_CafWriter) Error!*RWMesh_CoordinateSystemConverter {
+        const f = @extern(*const fn (*RWGltf_CafWriter) callconv(.c) *RWMesh_CoordinateSystemConverter, .{ .name = "graven_occt_t66" });
+        return try rt.guard(*RWMesh_CoordinateSystemConverter, f, .{ self });
+    }
+    pub fn SetTransformationFormat(self: *RWGltf_CafWriter, a0: RWGltf_WriterTrsfFormat) Error!void {
+        const f = @extern(*const fn (*RWGltf_CafWriter, RWGltf_WriterTrsfFormat) callconv(.c) void, .{ .name = "graven_occt_t67" });
+        try rt.guard(void, f, .{ self, a0 });
+    }
+    pub fn Perform(self: *RWGltf_CafWriter, a0: *const Handle(TDocStd_Document), a1: *const IndexedDataMapOfStringString, a2: *const Message_ProgressRange) Error!bool {
+        const f = rt.virtualFn(*const fn (*RWGltf_CafWriter, *const Handle(TDocStd_Document), *const IndexedDataMapOfStringString, *const Message_ProgressRange) callconv(.c) bool, self, 5);
+        return try rt.guard(bool, f, .{ self, a0, a1, a2 });
+    }
+};
+
+/// `RWObj_CafWriter` (transient, 592 bytes)
+pub const RWObj_CafWriter = extern struct {
+    _: [592]u8 align(8),
+
+    pub const cpp_name = "RWObj_CafWriter";
+    pub const Base = Standard_Transient;
+    pub const transient = true;
+    pub fn as(self: *RWObj_CafWriter, comptime B: type) *B {
+        return rt.upcast(B, self);
+    }
+    pub fn asConst(self: *const RWObj_CafWriter, comptime B: type) *const B {
+        return rt.upcastConst(B, self);
+    }
+    pub fn new(a0: *const TCollection_AsciiString) Error!Handle(RWObj_CafWriter) {
+        const self: *RWObj_CafWriter = @ptrCast(@alignCast(allocate(@sizeOf(RWObj_CafWriter)) orelse return error.OutOfMemory));
+        const f = @extern(*const fn (*RWObj_CafWriter, *const TCollection_AsciiString) callconv(.c) void, .{ .name = "_ZN15RWObj_CafWriterC1ERK23TCollection_AsciiString" });
+        rt.guard(void, f, .{ self, a0 }) catch |e| {
+            free(self);
+            return e;
+        };
+        return Handle(RWObj_CafWriter).adopt(self);
+    }
+    pub fn ChangeCoordinateSystemConverter(self: *RWObj_CafWriter) Error!*RWMesh_CoordinateSystemConverter {
+        const f = @extern(*const fn (*RWObj_CafWriter) callconv(.c) *RWMesh_CoordinateSystemConverter, .{ .name = "graven_occt_t68" });
+        return try rt.guard(*RWMesh_CoordinateSystemConverter, f, .{ self });
+    }
+    pub fn Perform(self: *RWObj_CafWriter, a0: *const Handle(TDocStd_Document), a1: *const IndexedDataMapOfStringString, a2: *const Message_ProgressRange) Error!bool {
+        const f = rt.virtualFn(*const fn (*RWObj_CafWriter, *const Handle(TDocStd_Document), *const IndexedDataMapOfStringString, *const Message_ProgressRange) callconv(.c) bool, self, 5);
+        return try rt.guard(bool, f, .{ self, a0, a1, a2 });
+    }
+};
+
 /// `GProp_GProps` (object, 128 bytes)
 pub const GProp_GProps = extern struct {
     _: [128]u8 align(8),
@@ -1006,8 +3208,12 @@ pub const GProp_GProps = extern struct {
         const f = @extern(*const fn (*const GProp_GProps) callconv(.c) f64, .{ .name = "_ZNK12GProp_GProps4MassEv" });
         return try rt.guard(f64, f, .{ self });
     }
+    pub fn CentreOfMass(self: *const GProp_GProps) Error!gp_Pnt {
+        const f = @extern(*const fn (*const GProp_GProps) callconv(.c) gp_Pnt, .{ .name = "_ZNK12GProp_GProps12CentreOfMassEv" });
+        return try rt.guard(gp_Pnt, f, .{ self });
+    }
     pub fn deinit(self: *GProp_GProps) void {
-        const f = @extern(*const fn (*GProp_GProps) callconv(.c) void, .{ .name = "graven_occt_t13" });
+        const f = @extern(*const fn (*GProp_GProps) callconv(.c) void, .{ .name = "graven_occt_t69" });
         f(self);
     }
 };

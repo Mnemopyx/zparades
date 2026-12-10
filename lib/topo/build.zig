@@ -1,7 +1,7 @@
 //! The topology library's build: its module (`graven_topo`), the OCCT it
 //! links (a prebuilt archive per target named in the including build's
-//! build.zig.zon, or an install prefix), the C shim over OCCT
-//! (occt/occt_shim.h, .cpp), the OCCT backend and its test.
+//! build.zig.zon, or an install prefix), the generated direct
+//! bindings to OCCT (occt/direct.zig, .cpp), the OCCT backend and its test.
 //!
 //! The library lives inside Graven for now (the owner, 2026-12-07), so
 //! this file is imported by Graven's build.zig and works on its builder;
@@ -56,52 +56,15 @@ pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
     });
 }
 
-/// The shim's C API as a module (Zig 0.17 has no @cImport). A module that
-/// imports it must link OCCT too (`linkOcct`).
-pub fn shim(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
-    return b.addTranslateC(.{
-        .root_source_file = here(b, "occt/occt_shim.h"),
-        .target = target,
-        .optimize = optimize,
-    }).createModule();
-}
-
-/// The OCCT backend (`occt/backend.zig`), over `shim_mod` and `topo`.
-pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, shim_mod: *std.Build.Module, topo: *std.Build.Module) *std.Build.Module {
+/// The library's OCCT side (`occt/backend.zig`: the 2D backend, the 3D
+/// layer `solid`, the blocks' engine `Engine`), over the generated direct
+/// bindings. A module that imports it must link OCCT (`linkOcct`).
+pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
     return b.createModule(.{
         .root_source_file = here(b, "occt/backend.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{
-            .{ .name = "occt_shim", .module = shim_mod },
-            .{ .name = "graven_topo", .module = topo },
-        },
-    });
-}
-
-/// Solids from 2D geometry over the generated direct bindings to OCCT
-/// (`occt/solid.zig` over `occt/direct.zig`, no C shim). A module that
-/// imports it must link OCCT (`linkOcct`).
-pub fn solidModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = here(b, "occt/solid.zig"),
-        .target = target,
-        .optimize = optimize,
         .imports = &.{.{ .name = "graven_topo", .module = topo }},
-    });
-}
-
-/// OCCT as a block's 3D engine (`occt/engine.zig`, `topo.block.Solids`),
-/// over `solid`, the module `solidModule` made (one per program).
-pub fn engineModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, solid: *std.Build.Module) *std.Build.Module {
-    return b.createModule(.{
-        .root_source_file = here(b, "occt/engine.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "graven_topo", .module = topo },
-            .{ .name = "occt_solid", .module = solid },
-        },
     });
 }
 
@@ -136,16 +99,13 @@ pub fn bindStep(b: *std.Build) void {
     step.dependOn(&run.step);
 }
 
-/// The OCCT test (`occt/test.zig`): the shim's solids, STEP, meshes and
+/// The OCCT test (`occt/test.zig`): solids, STEP, meshes and
 /// sweeps, and the OCCT backend's booleans checked against the library's
 /// exact backend (`topo.exact`).
-pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, shim_mod: *std.Build.Module, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
-    const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"), shim_mod);
+pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
+    const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"));
     mod.addImport("graven_topo", topo);
     mod.addImport("occt_topo", backend);
-    const solid = solidModule(b, target, optimize, topo);
-    mod.addImport("occt_solid", solid);
-    mod.addImport("occt_engine", engineModule(b, target, optimize, topo, solid));
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 
@@ -217,9 +177,9 @@ const occt_toolkits = [_][]const u8{
     "TKGeomBase", "TKG3d",     "TKG2d",       "TKMath",    "TKernel",
 };
 
-/// `mod` linking the OCCT shim and OCCT's toolkits (C++), the same on every
+/// `mod` linking the direct bindings' C++ half and OCCT's toolkits (C++), the same on every
 /// target: static libraries in lib/, headers in include/opencascade
-/// (scripts/build-occt.sh lays a Windows build out so too). The shim is
+/// (scripts/build-occt.sh lays a Windows build out so too). direct.cpp is
 /// compiled with OCCT's own definitions: OCC_CONVERT_SIGNALS, which OCCT
 /// sets for every non-MSVC build (without it the headers define
 /// Standard_ErrorHandler::Callback inline, clashing with TKernel's at a
@@ -229,9 +189,7 @@ const occt_toolkits = [_][]const u8{
 pub fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
     mod.link_libc = true;
     mod.link_libcpp = true;
-    mod.addIncludePath(here(b, "occt"));
     mod.addIncludePath(occt.path(b, "include/opencascade"));
-    mod.addCSourceFile(.{ .file = here(b, "occt/occt_shim.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX" } });
     // The direct bindings' C++ half (generated: the catch frame, thunks and
     // the static_asserts on every layout direct.zig assumes; offsets of
     // private fields need -fno-access-control).
@@ -244,14 +202,13 @@ pub fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
 /// The Windows system libraries OCCT's toolkits call (adm/cmake/occt_csf.cmake).
 const occt_windows_libs = [_][]const u8{ "advapi32", "user32", "gdi32", "shell32", "ws2_32", "psapi", "winmm", "ole32" };
 
-/// A module rooted at `root` that links the OCCT shim and OCCT itself.
-pub fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, root: std.Build.LazyPath, shim_mod: *std.Build.Module) *std.Build.Module {
+/// A module rooted at `root` that links OCCT.
+pub fn occtModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, root: std.Build.LazyPath) *std.Build.Module {
     const mod = b.createModule(.{
         .root_source_file = root,
         .target = target,
         .optimize = optimize,
     });
-    mod.addImport("occt_shim", shim_mod);
     linkOcct(b, mod, occt);
     return mod;
 }

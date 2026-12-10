@@ -214,7 +214,8 @@ fn splitFnType(t0: []const u8) FnType {
 /// A parameter's type without a top-level const (it does not change the
 /// function's type): `const bool` → `bool`, `const gp_Pnt &` kept.
 fn dropTopConst(p: []const u8) []const u8 {
-    const n = normType(p);
+    var n = normType(p);
+    if (std.mem.endsWith(u8, n, "*const")) n = n[0 .. n.len - 5];
     if (std.mem.endsWith(u8, n, "&") or std.mem.endsWith(u8, n, "*")) return n;
     if (std.mem.startsWith(u8, n, "const ")) return n[6..];
     return n;
@@ -282,16 +283,21 @@ fn probeSource() []const u8 {
     p(&w, "#include <cstddef>\n", .{});
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (infos.items) |i| {
-        if (seen.contains(i.header)) continue;
-        seen.put(A, i.header, {}) catch unreachable;
-        p(&w, "#include <{s}>\n", .{i.header});
+        var hs = std.mem.splitScalar(u8, i.header, ',');
+        while (hs.next()) |h| {
+            if (seen.contains(h)) continue;
+            seen.put(A, h, {}) catch unreachable;
+            p(&w, "#include <{s}>\n", .{h});
+        }
     }
-    for (infos.items) |i| if (i.template_args != null) p(&w, "template class {s};\n", .{i.s.cpp});
+    // Templates are instantiated implicitly (sizeof below): an explicit
+    // instantiation of a whole class would instantiate members OCCT never
+    // compiles (some do not).
     p(&w, "unsigned long graven_probe_sizes[] = {{\n", .{});
     for (infos.items) |i| p(&w, "  sizeof({s}),\n", .{i.s.cpp});
     p(&w, "}};\n", .{});
     for (infos.items, 0..) |i, k| {
-        if (i.s.kind == .static) continue;
+        if (i.s.kind == .static or i.s.kind == .enumeration) continue;
         p(&w, "void graven_probe_{d}({s} *p) {{ p->~{s}(); }}\n", .{ k, i.s.cpp, i.base_name });
     }
     return w.items;
@@ -441,8 +447,17 @@ fn findRecord(objs: []json.Value, i: *const Info) ?json.Value {
                     if (got.items.len > 0) got.appendSlice(A, ",") catch unreachable;
                     got.appendSlice(A, normType(typeOf(a))) catch unreachable;
                 }
-                if (std.mem.eql(u8, got.items, normType(args))) return c;
+                // Defaulted arguments trail in the syntax tree but not in the
+                // spec's (or the layout dump's) spelling.
+                const want = normType(args);
+                if (std.mem.eql(u8, got.items, want)) return c;
+                if (got.items.len > want.len and std.mem.startsWith(u8, got.items, want) and got.items[want.len] == ',') return c;
             }
+        } else if (i.s.kind == .enumeration) {
+            if (!std.mem.eql(u8, kind, "EnumDecl")) continue;
+            if (!std.mem.eql(u8, str(o, "name") orelse "", i.s.cpp)) continue;
+            if (inner(o).len == 0) continue;
+            return o;
         } else {
             if (!std.mem.eql(u8, kind, "CXXRecordDecl")) continue;
             if (!std.mem.eql(u8, str(o, "name") orelse "", i.s.cpp)) continue;
@@ -593,6 +608,12 @@ fn mapType(t0: []const u8) ?PT {
     var t = normType(t0);
     var pt: PT = .{ .ty = .void, .cpp = t };
     if (std.mem.endsWith(u8, t, "&&")) return null;
+    // A const pointer (`const char *const`): the top-level const changes nothing.
+    if (std.mem.endsWith(u8, t, "*const")) t = trim(t[0 .. t.len - 5]);
+    if (std.mem.eql(u8, t, "const char *")) {
+        pt.ty = .{ .scalar = "?[*:0]const u8" };
+        return pt;
+    }
     if (std.mem.endsWith(u8, t, "&")) {
         pt.ref = .ref;
         t = trim(t[0 .. t.len - 1]);
@@ -619,8 +640,25 @@ fn mapType(t0: []const u8) ?PT {
         pt.ty = .{ .handle = infoByCpp(in) orelse return null };
         return pt;
     }
-    pt.ty = .{ .class = infoByCpp(t) orelse return null };
+    const info = infoByCpp(t) orelse return null;
+    pt.ty = if (info.s.kind == .enumeration) .{ .scalar = info.zig } else .{ .class = info };
     return pt;
+}
+
+/// A field's Zig type: `double[3][3]` → `[3][3]f64`.
+fn fieldType(t0: []const u8) ?[]const u8 {
+    var t = normType(t0);
+    var dims: W = .empty;
+    while (std.mem.endsWith(u8, t, "]")) {
+        const o = std.mem.lastIndexOfScalar(u8, t, '[') orelse return null;
+        // Innermost last in C, outermost first in Zig: prepend.
+        const d = fmtA("[{s}]", .{t[o + 1 .. t.len - 1]});
+        dims.insertSlice(A, 0, d) catch unreachable;
+        t = trim(t[0..o]);
+    }
+    const pt = mapType(t) orelse return null;
+    if (pt.ref != .value) return null;
+    return fmtA("{s}{s}", .{ dims.items, zigOf(pt.ty) });
 }
 
 const How = union(enum) {
@@ -747,6 +785,19 @@ fn vslot(t: *Target, i: *Info, key: []const u8) ?u32 {
 
 fn bind(targets: []Target, i: *Info, m: spec.Method) void {
     const is_ctor = std.mem.eql(u8, m.name, i.base_name);
+    // An implicit default constructor is not in the syntax tree unless
+    // used: called through a thunk.
+    if (is_ctor and std.mem.eql(u8, normType(m.sig), normType("void ()"))) {
+        var any = false;
+        for (declsNamed(targets[0].records.get(i.s.cpp).?, m.name)) |dd| if (sigMatches(dd, m.sig)) {
+            any = true;
+        };
+        if (!any) {
+            thunk_count += 1;
+            bindings.append(A, .{ .info = i, .zig_name = m.zig orelse "init", .kind = .ctor, .params = &.{}, .ret = .{ .ty = .void, .cpp = "void" }, .is_const = false, .noexcept = false, .how = .{ .thunk = thunk_count - 1 }, .decl = null, .fn_type = .{ .ret = "void", .params = &.{}, .is_const = false, .noexcept = false } }) catch unreachable;
+            return;
+        }
+    }
     var decls: [2]json.Value = undefined;
     for (targets, 0..) |*t, k| decls[k] = findDecl(t, i, m.name, m.sig);
     const d0 = decls[0];
@@ -816,7 +867,7 @@ fn bindSpecial(targets: []Target, i: *Info) void {
             var names: [2][]const u8 = .{ "", "" };
             for (targets, 0..) |*t, k| {
                 const ds = declsNamed(t.records.get(i.s.cpp).?, fmtA("~{s}", .{i.base_name}));
-                names[k] = if (ds.len > 0) (str(ds[0], "mangledName") orelse "") else "";
+                names[k] = if (ds.len > 0 and !boolOf(ds[0], "isImplicit")) (str(ds[0], "mangledName") orelse "") else "";
             }
             if (targets.len == 1) names[1] = names[0];
             how = if (names[0].len > 0) .{ .instantiate = names } else blk: {
@@ -1033,10 +1084,18 @@ fn emitZig(targets: []Target, excs: []Exc) []const u8 {
 
     // Classes.
     for (infos.items) |*i| {
+        if (i.s.kind == .enumeration) {
+            emitEnum(&w, targets, i);
+            continue;
+        }
         const lay = targets[0].layouts.get(normType(i.s.cpp)) orelse fail("no layout for {s}", .{i.s.cpp});
+        // Opaque classes may differ in size between targets (a mutex, a
+        // standard library member); values may not.
+        var win_size = lay.size;
         for (targets[1..]) |*t| {
             const l2 = t.layouts.get(normType(i.s.cpp)).?;
-            if (l2.size != lay.size or l2.alignment != lay.alignment) fail("{s}: size differs between targets ({d} vs {d})", .{ i.s.cpp, lay.size, l2.size });
+            if (l2.alignment != lay.alignment or (l2.size != lay.size and i.s.kind == .value)) fail("{s}: size differs between targets ({d} vs {d})", .{ i.s.cpp, lay.size, l2.size });
+            win_size = l2.size;
         }
         put(&w, "/// `{s}` ({s}, {d} bytes)\npub const {s} = extern struct {{\n", .{ i.s.cpp, @tagName(i.s.kind), lay.size, i.zig });
         if (i.s.kind == .value) {
@@ -1044,13 +1103,16 @@ fn emitZig(targets: []Target, excs: []Exc) []const u8 {
             var fk: usize = 0;
             for (inner(rec)) |f| {
                 if (!std.mem.eql(u8, str(f, "kind") orelse "", "FieldDecl")) continue;
-                const pt = mapType(typeOf(f)) orelse fail("{s}.{s}: field type `{s}` not bound", .{ i.s.cpp, str(f, "name").?, typeOf(f) });
-                put(&w, "    {s}: {s},\n", .{ str(f, "name").?, zigOf(pt.ty) });
+                const ft = fieldType(typeOf(f)) orelse fail("{s}.{s}: field type `{s}` not bound", .{ i.s.cpp, str(f, "name").?, typeOf(f) });
+                put(&w, "    {s}: {s},\n", .{ str(f, "name").?, ft });
                 fk += 1;
             }
             if (fk != lay.fields.len) fail("{s}: {d} fields in the AST, {d} in the layout", .{ i.s.cpp, fk, lay.fields.len });
         } else if (i.s.kind != .static) {
-            put(&w, "    _: [{d}]u8 align({d}),\n", .{ lay.size, lay.alignment });
+            if (win_size != lay.size)
+                put(&w, "    _: [if (windows) {d} else {d}]u8 align({d}),\n", .{ win_size, lay.size, lay.alignment })
+            else
+                put(&w, "    _: [{d}]u8 align({d}),\n", .{ lay.size, lay.alignment });
         }
         put(&w, "\n    pub const cpp_name = \"{s}\";\n", .{i.s.cpp});
         if (i.base) |b| put(&w, "    pub const Base = {s};\n", .{b.zig});
@@ -1075,6 +1137,62 @@ fn emitZig(targets: []Target, excs: []Exc) []const u8 {
         put(&w, "\n", .{});
     }
     return w.items;
+}
+
+const EnumValue = struct { name: []const u8, value: i64 };
+
+fn enumValues(t: *Target, i: *const Info) []EnumValue {
+    const rec = t.records.get(i.s.cpp).?;
+    var out: std.ArrayListUnmanaged(EnumValue) = .empty;
+    var next: i64 = 0;
+    for (inner(rec)) |c| {
+        if (!std.mem.eql(u8, str(c, "kind") orelse "", "EnumConstantDecl")) continue;
+        var v = next;
+        for (inner(c)) |x| if (str(x, "value")) |vs| {
+            v = std.fmt.parseInt(i64, vs, 10) catch fail("{s}: value {s}", .{ i.s.cpp, vs });
+        };
+        out.append(A, .{ .name = str(c, "name").?, .value = v }) catch unreachable;
+        next = v + 1;
+    }
+    return out.items;
+}
+
+/// The enum's underlying C++ type.
+fn enumCpp(t: *Target, i: *const Info) []const u8 {
+    const rec = t.records.get(i.s.cpp).?;
+    if (rec.object.get("fixedUnderlyingType")) |u| return str(u, "qualType") orelse "int";
+    return "int";
+}
+
+fn emitEnum(w: *W, targets: []Target, i: *const Info) void {
+    const ev = enumValues(&targets[0], i);
+    for (targets[1..]) |*t| {
+        const e2 = enumValues(t, i);
+        if (e2.len != ev.len) fail("{s}: values differ between targets", .{i.s.cpp});
+        for (ev, e2) |a, b| if (a.value != b.value) fail("{s}: values differ between targets", .{i.s.cpp});
+    }
+    const ut = mapType(enumCpp(&targets[0], i)) orelse fail("{s}: underlying type", .{i.s.cpp});
+    // Names without their common prefix (`TopAbs_SHAPE` → `SHAPE`).
+    var pre: usize = 0;
+    if (ev.len > 1) {
+        const first = ev[0].name;
+        var k: usize = 0;
+        outer: while (k < first.len) : (k += 1) {
+            for (ev[1..]) |e| if (k >= e.name.len or e.name[k] != first[k]) break :outer;
+            if (first[k] == '_') pre = k + 1;
+        }
+    }
+    put(w, "/// `{s}` (enum)\npub const {s} = enum({s}) {{\n", .{ i.s.cpp, i.zig, zigOf(ut.ty) });
+    var seen: std.AutoHashMapUnmanaged(i64, void) = .empty;
+    for (ev) |e| {
+        // Aliases (the same value twice) become declarations below.
+        if (seen.contains(e.value)) continue;
+        seen.put(A, e.value, {}) catch unreachable;
+        const n = e.name[pre..];
+        const id = if (n.len == 0 or std.ascii.isDigit(n[0])) fmtA("@\"{s}\"", .{n}) else zigName(n);
+        put(w, "    {s} = {d},\n", .{ id, e.value });
+    }
+    put(w, "    _,\n}};\n\n", .{});
 }
 
 fn emitWrapper(w: *W, b: *const Binding) void {
@@ -1116,7 +1234,7 @@ fn emitWrapper(w: *W, b: *const Binding) void {
                 put(&pre, "        const self: *{s} = @ptrCast(@alignCast(allocate(@sizeOf({s})) orelse return error.OutOfMemory));\n", .{ i.zig, i.zig });
                 addParam(&args, &afirst, "self");
             },
-            .static => unreachable,
+            .static, .enumeration => unreachable,
         },
         .dtor => {
             addParam(&params, &first, fmtA("self: *{s}", .{i.zig}));
@@ -1177,6 +1295,8 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
         \\// symbol, and static_asserts on every layout direct.zig assumes.
         \\// Built with -fno-access-control (offsets of private fields).
         \\
+        \\#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        \\#pragma clang diagnostic ignored "-Winvalid-offsetof"
         \\#include <cstddef>
         \\#include <cstdint>
         \\#include <cstring>
@@ -1188,11 +1308,15 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
     );
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     for (infos.items) |i| {
-        if (seen.contains(i.header)) continue;
-        seen.put(A, i.header, {}) catch unreachable;
-        put(&w, "#include <{s}>\n", .{i.header});
+        var hs = std.mem.splitScalar(u8, i.header, ',');
+        while (hs.next()) |h| {
+            if (seen.contains(h)) continue;
+            seen.put(A, h, {}) catch unreachable;
+            put(&w, "#include <{s}>\n", .{h});
+        }
     }
     for (excs) |e| put(&w, "#include <{s}.hxx>\n", .{e.name});
+    put(&w, "#pragma clang diagnostic ignored \"-Wdeprecated-declarations\"\n#pragma clang diagnostic ignored \"-Winvalid-offsetof\"\n", .{});
 
     put(&w, "\n// Template members direct.zig calls by symbol.\n", .{});
     for (bindings.items) |*b| if (b.how == .instantiate) {
@@ -1269,15 +1393,21 @@ fn emitCpp(targets: []Target, excs: []Exc) []const u8 {
     // Layouts.
     put(&w, "\n// Layouts direct.zig assumes. If one fails, OCCT or the compiler changed:\n// run `zig build occt-bind`.\n", .{});
     var same = true;
-    for (infos.items) |*i| for (targets[1..]) |*t| {
+    for (infos.items) |*i| if (i.s.kind != .enumeration) for (targets[1..]) |*t| {
         const a = targets[0].layouts.get(normType(i.s.cpp)).?;
         const b = t.layouts.get(normType(i.s.cpp)).?;
-        if (!std.mem.eql(u64, a.fields, b.fields)) same = false;
+        if (!std.mem.eql(u64, a.fields, b.fields) or a.size != b.size) same = false;
     };
     for (targets, 0..) |*t, k| {
         if (same and k > 0) break;
         if (!same) put(&w, "{s} {s}\n", .{ if (k == 0) "#if" else "#elif", if (t.windows) "defined(_WIN32)" else "!defined(_WIN32)" });
         for (infos.items) |*i| {
+            if (i.s.kind == .enumeration) {
+                const ev = enumValues(t, i);
+                put(&w, "static_assert(sizeof({s}) == sizeof({s}), \"{s}: size\");\n", .{ i.s.cpp, enumCpp(t, i), i.s.cpp });
+                for (ev) |e| put(&w, "static_assert((long long){s}{s} == {d}, \"{s}: value\");\n", .{ if (boolOf(t.records.get(i.s.cpp).?, "scopedEnumTag") or str(t.records.get(i.s.cpp).?, "scopedEnumTag") != null) fmtA("{s}::", .{i.s.cpp}) else "", e.name, e.value, e.name });
+                continue;
+            }
             const lay = t.layouts.get(normType(i.s.cpp)).?;
             put(&w, "static_assert(sizeof({s}) == {d} && alignof({s}) == {d}, \"{s}: size; run zig build occt-bind\");\n", .{ i.s.cpp, lay.size, i.s.cpp, lay.alignment, i.s.cpp });
             if (i.s.kind == .value) {
@@ -1382,6 +1512,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Bases, triviality.
     for (infos.items) |*i| {
+        if (i.s.kind == .enumeration) continue;
         const rec = targets.items[0].records.get(i.s.cpp).?;
         const dd = rec.object.get("definitionData") orelse json.Value{ .null = {} };
         i.polymorphic = boolOf(dd, "isPolymorphic");
@@ -1400,7 +1531,7 @@ pub fn main(init: std.process.Init) !void {
             const bt = normType(typeOf(bs.array.items[0]));
             if (infoByCpp(bt)) |b| {
                 for (targets.items) |*t| {
-                    const lay = t.layouts.get(normType(i.s.cpp)).?;
+                    const lay = t.layouts.get(normType(i.s.cpp)) orelse fail("{s}: no layout for {s} (its base)", .{ t.name, i.s.cpp });
                     if (lay.bases.len < 1 or lay.bases[0] != 0) fail("{s}: base {s} not at offset 0", .{ i.s.cpp, bt });
                 }
                 i.base = b;

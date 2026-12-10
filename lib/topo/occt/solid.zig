@@ -38,6 +38,17 @@ pub fn exceptionMessage() []const u8 {
     return d.rt.message();
 }
 
+/// What a failure just returned means, if there is more to say than its
+/// name: which builder was not done, or an OCCT exception's message (the
+/// library's own checks and allocation failures: nothing).
+pub fn reason(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NotDone => why,
+        error.Degenerate, error.NotClosed, error.OutOfMemory, error.NoEdgesInBox, error.Unsupported, error.UnsupportedCurve, error.BadFile => "",
+        else => exceptionMessage(),
+    };
+}
+
 /// A solid (or any shape) OCCT made; `deinit` when done.
 pub const Shape = struct {
     s: d.TopoDS_Shape,
@@ -48,6 +59,34 @@ pub const Shape = struct {
 
     pub fn clone(sh: *const Shape) Shape {
         return .{ .s = sh.s.clone() };
+    }
+
+    /// Whether OCCT's checker finds it valid.
+    pub fn valid(sh: *const Shape) Error!bool {
+        var an: d.BRepCheck_Analyzer = undefined;
+        try an.init(&sh.s, true, false, false);
+        defer an.deinit();
+        return an.IsValid();
+    }
+
+    /// Whether it holds a solid.
+    pub fn hasSolid(sh: *const Shape) Error!bool {
+        if (try sh.s.IsNull()) return false;
+        var x: Explorer = undefined;
+        try x.init(&sh.s, .SOLID);
+        defer x.deinit();
+        var started = false;
+        return (try x.next(&started)) != null;
+    }
+
+    /// Its bounding box: x0, y0, z0, x1, y1, z1 (null when empty).
+    pub fn box(sh: *const Shape) Error!?[6]f64 {
+        var bb = d.Bnd_Box.init();
+        try d.BRepBndLib.Add(&sh.s, &bb, true);
+        if (bb.IsVoid()) return null;
+        var r: [6]f64 = undefined;
+        try bb.Get(&r[0], &r[1], &r[2], &r[3], &r[4], &r[5]);
+        return r;
     }
 
     /// Its volume (OCCT's mass properties, unit density).
@@ -93,13 +132,137 @@ fn gpDir(v: [3]f64) Error!d.gp_Dir {
 }
 
 /// A progress range for OCCT calls that take one (none is reported).
-const Progress = struct {
+pub const Progress = struct {
     r: d.Message_ProgressRange,
-    fn init(p: *Progress) Error!void {
+    pub fn init(p: *Progress) Error!void {
         try p.r.init();
     }
-    fn deinit(p: *Progress) void {
+    pub fn deinit(p: *Progress) void {
         p.r.deinit();
+    }
+};
+
+/// The shape a builder made, copied out (the builder can then go).
+pub fn madeBy(builder: anytype, what: []const u8) Error!Shape {
+    if (!try builder.as(d.BRepBuilderAPI_Command).IsDone()) return notDone(what);
+    return .{ .s = (try builder.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+}
+
+/// A shape known to be an edge, face or wire seen as one (TopoDS::Edge and
+/// the rest: the same object, the type checked by OCCT's callers).
+pub fn asEdge(s: *const d.TopoDS_Shape) *const d.TopoDS_Edge {
+    return @ptrCast(s);
+}
+pub fn asFace(s: *const d.TopoDS_Shape) *const d.TopoDS_Face {
+    return @ptrCast(s);
+}
+pub fn asWire(s: *const d.TopoDS_Shape) *const d.TopoDS_Wire {
+    return @ptrCast(s);
+}
+pub fn shapeOf(x: anytype) *const d.TopoDS_Shape {
+    return @ptrCast(x);
+}
+
+/// TopExp_Explorer over the sub-shapes of one kind.
+pub const Explorer = struct {
+    e: d.TopExp_Explorer,
+
+    pub fn init(x: *Explorer, of: *const d.TopoDS_Shape, kind: d.TopAbs_ShapeEnum) Error!void {
+        try x.e.init(of, kind, .SHAPE);
+    }
+    pub fn deinit(x: *Explorer) void {
+        x.e.deinit();
+    }
+    /// The next sub-shape, or null at the end.
+    pub fn next(x: *Explorer, started: *bool) Error!?*const d.TopoDS_Shape {
+        if (started.*) try x.e.Next() else started.* = true;
+        if (!x.e.More()) return null;
+        return x.e.Current();
+    }
+};
+
+/// A shape's sub-shapes of one kind, numbered from 1 as OCCT maps them
+/// (TopExp::MapShapes: each once, whatever its orientation).
+pub const ShapeMap = struct {
+    m: d.IndexedMapOfShape,
+
+    pub fn init(x: *ShapeMap) Error!void {
+        try x.m.init();
+    }
+    pub fn of(x: *ShapeMap, s: *const d.TopoDS_Shape, kind: d.TopAbs_ShapeEnum) Error!void {
+        try x.m.init();
+        try d.TopExp.MapShapes(s, kind, &x.m);
+    }
+    pub fn deinit(x: *ShapeMap) void {
+        x.m.deinit();
+    }
+    pub fn count(x: *const ShapeMap) usize {
+        return @intCast(x.m.asConst(d.NCollection_BaseMap).Extent());
+    }
+    /// The k-th (from 1).
+    pub fn get(x: *const ShapeMap, k: usize) Error!*const d.TopoDS_Shape {
+        return x.m.FindKey(@intCast(k));
+    }
+    /// Its number (from 1), or 0 when not there.
+    pub fn index(x: *const ShapeMap, s: *const d.TopoDS_Shape) Error!usize {
+        return @intCast(try x.m.FindIndex(s));
+    }
+    /// Its number (from 1), added if new.
+    pub fn add(x: *ShapeMap, s: *const d.TopoDS_Shape) Error!usize {
+        return @intCast(try x.m.Add(s));
+    }
+};
+
+/// An OCCT list of shapes, built from Zig.
+pub const ShapeList = struct {
+    l: d.ListOfShape,
+
+    pub fn init(x: *ShapeList) Error!void {
+        try x.l.init();
+    }
+    pub fn deinit(x: *ShapeList) void {
+        x.l.deinit();
+    }
+    pub fn append(x: *ShapeList, s: *const d.TopoDS_Shape) Error!void {
+        _ = try x.l.Append(s);
+    }
+};
+
+/// Every shape in an OCCT list, in order.
+pub fn eachInList(l: *const d.ListOfShape, ctx: anytype, f: anytype) !void {
+    var it: d.ListOfShapeIterator = undefined;
+    it.init(l.asConst(d.NCollection_BaseList));
+    defer it.deinit();
+    while (it.More()) : (it.Next()) try f(ctx, it.Value());
+}
+
+/// A compound builder.
+pub const Compound = struct {
+    c: d.TopoDS_Compound,
+    b: d.BRep_Builder,
+    /// `finish` has handed the compound on (`deinit` then does nothing).
+    done: bool = false,
+
+    pub fn init(x: *Compound) Error!void {
+        x.done = false;
+        try x.b.init();
+        x.c = std.mem.zeroes(d.TopoDS_Compound);
+        try x.b.as(d.TopoDS_Builder).MakeCompound(&x.c);
+    }
+    pub fn add(x: *Compound, s: *const d.TopoDS_Shape) Error!void {
+        try x.b.as(d.TopoDS_Builder).Add(x.c.as(d.TopoDS_Shape), s);
+    }
+    /// The compound made; the builder is done with.
+    pub fn finish(x: *Compound) Shape {
+        x.b.deinit();
+        x.done = true;
+        return .{ .s = @as(*d.TopoDS_Shape, @ptrCast(&x.c)).* };
+    }
+    pub fn deinit(x: *Compound) void {
+        if (x.done) return;
+        x.done = true;
+        x.b.deinit();
+        x.c.deinit();
     }
 };
 
@@ -236,10 +399,18 @@ fn arcCurve(f: Frame, a0: geom.Arc) Error!ArcCurve {
 
 /// A wire of `segs` placed in `f` (closed unless `open_ok`).
 pub fn wire(f: Frame, segs: []const Segment, open_ok: bool) Error!d.TopoDS_Wire {
+    return wireEdges(f, segs, open_ok, null, undefined);
+}
+
+/// `wire`, each edge as the wire holds it appended to `edges` (if given).
+pub fn wireEdges(f: Frame, segs: []const Segment, open_ok: bool, edges_out: ?*std.ArrayList(d.TopoDS_Edge), a: std.mem.Allocator) Error!d.TopoDS_Wire {
     var mw: d.BRepBuilderAPI_MakeWire = undefined;
     try mw.init();
     defer mw.deinit();
-    for (segs) |s| try edge(f, s, &mw);
+    for (segs) |s| {
+        try edge(f, s, &mw);
+        if (edges_out) |eo| eo.append(a, (try mw.Edge()).clone()) catch return error.OutOfMemory;
+    }
     const w = try mw.Wire();
     if (!open_ok and !try w.asConst(d.TopoDS_Shape).isClosed()) return error.NotClosed;
     return w.clone();
@@ -280,11 +451,11 @@ pub fn extrude(wires: []const []const Segment, z0: f64, z1: f64) Error!Shape {
     var base = try face(Frame.atZ(z0), wires);
     defer base.deinit();
     const v: d.gp_Vec = .{ .coord = .{ .x = 0, .y = 0, .z = z1 - z0 } };
-    var prism: d.BRepPrimAPI_MakePrism = undefined;
-    try prism.init(base.asConst(d.TopoDS_Shape), &v, false, true);
-    defer prism.deinit();
-    if (!try prism.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
-    return .{ .s = (try prism.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+    var mk: d.BRepPrimAPI_MakePrism = undefined;
+    try mk.init(base.asConst(d.TopoDS_Shape), &v, false, true);
+    defer mk.deinit();
+    if (!try mk.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
+    return .{ .s = (try mk.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
 /// One face swept from z0 up to z1, its wires already sorted: `wires[0]`
@@ -309,11 +480,11 @@ pub fn extrudeFace(wires: []const []const Segment, z0: f64, z1: f64) Error!Shape
     }
     if (!try mf.asConst(d.BRepBuilderAPI_Command).IsDone()) return notDone("face");
     const v: d.gp_Vec = .{ .coord = .{ .x = 0, .y = 0, .z = z1 - z0 } };
-    var prism: d.BRepPrimAPI_MakePrism = undefined;
-    try prism.init((try mf.Face()).asConst(d.TopoDS_Shape), &v, false, true);
-    defer prism.deinit();
-    if (!try prism.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
-    return .{ .s = (try prism.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
+    var mk: d.BRepPrimAPI_MakePrism = undefined;
+    try mk.init((try mf.Face()).asConst(d.TopoDS_Shape), &v, false, true);
+    defer mk.deinit();
+    if (!try mk.as(d.BRepBuilderAPI_Command).IsDone()) return notDone("extrusion");
+    return .{ .s = (try mk.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
 /// a with b cut out of it.
@@ -328,6 +499,379 @@ pub fn cut(a: *const Shape, b: *const Shape) Error!Shape {
     return .{ .s = (try op.as(d.BRepBuilderAPI_MakeShape).Shape()).clone() };
 }
 
+/// The overlap of a and b.
+pub fn common(a: *const Shape, b: *const Shape) Error!Shape {
+    var pr: Progress = undefined;
+    try pr.init();
+    defer pr.deinit();
+    var op: d.BRepAlgoAPI_Common = undefined;
+    try op.init(&a.s, &b.s, &pr.r);
+    defer op.deinit();
+    return madeBy(&op, "common");
+}
+
+/// a and b joined.
+pub fn fuse(a: *const Shape, b: *const Shape) Error!Shape {
+    return fuseAll(&.{ a, b });
+}
+
+/// All of them joined into one (they may overlap): one general fuse, the
+/// first as its argument, the rest as tools.
+pub fn fuseAll(shapes: []const *const Shape) Error!Shape {
+    if (shapes.len == 0) return error.Degenerate;
+    if (shapes.len == 1) return shapes[0].clone();
+    var args: ShapeList = undefined;
+    try args.init();
+    defer args.deinit();
+    var tools: ShapeList = undefined;
+    try tools.init();
+    defer tools.deinit();
+    try args.append(&shapes[0].s);
+    for (shapes[1..]) |x| try tools.append(&x.s);
+    var op: d.BRepAlgoAPI_Fuse = undefined;
+    try op.init();
+    defer op.deinit();
+    try op.as(d.BRepAlgoAPI_BuilderAlgo).SetArguments(&args.l);
+    try op.as(d.BRepAlgoAPI_BooleanOperation).SetTools(&tools.l);
+    var pr: Progress = undefined;
+    try pr.init();
+    defer pr.deinit();
+    try op.as(d.BRepBuilderAPI_MakeShape).Build(&pr.r);
+    return madeBy(&op, "fuse");
+}
+
+/// All of them gathered into one compound, unjoined (they must not
+/// overlap); the inputs are kept.
+pub fn compound(shapes: []const *const Shape) Error!Shape {
+    var c: Compound = undefined;
+    try c.init();
+    errdefer c.deinit();
+    for (shapes) |x| try c.add(&x.s);
+    return c.finish();
+}
+
+/// A copy of s moved by `t`.
+pub fn transform(s: *const Shape, t: *const d.gp_Trsf) Error!Shape {
+    var op: d.BRepBuilderAPI_Transform = undefined;
+    try op.init(&s.s, t, true, false);
+    defer op.deinit();
+    return madeBy(&op, "transform");
+}
+
+/// A copy of s moved by v.
+pub fn translate(s: *const Shape, v: [3]f64) Error!Shape {
+    var t = d.gp_Trsf.init();
+    t.SetTranslation(&vec(v));
+    return transform(s, &t);
+}
+
+/// Faces lying in one surface merged, and edges in one curve (OCCT's
+/// ShapeUpgrade_UnifySameDomain).
+pub fn unify(s: *const Shape, unify_edges: bool, unify_faces: bool) Error!Shape {
+    var u: d.ShapeUpgrade_UnifySameDomain = undefined;
+    try u.init(&s.s, unify_edges, unify_faces, false);
+    defer u.deinit();
+    try u.Build();
+    return .{ .s = (try u.Shape()).clone() };
+}
+
+pub fn vec(v: [3]f64) d.gp_Vec {
+    return .{ .coord = .{ .x = v[0], .y = v[1], .z = v[2] } };
+}
+
+/// A prism: `base` swept along v.
+pub fn prism(base: *const d.TopoDS_Shape, v: [3]f64) Error!Shape {
+    var op: d.BRepPrimAPI_MakePrism = undefined;
+    try op.init(base, &vec(v), false, true);
+    defer op.deinit();
+    return madeBy(&op, "extrusion");
+}
+
+/// The face of `wires` in `f` as given: `wires[0]` its outer boundary,
+/// counter-clockwise about f's normal, the rest its holes, clockwise (no
+/// repairs, so its edges stay those made). `edges`, if given, gets each
+/// edge as the wire holds it, wire by wire.
+pub fn faceAsGiven(f: Frame, wires: []const []const Segment, edges_out: ?*std.ArrayList(d.TopoDS_Edge), a: std.mem.Allocator) Error!d.TopoDS_Face {
+    if (wires.len == 0) return error.Degenerate;
+    var outer = try wireEdges(f, wires[0], false, edges_out, a);
+    defer outer.deinit();
+    const o = f.at(.{ .x = 0, .y = 0 });
+    const nd = try gpDir(f.normal());
+    const pln = try d.gp_Pln.init(&o, &nd);
+    var mf: d.BRepBuilderAPI_MakeFace = undefined;
+    try mf.init(&pln, &outer, true);
+    defer mf.deinit();
+    for (wires[1..]) |h| {
+        var hole = try wireEdges(f, h, false, edges_out, a);
+        defer hole.deinit();
+        try mf.Add(&hole);
+    }
+    if (!try mf.asConst(d.BRepBuilderAPI_Command).IsDone()) return notDone("face");
+    return (try mf.Face()).clone();
+}
+
+/// A plane in space: its origin, its x direction (u in it) and its normal;
+/// v = normal × u. 2D geometry on it is drawn in (u, v).
+pub const Plane = struct {
+    o: [3]f64,
+    x: [3]f64,
+    n: [3]f64,
+
+    pub const xy: Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, 0, 1 } };
+
+    /// Its frame, moved `along` its normal.
+    pub fn frame(p: Plane, along: f64) Frame {
+        const n = unit(p.n);
+        const x = unit(p.x);
+        return .{ .o = add3(p.o, scale3(n, along)), .x = x, .y = cross3(n, x) };
+    }
+
+    pub fn ax3(p: Plane) Error!d.gp_Ax3 {
+        const o = pnt(p.o[0], p.o[1], p.o[2]);
+        return d.gp_Ax3.init(&o, &try gpDir(p.n), &try gpDir(p.x));
+    }
+};
+
+pub fn unit(v: [3]f64) [3]f64 {
+    const l = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (l == 0) return v;
+    return .{ v[0] / l, v[1] / l, v[2] / l };
+}
+pub fn add3(a: [3]f64, b: [3]f64) [3]f64 {
+    return .{ a[0] + b[0], a[1] + b[1], a[2] + b[2] };
+}
+pub fn scale3(a: [3]f64, k: f64) [3]f64 {
+    return .{ a[0] * k, a[1] * k, a[2] * k };
+}
+pub fn cross3(a: [3]f64, b: [3]f64) [3]f64 {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+pub fn dot3(a: [3]f64, b: [3]f64) f64 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+pub fn norm3(a: [3]f64) f64 {
+    return @sqrt(dot3(a, a));
+}
+
+/// How far a solid reaches from the origin, for sweeps that go "through all".
+fn reach(sh: *const Shape, from: [3]f64) Error!f64 {
+    const b = (try sh.box()) orelse return 1;
+    const ext = norm3(.{ b[3] - b[0], b[4] - b[1], b[5] - b[2] });
+    return ext + norm3(from) + norm3(.{ b[0], b[1], b[2] }) + 1;
+}
+
+/// Faces drawn on `plane`, swept along its normal from distance d0 to d1
+/// (d1 > d0; either may be infinite: as far as the solid reaches) and cut
+/// out of `s`: a pocket, a window or an engraving projected along the
+/// plane's normal. Each face: its wires as `faceAsGiven` takes them.
+pub fn cutFaces(s: *const Shape, plane: Plane, faces: []const []const []const Segment, d0: f64, d1: f64) Error!Shape {
+    if (faces.len == 0) return error.Degenerate;
+    if (!(d1 > d0)) return error.Degenerate;
+    const r = try reach(s, plane.o);
+    const a = if (std.math.isFinite(d0)) d0 else -r;
+    const b = if (std.math.isFinite(d1)) d1 else r;
+    const n = unit(plane.n);
+    var tools: Compound = undefined;
+    try tools.init();
+    defer tools.deinit();
+    for (faces) |f| {
+        var face_ = try faceAsGiven(plane.frame(a), f, null, undefined);
+        defer face_.deinit();
+        var p = try prism(shapeOf(&face_), scale3(n, b - a));
+        defer p.deinit();
+        try tools.add(&p.s);
+    }
+    var all = tools.finish();
+    defer all.deinit();
+    return cut(s, &all);
+}
+
+/// A solid's edges, numbered from 0 as `fillet` and `chamfer` take them:
+/// each one's ends and middle point (along its parameter), for picking.
+pub const EdgeInfo = struct {
+    a: [3]f64 = .{ 0, 0, 0 },
+    b: [3]f64 = .{ 0, 0, 0 },
+    mid: [3]f64 = .{ 0, 0, 0 },
+    /// A sphere's pole and the like: no points.
+    degenerate: bool = false,
+};
+
+fn p3(p: d.gp_Pnt) [3]f64 {
+    return .{ p.coord.x, p.coord.y, p.coord.z };
+}
+
+fn edgeInfo(e: *const d.TopoDS_Edge) Error!EdgeInfo {
+    if (try d.BRep_Tool.Degenerated(e)) return .{ .degenerate = true };
+    var cv: d.BRepAdaptor_Curve = undefined;
+    try cv.init(e);
+    defer cv.deinit();
+    const c = cv.asConst(d.Adaptor3d_Curve);
+    const t0 = try c.FirstParameter();
+    const t1 = try c.LastParameter();
+    return .{ .a = p3(try c.Value(t0)), .b = p3(try c.Value(t1)), .mid = p3(try c.Value(0.5 * (t0 + t1))) };
+}
+
+pub fn edges(a: std.mem.Allocator, s: *const Shape) (Error || std.mem.Allocator.Error)![]EdgeInfo {
+    var m: ShapeMap = undefined;
+    try m.of(&s.s, .EDGE);
+    defer m.deinit();
+    const out = try a.alloc(EdgeInfo, m.count());
+    errdefer a.free(out);
+    for (out, 1..) |*o, k| o.* = try edgeInfo(asEdge(try m.get(k)));
+    return out;
+}
+
+/// A copy of s with these edges (`edges`' numbers) rounded to `size` mm, or
+/// bevelled `size` mm back along both faces.
+pub fn round(s: *const Shape, ids: []const u32, size: f64, chamfer: bool) Error!Shape {
+    if (!(size > 0)) return error.Degenerate;
+    if (ids.len == 0) return error.Degenerate;
+    var m: ShapeMap = undefined;
+    try m.of(&s.s, .EDGE);
+    defer m.deinit();
+    var picked: [256]*const d.TopoDS_Edge = undefined;
+    if (ids.len > picked.len) return notDone("too many edges at once");
+    for (ids, 0..) |id, k| {
+        if (id >= m.count()) return notDone("an edge that is not the solid's");
+        picked[k] = asEdge(try m.get(id + 1));
+    }
+    return roundEdges(s, picked[0..ids.len], size, chamfer);
+}
+
+fn roundEdges(s: *const Shape, es: []const *const d.TopoDS_Edge, size: f64, chamfer: bool) Error!Shape {
+    var pr: Progress = undefined;
+    try pr.init();
+    defer pr.deinit();
+    if (chamfer) {
+        var mk: d.BRepFilletAPI_MakeChamfer = undefined;
+        try mk.init(&s.s);
+        defer mk.deinit();
+        for (es) |e| try mk.Add(size, e);
+        try mk.as(d.BRepBuilderAPI_MakeShape).Build(&pr.r);
+        return madeBy(&mk, "chamfer (too large for the faces beside it?)");
+    }
+    var mk: d.BRepFilletAPI_MakeFillet = undefined;
+    try mk.init(&s.s, .Rational);
+    defer mk.deinit();
+    for (es) |e| try mk.Add(size, e);
+    try mk.as(d.BRepBuilderAPI_MakeShape).Build(&pr.r);
+    return madeBy(&mk, "fillet (too large a radius for the faces beside it?)");
+}
+
+/// Every edge wholly inside the box lo..hi rounded (`round`); none there:
+/// error.NoEdgesInBox.
+pub fn roundIn(s: *const Shape, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool) (Error || error{NoEdgesInBox})!Shape {
+    var m: ShapeMap = undefined;
+    try m.of(&s.s, .EDGE);
+    defer m.deinit();
+    var picked: std.ArrayList(*const d.TopoDS_Edge) = .empty;
+    defer picked.deinit(std.heap.page_allocator);
+    const tol = 1e-6;
+    for (1..m.count() + 1) |k| {
+        const e = asEdge(try m.get(k));
+        const info = try edgeInfo(e);
+        if (info.degenerate) continue;
+        var inside = true;
+        for ([_][3]f64{ info.a, info.b, info.mid }) |p| {
+            for (0..3) |i| inside = inside and p[i] >= lo[i] - tol and p[i] <= hi[i] + tol;
+        }
+        if (inside) picked.append(std.heap.page_allocator, e) catch return error.OutOfMemory;
+    }
+    if (picked.items.len == 0) return error.NoEdgesInBox;
+    return roundEdges(s, picked.items, size, chamfer);
+}
+
+/// A copy of s (its pieces joined into one first, if several) with every
+/// edge lying in the plane at height z filleted (radius `size` mm) or
+/// chamfered: Part Design's rounding of a face's edges. Where they will not
+/// all round (a recess or hole in the face shallower than the size), only
+/// the face's outline (its outer wire) is. `n_rounded`: how many edges;
+/// none lie there: s unchanged.
+pub fn roundAt(s: *const Shape, z: f64, size: f64, chamfer: bool, n_rounded: ?*usize) Error!Shape {
+    if (n_rounded) |n| n.* = 0;
+    if (!(size > 0)) return error.Degenerate;
+    const A = std.heap.page_allocator;
+    // Several solids: joined, their shared faces merged, so the face's
+    // edges run whole.
+    var parts: std.ArrayList(Shape) = .empty;
+    defer {
+        for (parts.items) |*p| p.deinit();
+        parts.deinit(A);
+    }
+    {
+        var x: Explorer = undefined;
+        try x.init(&s.s, .SOLID);
+        defer x.deinit();
+        var st = false;
+        while (try x.next(&st)) |sol| parts.append(A, .{ .s = sol.clone() }) catch return error.OutOfMemory;
+    }
+    var joined: Shape = if (parts.items.len > 1) blk: {
+        var ptrs: std.ArrayList(*const Shape) = .empty;
+        defer ptrs.deinit(A);
+        for (parts.items) |*p| ptrs.append(A, p) catch return error.OutOfMemory;
+        break :blk try fuseAll(ptrs.items);
+    } else s.clone();
+    defer joined.deinit();
+    var shape = try unify(&joined, true, true);
+    defer shape.deinit();
+
+    var m: ShapeMap = undefined;
+    try m.of(&shape.s, .EDGE);
+    defer m.deinit();
+    var picked: std.ArrayList(*const d.TopoDS_Edge) = .empty;
+    defer picked.deinit(A);
+    const tol = 1e-6;
+    for (1..m.count() + 1) |k| {
+        const e = asEdge(try m.get(k));
+        const info = try edgeInfo(e);
+        if (info.degenerate) continue;
+        if (@abs(info.a[2] - z) < tol and @abs(info.b[2] - z) < tol and @abs(info.mid[2] - z) < tol)
+            picked.append(A, e) catch return error.OutOfMemory;
+    }
+    if (picked.items.len == 0) return s.clone();
+    if (roundEdges(&shape, picked.items, size, chamfer)) |made| {
+        if (n_rounded) |n| n.* = picked.items.len;
+        return made;
+    } else |_| {}
+    // Only the outline: the outer wires' edges of the plane faces at z.
+    var outer: std.ArrayList(d.TopoDS_Edge) = .empty;
+    defer {
+        for (outer.items) |*e| e.deinit();
+        outer.deinit(A);
+    }
+    var fx: Explorer = undefined;
+    try fx.init(&shape.s, .FACE);
+    defer fx.deinit();
+    var st = false;
+    while (try fx.next(&st)) |fs| {
+        const f = asFace(fs);
+        var sf: d.BRepAdaptor_Surface = undefined;
+        try sf.init(f, true);
+        defer sf.deinit();
+        if (try sf.asConst(d.Adaptor3d_Surface).GetType() != .Plane) continue;
+        const pl = try sf.asConst(d.Adaptor3d_Surface).Plane();
+        const ax = pl.myPosition.axis;
+        if (@abs(@abs(ax.vdir.coord.z) - 1) > 1e-9 or @abs(ax.loc.coord.z - z) > tol) continue;
+        var ow = try d.BRepTools.OuterWire(f);
+        defer ow.deinit();
+        var ex: Explorer = undefined;
+        try ex.init(shapeOf(&ow), .EDGE);
+        defer ex.deinit();
+        var st2 = false;
+        while (try ex.next(&st2)) |e| outer.append(A, asEdge(e).clone()) catch return error.OutOfMemory;
+    }
+    if (outer.items.len > 0 and outer.items.len < picked.items.len) {
+        var ptrs: std.ArrayList(*const d.TopoDS_Edge) = .empty;
+        defer ptrs.deinit(A);
+        for (outer.items) |*e| ptrs.append(A, e) catch return error.OutOfMemory;
+        if (roundEdges(&shape, ptrs.items, size, chamfer)) |made| {
+            if (n_rounded) |n| n.* = outer.items.len;
+            return made;
+        } else |_| {}
+    }
+    return notDone(if (chamfer) "the chamfer (too large for the faces beside it?)" else "the fillet (too large a radius for the faces beside it?)");
+}
+
 /// A pocket: the face `wires` bound, `depth` deep, cut down into `body` from
 /// its top at z = top.
 pub fn pocket(body: *const Shape, wires: []const []const Segment, top: f64, depth: f64) Error!Shape {
@@ -336,12 +880,104 @@ pub fn pocket(body: *const Shape, wires: []const []const Segment, top: f64, dept
     return cut(body, &tool);
 }
 
-/// A profile swept along a spine in the plane z = 0: the profile's (u, v)
-/// set in the plane across the spine's start, u to the right of travel and
-/// v up, then carried along the spine, kept upright (OCCT's general pipe,
-/// binormal z). Holes in the profile are swept too and cut out.
+/// A profile swept along a spine in the plane z = 0 (a Gridfinity bin's
+/// wall, a frame's moulding): the profile's (u, v) set in the plane across
+/// the spine's start, u to the right of travel (outward round a
+/// counter-clockwise spine) and v up, then carried along the spine, kept
+/// upright. A spine of lines and circular arcs (joined tangentially for a
+/// clean solid) sweeps exactly: a prism per line, a revolution per arc,
+/// fused and their coplanar faces merged. Any other (Béziers, elliptical
+/// arcs) goes through OCCT's general pipe, binormal z; its profile's holes
+/// are swept too and cut out. Profile: `profile[0]` its outer wire
+/// (counter-clockwise), the rest holes (clockwise).
 pub fn sweep(profile: []const []const Segment, spine: []const Segment) Error!Shape {
     if (spine.len == 0 or profile.len == 0) return error.Degenerate;
+    for (spine) |sg| if (!circularOrLine(sg)) return pipeSweep(profile, spine);
+    const A = std.heap.page_allocator;
+    var pieces: std.ArrayList(Shape) = .empty;
+    defer {
+        for (pieces.items) |*p| p.deinit();
+        pieces.deinit(A);
+    }
+    for (spine) |sg| {
+        const p0 = sg.start();
+        const t = startDir(sg);
+        const len = std.math.hypot(t.x, t.y);
+        if (len < 1e-12) return error.Degenerate;
+        const f: Frame = .{ .o = .{ p0.x, p0.y, 0 }, .x = .{ t.y / len, -t.x / len, 0 }, .y = .{ 0, 0, 1 } };
+        var prof = try face(f, profile);
+        defer prof.deinit();
+        const piece: Shape = switch (sg) {
+            .line => |l| try prism(shapeOf(&prof), .{ l[1].x - l[0].x, l[1].y - l[0].y, 0 }),
+            .arc => |ar| blk: {
+                // About its centre, through its sweep, the way it turns.
+                const cross = ar.u.x * ar.v.y - ar.u.y * ar.v.x;
+                const side: f64 = if ((cross > 0) == (ar.sweep > 0)) 1 else -1;
+                break :blk try revolve(shapeOf(&prof), .{ ar.c.x, ar.c.y, 0 }, side, @abs(ar.sweep));
+            },
+            .conic => |k| blk: {
+                // Its centre where the normals at its ends meet; its turn
+                // twice the angle whose cosine is its weight.
+                const a = k.p[0];
+                const c = k.p[1];
+                const b = k.p[2];
+                const la = std.math.hypot(c.x - a.x, c.y - a.y);
+                const half = std.math.acos(k.w);
+                const r = la / @tan(half);
+                const tx = c.x - a.x;
+                const ty = c.y - a.y;
+                const cross = tx * (b.y - c.y) - ty * (b.x - c.x);
+                const side: f64 = if (cross > 0) 1 else -1;
+                const nl = std.math.hypot(tx, ty);
+                const centre = [3]f64{ a.x - ty / nl * side * r, a.y + tx / nl * side * r, 0 };
+                break :blk try revolve(shapeOf(&prof), centre, side, 2 * half);
+            },
+            else => unreachable,
+        };
+        pieces.append(A, piece) catch return error.OutOfMemory;
+    }
+    var ptrs: std.ArrayList(*const Shape) = .empty;
+    defer ptrs.deinit(A);
+    for (pieces.items) |*p| ptrs.append(A, p) catch return error.OutOfMemory;
+    var joined = try fuseAll(ptrs.items);
+    defer joined.deinit();
+    return unify(&joined, true, true);
+}
+
+/// A line, a circular arc kept whole, or a rational quadratic that is one
+/// (its control triangle isosceles).
+fn circularOrLine(sg: Segment) bool {
+    return switch (sg) {
+        .line => true,
+        .arc => |a| blk: {
+            const lu = std.math.hypot(a.u.x, a.u.y);
+            const lv = std.math.hypot(a.v.x, a.v.y);
+            const dot = a.u.x * a.v.x + a.u.y * a.v.y;
+            break :blk @abs(lu - lv) <= 1e-12 * @max(1.0, lu) and @abs(dot) <= 1e-12 * @max(1.0, lu * lv);
+        },
+        .conic => |k| blk: {
+            if (!(k.w > 0 and k.w < 1)) break :blk false;
+            const la = std.math.hypot(k.p[1].x - k.p[0].x, k.p[1].y - k.p[0].y);
+            const lb = std.math.hypot(k.p[2].x - k.p[1].x, k.p[2].y - k.p[1].y);
+            break :blk @abs(la - lb) <= 1e-9 * @max(1.0, la);
+        },
+        else => false,
+    };
+}
+
+/// `base` turned `angle` radians about the vertical axis through `centre`
+/// (side: +1 anticlockwise seen from above, -1 clockwise).
+fn revolve(base: *const d.TopoDS_Shape, centre: [3]f64, side: f64, angle: f64) Error!Shape {
+    const ax: d.gp_Ax1 = .{ .loc = pnt(centre[0], centre[1], centre[2]), .vdir = try gpDir(.{ 0, 0, side }) };
+    var op: d.BRepPrimAPI_MakeRevol = undefined;
+    try op.init(base, &ax, angle, false);
+    defer op.deinit();
+    return madeBy(&op, "revolution");
+}
+
+/// The general pipe: each of the profile's wires swept along the spine as
+/// a solid of its own, the holes' cut from the outer's.
+fn pipeSweep(profile: []const []const Segment, spine: []const Segment) Error!Shape {
     var path = try wire(.{}, spine, true);
     defer path.deinit();
     const p0 = spine[0].start();
@@ -416,3 +1052,12 @@ fn startDir(s: Segment) Point {
         },
     }
 }
+
+/// Reading shapes back as 2D faces, 2D booleans, sections.
+pub const read = @import("read.zig");
+/// Meshes, face descriptions, STEP reading.
+pub const mesh = @import("mesh.zig");
+/// Documents of named, coloured parts: STEP, glTF, OBJ.
+pub const doc = @import("doc.zig");
+/// Projection of 2D faces into solids.
+pub const projection = @import("project.zig");

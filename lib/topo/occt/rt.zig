@@ -105,6 +105,17 @@ pub fn Handle(comptime T: type) type {
             return h.ptr.?;
         }
 
+        /// This handle seen as a handle on a derived class B, unchecked: only
+        /// after `isKind` (or OCCT's own guarantee) says it is one.
+        pub fn down(h: *const Self, comptime B: type) *const Handle(B) {
+            comptime if (!isBase(B, T)) @compileError(@typeName(T) ++ " is not a base of " ++ @typeName(B));
+            return @ptrCast(h);
+        }
+
+        pub fn isNull(h: Self) bool {
+            return h.ptr == null;
+        }
+
         /// This handle seen as a handle on a base (the same pointer: no count
         /// change), for parameters such as `const Handle(Geom_Curve) &`.
         pub fn as(h: *const Self, comptime B: type) *const Handle(B) {

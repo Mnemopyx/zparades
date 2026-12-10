@@ -1,109 +1,116 @@
+//! `zig build occt-test`: the topology library's OCCT side, all through the
+//! generated direct bindings: solids, STEP, glTF and OBJ, meshes, sweeps,
+//! fillets and chamfers, sections, 2D-into-3D cuts, projections, blocks on
+//! the OCCT engine, and the OCCT 2D backend's booleans checked against the
+//! library's exact geometry.
+
 const std = @import("std");
-const c = @import("occt_shim");
 const topo = @import("graven_topo");
 const occt_topo = @import("occt_topo");
-const solid = @import("occt_solid");
-const engine = @import("occt_engine");
+const solid = occt_topo.solid;
+const engine = occt_topo;
 
-fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
-    return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0, .arc = @splat(0) };
+const g = topo.curve;
+const Seg = g.Segment;
+const Shape = solid.Shape;
+
+fn pt(x: f64, y: f64) g.Point {
+    return .{ .x = x, .y = y };
+}
+
+fn line(x0: f64, y0: f64, x1: f64, y1: f64) Seg {
+    return .{ .line = .{ pt(x0, y0), pt(x1, y1) } };
 }
 
 /// A square from (x0, y0), `side` across, counter-clockwise.
-fn square(x0: f64, y0: f64, side: f64) [4]c.os_segment {
+fn square(x0: f64, y0: f64, side: f64) [4]Seg {
     const x1 = x0 + side;
     const y1 = y0 + side;
     return .{ line(x0, y0, x1, y0), line(x1, y0, x1, y1), line(x1, y1, x0, y1), line(x0, y1, x0, y0) };
 }
 
 /// A circle as four exact conic quarter arcs.
-fn circle(cx: f64, cy: f64, r: f64) [4]c.os_segment {
+fn circle(cx: f64, cy: f64, r: f64) [4]Seg {
     const w = @sqrt(0.5); // cos 45 degrees: a quarter turn
     const p = [5][2]f64{ .{ cx + r, cy }, .{ cx, cy + r }, .{ cx - r, cy }, .{ cx, cy - r }, .{ cx + r, cy } };
     const k = [4][2]f64{ .{ cx + r, cy + r }, .{ cx - r, cy + r }, .{ cx - r, cy - r }, .{ cx + r, cy - r } };
-    var out: [4]c.os_segment = undefined;
-    for (0..4) |i| out[i] = .{ .kind = c.OS_CONIC, .pts = .{ p[i][0], p[i][1], k[i][0], k[i][1], p[i + 1][0], p[i + 1][1], 0, 0 }, .w = w, .arc = @splat(0) };
+    var out: [4]Seg = undefined;
+    for (0..4) |i| out[i] = .{ .conic = .{ .p = .{ pt(p[i][0], p[i][1]), pt(k[i][0], k[i][1]), pt(p[i + 1][0], p[i + 1][1]) }, .w = w } };
     return out;
 }
 
-fn contour(segs: []const c.os_segment) c.os_contour {
-    return .{ .segs = segs.ptr, .count = segs.len };
-}
-
-fn extrude(contours: []const c.os_contour, z0: f64, z1: f64) !*c.os_solid {
-    var s: ?*c.os_solid = null;
-    try check(c.os_solid_extrude(contours.ptr, contours.len, z0, z1, &s));
-    return s.?;
+/// The face `wires` bound (outer first, then holes) swept up.
+fn extrude(wires: []const []const Seg, z0: f64, z1: f64) !Shape {
+    return solid.extrude(wires, z0, z1) catch |e| {
+        std.debug.print("extrude: {s} ({s})\n", .{ @errorName(e), solid.reason(e) });
+        return e;
+    };
 }
 
 /// Its volume, checked against `expected` and for validity.
-fn expectSolid(name: []const u8, s: *const c.os_solid, expected: f64) !void {
-    var v: f64 = 0;
-    var valid: c_int = 0;
-    try check(c.os_solid_props(s, &v, &valid));
-    std.debug.print("{s}: volume {d:.9} (expected {d:.9}, diff {e}), valid {d}\n", .{ name, v, expected, v - expected, valid });
+fn expectSolid(name: []const u8, s: *const Shape, expected: f64) !void {
+    const v = try s.volume();
+    const valid = try s.valid();
+    std.debug.print("{s}: volume {d:.9} (expected {d:.9}, diff {e}), valid {}\n", .{ name, v, expected, v - expected, valid });
     if (@abs(v - expected) > 1e-6) return error.VolumeMismatch;
-    if (valid != 1) return error.InvalidSolid;
+    if (!valid) return error.InvalidSolid;
 }
 
 /// Colour FDM in miniature: a plate with an exact round hole, and an "O"
 /// legend inlaid in its top, cut out of the plate, so the two solids fill
-/// the part exactly and do not overlap; and even-odd nesting three deep.
-fn solids(d: *c.os_doc) !void {
+/// the part exactly and do not overlap; and nesting three deep.
+fn solids(doc: *solid.doc.Doc) !void {
     const pi: f64 = std.math.pi;
     // The plate: 20 x 10 x 2 with a hole of radius 2.
-    const plate = [_]c.os_segment{ line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0) };
+    const plate_w = [_]Seg{ line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0) };
     const hole = circle(5, 5, 2);
-    const body = try extrude(&.{ contour(&plate), contour(&hole) }, 0, 2);
-    defer c.os_solid_free(body);
+    var body = try extrude(&.{ &plate_w, &hole }, 0, 2);
+    defer body.deinit();
     const body_v = (200 - pi * 4) * 2;
-    try expectSolid("plate", body, body_v);
+    try expectSolid("plate", &body, body_v);
 
     // The legend: an "O", a 4 mm square with a 2 mm counter, 0.6 mm deep.
     const o_out = square(12, 3, 4);
     const o_in = square(13, 4, 2);
-    const legend = try extrude(&.{ contour(&o_out), contour(&o_in) }, 1.4, 2);
-    defer c.os_solid_free(legend);
-    try expectSolid("legend", legend, 12 * 0.6);
+    var legend = try extrude(&.{ &o_out, &o_in }, 1.4, 2);
+    defer legend.deinit();
+    try expectSolid("legend", &legend, 12 * 0.6);
 
     // The plate with the legend cut out: together they are the plate.
-    var cut: ?*c.os_solid = null;
-    try check(c.os_solid_cut(body, legend, &cut));
-    defer c.os_solid_free(cut);
-    try expectSolid("plate less legend", cut.?, body_v - 12 * 0.6);
-    var overlap: ?*c.os_solid = null;
-    try check(c.os_solid_common(cut.?, legend, &overlap));
-    defer c.os_solid_free(overlap);
-    var ov: f64 = 0;
-    try check(c.os_solid_props(overlap.?, &ov, null));
+    var cut = try solid.cut(&body, &legend);
+    defer cut.deinit();
+    try expectSolid("plate less legend", &cut, body_v - 12 * 0.6);
+    var overlap = try solid.common(&cut, &legend);
+    defer overlap.deinit();
+    const ov = try overlap.volume();
     std.debug.print("overlap: volume {e}\n", .{ov});
     if (@abs(ov) > 1e-9) return error.SolidsOverlap;
 
-    // Three deep: an outline, a hole in it, an island in the hole.
+    // Three deep: an outline with a hole, an island in the hole, fused.
     const a = square(0, 20, 10);
     const b = square(2, 22, 6);
     const isl = square(4, 24, 2);
-    const nested = try extrude(&.{ contour(&isl), contour(&a), contour(&b) }, 0, 1);
-    defer c.os_solid_free(nested);
-    try expectSolid("outline, hole, island", nested, 100 - 36 + 4);
+    var ring = try extrude(&.{ &a, &b }, 0, 1);
+    defer ring.deinit();
+    var island = try extrude(&.{&isl}, 0, 1);
+    defer island.deinit();
+    var nested = try solid.fuse(&ring, &island);
+    defer nested.deinit();
+    try expectSolid("outline, hole, island", &nested, 100 - 36 + 4);
 
     // Bad sweep: refused.
-    if (c.os_solid_extrude(&[_]c.os_contour{contour(&plate)}, 1, 2, 2, null) == c.OS_OK) return error.ExpectedFailure;
+    if (solid.extrude(&.{&plate_w}, 2, 2)) |x| {
+        var y = x;
+        y.deinit();
+        return error.ExpectedFailure;
+    } else |_| {}
 
-    try check(c.os_doc_add_solid(d, "plate (white)", &[3]f64{ 1, 1, 1 }, cut.?));
-    try check(c.os_doc_add_solid(d, "legend (gold)", &[3]f64{ 0.85, 0.65, 0.13 }, legend));
+    try doc.addSolid("plate (white)", .{ 1, 1, 1 }, &cut);
+    try doc.addSolid("legend (gold)", .{ 0.85, 0.65, 0.13 }, &legend);
 }
 
-fn check(rc: c_int) !void {
-    if (rc != c.OS_OK) {
-        std.debug.print("shim error: {s}\n", .{std.mem.span(c.os_last_error())});
-        return error.Occt;
-    }
-}
-
-fn addFace(doc: *c.os_doc, name: [*:0]const u8, rgb: [3]f64, contours: []const c.os_contour, expected: f64) !void {
-    var area: f64 = 0;
-    try check(c.os_doc_add_face(doc, name, &rgb, contours.ptr, contours.len, &area));
+fn addFace(doc: *solid.doc.Doc, name: [:0]const u8, rgb: [3]f64, wires: []const []const Seg, expected: f64) !void {
+    const area = try doc.addFace(name, rgb, wires);
     std.debug.print("{s}: area {d:.9} (expected {d:.9}, diff {e})\n", .{ name, area, expected, area - expected });
     if (@abs(area - expected) > 1e-7) return error.AreaMismatch;
 }
@@ -111,14 +118,15 @@ fn addFace(doc: *c.os_doc, name: [*:0]const u8, rgb: [3]f64, contours: []const c
 /// A 10 x 10 x 2 block meshed: two triangles a face, each wound with its
 /// outside counter-clockwise (its normal pointing out of the block).
 fn meshed() !void {
-    const sq = [_]c.os_segment{ line(0, 0, 10, 0), line(10, 0, 10, 10), line(10, 10, 0, 10), line(0, 10, 0, 0) };
-    const block = try extrude(&.{contour(&sq)}, 0, 2);
-    defer c.os_solid_free(block);
-    var m: c.os_mesh = undefined;
-    try check(c.os_solid_mesh(block, 0.01, 0.3, &m));
-    defer c.os_mesh_free(&m);
-    if (m.n_tris != 12) return error.WrongTriangleCount;
-    for (0..m.n_tris) |t| {
+    const gpa = std.heap.page_allocator;
+    const sq = square(0, 0, 10);
+    var block = try extrude(&.{&sq}, 0, 2);
+    defer block.deinit();
+    const m = try solid.mesh.mesh(gpa, &block, 0.01, 0.3);
+    defer m.deinit(gpa);
+    const n_tris = m.idx.len / 3;
+    if (n_tris != 12) return error.WrongTriangleCount;
+    for (0..n_tris) |t| {
         var p: [3][3]f64 = undefined;
         for (0..3) |k| {
             const v = m.idx[3 * t + k];
@@ -131,7 +139,8 @@ fn meshed() !void {
         const mid = [3]f64{ (p[0][0] + p[1][0] + p[2][0]) / 3 - 5, (p[0][1] + p[1][1] + p[2][1]) / 3 - 5, (p[0][2] + p[1][2] + p[2][2]) / 3 - 1 };
         if (n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] <= 0) return error.InwardTriangle;
     }
-    std.debug.print("block meshed: {d} triangles, all facing out\n", .{m.n_tris});
+    std.debug.print("block meshed: {d} triangles, {d} crease segments, all facing out\n", .{ n_tris, m.edges.len / 2 });
+    if (m.edges.len / 2 != 12) return error.WrongEdgeCount;
 }
 
 pub fn main() !void {
@@ -142,53 +151,54 @@ pub fn main() !void {
     try sections();
     try projections();
     try meshed();
-    var doc: ?*c.os_doc = null;
-    try check(c.os_doc_new(&doc));
-    defer c.os_doc_free(doc);
-    const d = doc.?;
+    var doc: solid.doc.Doc = undefined;
+    try doc.init();
+    defer doc.deinit();
 
     // 10 x 10 square with a 4 x 4 hole; the hole runs the same direction on purpose.
-    const outer = [_]c.os_segment{ line(0, 0, 10, 0), line(10, 0, 10, 10), line(10, 10, 0, 10), line(0, 10, 0, 0) };
-    const hole = [_]c.os_segment{ line(3, 3, 7, 3), line(7, 3, 7, 7), line(7, 7, 3, 7), line(3, 7, 3, 3) };
-    try addFace(d, "white: square with hole", .{ 1, 1, 1 }, &.{
-        .{ .segs = &outer, .count = outer.len },
-        .{ .segs = &hole, .count = hole.len },
-    }, 84.0);
+    const outer = square(0, 0, 10);
+    const hole = square(3, 3, 4);
+    try addFace(&doc, "white: square with hole", .{ 1, 1, 1 }, &.{ &outer, &hole }, 84.0);
 
     // Cubic "D": exact area 48.
-    const dshape = [_]c.os_segment{
-        .{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 8, 0, 8, 10, 0, 10 }, .w = 0, .arc = @splat(0) },
-        line(0, 10, 0, 0),
-    };
-    try addFace(d, "gold: cubic D", .{ 0.85, 0.65, 0.13 }, &.{.{ .segs = &dshape, .count = dshape.len }}, 48.0);
+    const dshape = [_]Seg{ .{ .cubic = .{ pt(0, 0), pt(8, 0), pt(8, 10), pt(0, 10) } }, line(0, 10, 0, 0) };
+    try addFace(&doc, "gold: cubic D", .{ 0.85, 0.65, 0.13 }, &.{&dshape}, 48.0);
 
     // Quadratic arch: exact area 100/3.
-    const arch = [_]c.os_segment{
-        .{ .kind = c.OS_QUAD, .pts = .{ 0, 0, 5, 10, 10, 0, 0, 0 }, .w = 0, .arc = @splat(0) },
-        line(10, 0, 0, 0),
-    };
-    try addFace(d, "blue: quadratic arch", .{ 0.2, 0.4, 0.8 }, &.{.{ .segs = &arch, .count = arch.len }}, 100.0 / 3.0);
+    const arch = [_]Seg{ .{ .quad = .{ pt(0, 0), pt(5, 10), pt(10, 0) } }, line(10, 0, 0, 0) };
+    try addFace(&doc, "blue: quadratic arch", .{ 0.2, 0.4, 0.8 }, &.{&arch}, 100.0 / 3.0);
 
     // Error path: a zero-length edge must come back as an error, not a crash.
-    const bad = [_]c.os_segment{line(1, 1, 1, 1)};
-    const rc = c.os_doc_add_face(d, "bad", &[3]f64{ 0, 0, 0 }, &[_]c.os_contour{.{ .segs = &bad, .count = 1 }}, 1, null);
-    std.debug.print("degenerate input -> rc={d}, message: {s}\n", .{ rc, std.mem.span(c.os_last_error()) });
-    if (rc == c.OS_OK) return error.ExpectedFailure;
+    const bad = [_]Seg{line(1, 1, 1, 1)};
+    if (doc.addFace("bad", .{ 0, 0, 0 }, &.{&bad})) |_| return error.ExpectedFailure else |e| std.debug.print("degenerate input -> error.{s} ({s})\n", .{ @errorName(e), solid.reason(e) });
 
-    try check(c.os_doc_write_step(d, "legend_test.step"));
+    try doc.writeStep("legend_test.step");
     std.debug.print("wrote legend_test.step\n", .{});
 
     // Solids, in a document of their own.
-    var sdoc: ?*c.os_doc = null;
-    try check(c.os_doc_new(&sdoc));
-    defer c.os_doc_free(sdoc);
-    try solids(sdoc.?);
-    try check(c.os_doc_write_step(sdoc.?, "fdm_test.step"));
+    var sdoc: solid.doc.Doc = undefined;
+    try sdoc.init();
+    defer sdoc.deinit();
+    try solids(&sdoc);
+    try sdoc.writeStep("fdm_test.step");
     std.debug.print("wrote fdm_test.step\n", .{});
+    // Read back: the same two solids.
+    {
+        var back = try solid.mesh.readStep("fdm_test.step");
+        defer back.deinit();
+        const v = try back.volume();
+        const want = (200 - std.math.pi * 4) * 2;
+        std.debug.print("fdm_test.step read back: volume {d:.6} ({d:.6})\n", .{ v, want });
+        if (@abs(v - want) > 1e-4) return error.VolumeMismatch;
+        const fs = try solid.mesh.faces(std.heap.page_allocator, &back, 0.05);
+        defer fs.deinit(std.heap.page_allocator);
+        std.debug.print("  {d} faces, {d} boundary polylines\n", .{ fs.faces.len, fs.polys.len });
+        if (fs.faces.len == 0) return error.NoFaces;
+    }
     // The same parts for other programs, named and coloured.
-    try check(c.os_doc_write_gltf(sdoc.?, "fdm_test.glb", 0.05, 1));
-    try check(c.os_doc_write_gltf(sdoc.?, "fdm_test.gltf", 0.05, 0));
-    try check(c.os_doc_write_obj(sdoc.?, "fdm_test.obj", 0.05));
+    try sdoc.writeGltf("fdm_test.glb", 0.05, true, "Graven");
+    try sdoc.writeGltf("fdm_test.gltf", 0.05, false, "Graven");
+    try sdoc.writeObj("fdm_test.obj", 0.05);
     inline for (.{ "fdm_test.glb", "fdm_test.gltf", "fdm_test.bin", "fdm_test.obj", "fdm_test.mtl" }) |f| {
         const st = std.Io.Dir.cwd().statFile(std.Options.debug_io, f, .{}) catch {
             std.debug.print("{s}: not written\n", .{f});
@@ -205,92 +215,106 @@ pub fn main() !void {
 /// (open) and a closed ellipse made of conics, a 2 x 3 profile centred on
 /// the spine, so the volume is its area times the spine's length.
 fn pipes() !void {
-    const prof = [_]c.os_segment{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
-    const pw = [_]c.os_contour{contour(&prof)};
-    const pf: c.os_face2d = .{ .wires = &pw, .n_wires = 1 };
-    const s_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0, .arc = @splat(0) }};
-    var len: f64 = 0;
-    {
-        const n = 20000;
-        var prev = [2]f64{ 0, 0 };
-        for (1..n + 1) |i| {
-            const t: f64 = @as(f64, @floatFromInt(i)) / n;
-            const u = 1 - t;
-            const x = 3 * u * u * t * 20 + 3 * u * t * t * 20 + t * t * t * 40;
-            const y = 3 * u * t * t * 20 + t * t * t * 20;
-            len += std.math.hypot(x - prev[0], y - prev[1]);
-            prev = .{ x, y };
-        }
-    }
-    var s: ?*c.os_solid = null;
-    try check(c.os_solid_sweep(&pf, &contour(&s_curve), &s));
-    defer c.os_solid_free(s);
-    try expectNear("sweep along a Bezier", s.?, 6 * len, 1e-3);
+    const prof = [_]Seg{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
+    const s_curve = [_]Seg{.{ .cubic = .{ pt(0, 0), pt(20, 0), pt(20, 20), pt(40, 20) } }};
+    const len = sCurveLength();
+    var s = try solid.sweep(&.{&prof}, &s_curve);
+    defer s.deinit();
+    try expectNear("sweep along a Bezier", &s, 6 * len, 1e-3);
 
     // An ellipse 30 x 20 as four conic quarters (weight 1/sqrt 2).
     const w = std.math.sqrt1_2;
-    const ell = [_]c.os_segment{
-        .{ .kind = c.OS_CONIC, .pts = .{ 15, 0, 15, 10, 0, 10, 0, 0 }, .w = w, .arc = @splat(0) },
-        .{ .kind = c.OS_CONIC, .pts = .{ 0, 10, -15, 10, -15, 0, 0, 0 }, .w = w, .arc = @splat(0) },
-        .{ .kind = c.OS_CONIC, .pts = .{ -15, 0, -15, -10, 0, -10, 0, 0 }, .w = w, .arc = @splat(0) },
-        .{ .kind = c.OS_CONIC, .pts = .{ 0, -10, 15, -10, 15, 0, 0, 0 }, .w = w, .arc = @splat(0) },
-    };
+    const C = struct {
+        fn c(x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, ww: f64) Seg {
+            return .{ .conic = .{ .p = .{ pt(x0, y0), pt(x1, y1), pt(x2, y2) }, .w = ww } };
+        }
+    }.c;
+    const ell = [_]Seg{ C(15, 0, 15, 10, 0, 10, w), C(0, 10, -15, 10, -15, 0, w), C(-15, 0, -15, -10, 0, -10, w), C(0, -10, 15, -10, 15, 0, w) };
     // Ramanujan's perimeter of an ellipse, a 15, b 10.
     const a_: f64 = 15;
     const b_: f64 = 10;
     const h = (a_ - b_) * (a_ - b_) / ((a_ + b_) * (a_ + b_));
     const perim = std.math.pi * (a_ + b_) * (1 + 3 * h / (10 + std.math.sqrt(4 - 3 * h)));
-    var e: ?*c.os_solid = null;
-    try check(c.os_solid_sweep(&pf, &contour(&ell), &e));
-    defer c.os_solid_free(e);
-    try expectNear("sweep round an ellipse", e.?, 6 * perim, 1e-3);
+    var e = try solid.sweep(&.{&prof}, &ell);
+    defer e.deinit();
+    try expectNear("sweep round an ellipse", &e, 6 * perim, 1e-3);
+}
+
+/// The length of the Bezier (0, 0) (20, 0) (20, 20) (40, 20), summed.
+fn sCurveLength() f64 {
+    var len: f64 = 0;
+    const n = 20000;
+    var prev = [2]f64{ 0, 0 };
+    for (1..n + 1) |i| {
+        const t: f64 = @as(f64, @floatFromInt(i)) / n;
+        const u = 1 - t;
+        const x = 3 * u * u * t * 20 + 3 * u * t * t * 20 + t * t * t * 40;
+        const y = 3 * u * t * t * 20 + t * t * t * 20;
+        len += std.math.hypot(x - prev[0], y - prev[1]);
+        prev = .{ x, y };
+    }
+    return len;
 }
 
 /// Its volume within `rel` of `expected`, and valid.
-fn expectNear(name: []const u8, s: *const c.os_solid, expected: f64, rel: f64) !void {
-    var v: f64 = 0;
-    var valid: c_int = 0;
-    try check(c.os_solid_props(s, &v, &valid));
-    std.debug.print("{s}: volume {d:.6} (expected {d:.6}, rel {e}), valid {d}\n", .{ name, v, expected, (v - expected) / expected, valid });
+fn expectNear(name: []const u8, s: *const Shape, expected: f64, rel: f64) !void {
+    const v = try s.volume();
+    const valid = try s.valid();
+    std.debug.print("{s}: volume {d:.6} (expected {d:.6}, rel {e}), valid {}\n", .{ name, v, expected, (v - expected) / expected, valid });
     if (@abs(v - expected) > rel * expected) return error.VolumeMismatch;
-    if (valid != 1) return error.InvalidSolid;
+    if (!valid) return error.InvalidSolid;
 }
 
 /// A 10 x 10 x 2 block's four upright edges filleted (r 1) and chamfered
-/// (1), picked from os_solid_edges as the edges that run up.
+/// (1), picked from `solid.edges` as the edges that run up; then its top
+/// edges by box and by plane.
 fn rounded() !void {
-    const sq = [_]c.os_segment{ line(0, 0, 10, 0), line(10, 0, 10, 10), line(10, 10, 0, 10), line(0, 10, 0, 0) };
-    const block = try extrude(&.{contour(&sq)}, 0, 2);
-    defer c.os_solid_free(block);
-    var info: [*c]c.os_edge_info = undefined;
-    var n: usize = 0;
-    try check(c.os_solid_edges(block, &info, &n));
-    defer c.os_mem_free(info);
-    var up: [4]c_uint = undefined;
+    const gpa = std.heap.page_allocator;
+    const sq = square(0, 0, 10);
+    var block = try extrude(&.{&sq}, 0, 2);
+    defer block.deinit();
+    const info = try solid.edges(gpa, &block);
+    defer gpa.free(info);
+    var up: [4]u32 = undefined;
     var k: usize = 0;
-    for (0..n) |i| {
-        const ed = info[i];
+    for (info, 0..) |ed, i| {
         if (@abs(ed.a[0] - ed.b[0]) < 1e-9 and @abs(ed.a[1] - ed.b[1]) < 1e-9 and k < 4) {
             up[k] = @intCast(i);
             k += 1;
         }
     }
-    if (n != 12 or k != 4) return error.WrongEdges;
-    var f: ?*c.os_solid = null;
-    try check(c.os_solid_fillet(block, &up, 4, 1, &f));
-    defer c.os_solid_free(f);
-    try expectSolid("block filleted", f.?, 200 - 4 * (1 - std.math.pi / 4.0) * 2);
-    var ch: ?*c.os_solid = null;
-    try check(c.os_solid_chamfer(block, &up, 4, 1, &ch));
-    defer c.os_solid_free(ch);
-    try expectSolid("block chamfered", ch.?, 200 - 4 * 0.5 * 2);
+    if (info.len != 12 or k != 4) return error.WrongEdges;
+    var f = try solid.round(&block, &up, 1, false);
+    defer f.deinit();
+    try expectSolid("block filleted", &f, 200 - 4 * (1 - std.math.pi / 4.0) * 2);
+    var ch = try solid.round(&block, &up, 1, true);
+    defer ch.deinit();
+    try expectSolid("block chamfered", &ch, 200 - 4 * 0.5 * 2);
     // Too large: refused, not a crash.
-    var big: ?*c.os_solid = null;
-    if (c.os_solid_fillet(block, &up, 4, 6, &big) == c.OS_OK) {
-        c.os_solid_free(big);
+    if (solid.round(&block, &up, 6, false)) |x| {
+        var y = x;
+        y.deinit();
         return error.ExpectedFailure;
-    }
-    std.debug.print("fillet too large -> {s}\n", .{std.mem.span(c.os_last_error())});
+    } else |e| std.debug.print("fillet too large -> error.{s} ({s})\n", .{ @errorName(e), solid.reason(e) });
+    // The top face's edges: chamfered 0.5 by plane, filleted 0.5 by box.
+    var n: usize = 0;
+    var top = try solid.roundAt(&block, 2, 0.5, true, &n);
+    defer top.deinit();
+    std.debug.print("round at z 2: {d} edges\n", .{n});
+    if (n != 4) return error.WrongEdges;
+    // The chamfer's section (0.125 mm²) along its centroid's path round
+    // the top (mitred at the corners).
+    try expectSolid("top edges chamfered", &top, 200 - 0.125 * 4 * (10 - 1.0 / 3.0));
+    var tb = try solid.roundIn(&block, .{ -1, -1, 1.9 }, .{ 11, 11, 2.1 }, 0.5, false);
+    defer tb.deinit();
+    const tv = try tb.volume();
+    std.debug.print("top edges filleted by box: volume {d:.6}\n", .{tv});
+    if (!(tv < 200 and tv > 200 - 4 * 10 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
+    if (solid.roundIn(&block, .{ 50, 50, 50 }, .{ 60, 60, 60 }, 0.5, false)) |x| {
+        var y = x;
+        y.deinit();
+        return error.ExpectedFailure;
+    } else |e| if (e != error.NoEdgesInBox) return e;
 }
 
 // lib/topo's two backends, Graven's exact geometry and OCCT, on the same
@@ -325,9 +349,9 @@ fn facesArea(fs: []const topo.Face) f64 {
 fn coverage(a: std.mem.Allocator, fs: []const topo.Face) !std.AutoArrayHashMapUnmanaged(u64, f64) {
     var m: std.AutoArrayHashMapUnmanaged(u64, f64) = .empty;
     for (fs) |f| for (try f.edges(a)) |e| {
-        const g = try m.getOrPut(a, e.name.key);
-        if (!g.found_existing) g.value_ptr.* = 0;
-        g.value_ptr.* += @abs(e.name.t1 - e.name.t0);
+        const slot = try m.getOrPut(a, e.name.key);
+        if (!slot.found_existing) slot.value_ptr.* = 0;
+        slot.value_ptr.* += @abs(e.name.t1 - e.name.t0);
     };
     return m;
 }
@@ -414,9 +438,8 @@ fn polygonFace(a: std.mem.Allocator, pts: []const topo.Point) !topo.Face {
     return topo.Face.fromWire(a, try topo.Wire.init(a, es));
 }
 
-fn contourOf(a: std.mem.Allocator, w: topo.Wire) !c.os_contour {
-    const segs = try occt_topo.toSegs(a, w);
-    return .{ .segs = segs.ptr, .count = segs.len };
+fn runsOf(w: topo.Wire) []const Seg {
+    return w.segments;
 }
 
 fn sweeps() !void {
@@ -428,22 +451,22 @@ fn sweeps() !void {
     const prof = try polygonFace(a, &.{ tp(0, 0), tp(2, 0), tp(2, 3), tp(0, 3) });
     var ring: std.ArrayList(topo.Edge) = .empty;
     try ring.append(a, topo.Edge.arc(tp(0, 0), 10, 0, 2 * std.math.pi, .{ .key = 1 }));
-    const s1 = occt_topo.sweep(a, prof, try topo.Wire.init(a, ring.items)) catch |e| {
+    var s1 = occt_topo.sweep(a, prof, try topo.Wire.init(a, ring.items)) catch |e| {
         std.debug.print("sweep: {s}\n", .{occt_topo.lastError()});
         return e;
     };
-    defer c.os_solid_free(s1);
-    try expectSolid("sweep round a circle", s1, 6 * 2 * std.math.pi * 11);
+    defer s1.deinit();
+    try expectSolid("sweep round a circle", &s1, 6 * 2 * std.math.pi * 11);
     // Round a rounded rectangle 41.5 square, r 4: its centroid's path the
     // straight sides plus a circle of radius 5.
     const rr = try roundRect(a, 0, 0, 41.5, 41.5, 4);
-    const s2 = try occt_topo.sweep(a, prof, rr);
-    defer c.os_solid_free(s2);
-    try expectSolid("sweep round a rounded rectangle", s2, 6 * (4 * 33.5 + 2 * std.math.pi * 5));
+    var s2 = try occt_topo.sweep(a, prof, rr);
+    defer s2.deinit();
+    try expectSolid("sweep round a rounded rectangle", &s2, 6 * (4 * 33.5 + 2 * std.math.pi * 5));
     // Clockwise, the same profile sweeps inward: centroid at radius 3.
-    const s3 = try occt_topo.sweep(a, prof, try rr.reversed(a));
-    defer c.os_solid_free(s3);
-    try expectSolid("sweep inward (clockwise spine)", s3, 6 * (4 * 33.5 + 2 * std.math.pi * 3));
+    var s3 = try occt_topo.sweep(a, prof, try rr.reversed(a));
+    defer s3.deinit();
+    try expectSolid("sweep inward (clockwise spine)", &s3, 6 * (4 * 33.5 + 2 * std.math.pi * 3));
 
     // A Gridfinity-style 1 x 1 bin, 3 units high: the base's foot a
     // rounded rectangle 35.6 square (r 0.8); its stepped chamfer (0.8 at
@@ -452,36 +475,31 @@ fn sweeps() !void {
     // cavity 1.2 in from it, floor at 5.95.
     const foot = try roundRect(a, 0, 0, 35.6, 35.6, 0.8);
     const chamfer = try polygonFace(a, &.{ tp(0, 0), tp(0.8, 0.8), tp(0.8, 2.6), tp(2.95, 4.75), tp(0, 4.75) });
-    const base_ring = try occt_topo.sweep(a, chamfer, foot);
-    defer c.os_solid_free(base_ring);
-    const core = try extrude(&.{try contourOf(a, foot)}, 0, 4.75);
-    defer c.os_solid_free(core);
+    var base_ring = try occt_topo.sweep(a, chamfer, foot);
+    defer base_ring.deinit();
+    var core = try extrude(&.{runsOf(foot)}, 0, 4.75);
+    defer core.deinit();
     const top = try roundRect(a, 0, 0, 41.5, 41.5, 3.75);
-    const wall = try extrude(&.{try contourOf(a, top)}, 4.75, 21);
-    defer c.os_solid_free(wall);
+    var wall = try extrude(&.{runsOf(top)}, 4.75, 21);
+    defer wall.deinit();
     const inner = try roundRect(a, 0, 0, 41.5 - 2.4, 41.5 - 2.4, 3.75 - 1.2);
-    const cavity = try extrude(&.{try contourOf(a, inner)}, 5.95, 22);
-    defer c.os_solid_free(cavity);
-    var joined: ?*c.os_solid = null;
-    try check(c.os_solid_fuse(&[_]*const c.os_solid{ base_ring, core, wall }, 3, &joined));
-    defer c.os_solid_free(joined);
-    var bin: ?*c.os_solid = null;
-    try check(c.os_solid_cut(joined, cavity, &bin));
-    defer c.os_solid_free(bin);
-    var v: f64 = 0;
-    var valid: c_int = 0;
-    try check(c.os_solid_props(bin, &v, &valid));
-    std.debug.print("gridfinity-style bin: volume {d:.3} mm3, valid {d}\n", .{ v, valid });
-    if (valid != 1) return error.Invalid;
+    var cavity = try extrude(&.{runsOf(inner)}, 5.95, 22);
+    defer cavity.deinit();
+    var joined = try solid.fuseAll(&.{ &base_ring, &core, &wall });
+    defer joined.deinit();
+    var bin = try solid.cut(&joined, &cavity);
+    defer bin.deinit();
+    const v = try bin.volume();
+    const valid = try bin.valid();
+    std.debug.print("gridfinity-style bin: volume {d:.3} mm3, valid {}\n", .{ v, valid });
+    if (!valid) return error.Invalid;
     // GRAVEN_SWEEP_OBJ=file: the bin's mesh written there, to look at.
     if (std.c.getenv("GRAVEN_SWEEP_OBJ")) |path| {
-        var m: c.os_mesh = undefined;
-        try check(c.os_solid_mesh(bin, 0.02, 0.2, &m));
-        defer c.os_mesh_free(&m);
+        const m = try solid.mesh.mesh(a, &bin, 0.02, 0.2);
         var out: std.ArrayList(u8) = .empty;
-        for (0..m.n_verts) |i| try out.print(a, "v {d} {d} {d}\n", .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] });
-        for (0..m.n_tris) |i| try out.print(a, "f {d} {d} {d}\n", .{ m.idx[3 * i] + 1, m.idx[3 * i + 1] + 1, m.idx[3 * i + 2] + 1 });
-        for (0..m.n_edges) |i| try out.print(a, "l {d} {d}\n", .{ m.edges[2 * i] + 1, m.edges[2 * i + 1] + 1 });
+        for (0..m.xyz.len / 3) |i| try out.print(a, "v {d} {d} {d}\n", .{ m.xyz[3 * i], m.xyz[3 * i + 1], m.xyz[3 * i + 2] });
+        for (0..m.idx.len / 3) |i| try out.print(a, "f {d} {d} {d}\n", .{ m.idx[3 * i] + 1, m.idx[3 * i + 1] + 1, m.idx[3 * i + 2] + 1 });
+        for (0..m.edges.len / 2) |i| try out.print(a, "l {d} {d}\n", .{ m.edges[2 * i] + 1, m.edges[2 * i + 1] + 1 });
         const f = std.c.fopen(path, "wb") orelse return error.Write;
         _ = std.c.fwrite(out.items.ptr, 1, out.items.len, f);
         _ = std.c.fclose(f);
@@ -495,11 +513,12 @@ fn sections() !void {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const outline = [_]c.os_segment{ line(-10, -5, 10, -5), line(10, -5, 10, 5), line(10, 5, -10, 5), line(-10, 5, -10, -5) };
+    const outline = [_]Seg{ line(-10, -5, 10, -5), line(10, -5, 10, 5), line(10, 5, -10, 5), line(-10, 5, -10, -5) };
     // The hole one whole arc (OCCT's own circle, so its sections are too).
-    const hole = [_]c.os_segment{.{ .kind = c.OS_ARC, .pts = .{ 7, -2.5, 7, -2.5, 0, 0, 0, 0 }, .w = 0, .arc = .{ 5, -2.5, 2, 0, 0, 2, 0, 2 * std.math.pi } }};
-    const block = try extrude(&.{ contour(&outline), contour(&hole) }, 0, 5);
-    defer c.os_solid_free(block);
+    const hole = [_]Seg{.{ .arc = g.Arc.circle(pt(5, -2.5), 2, 0, 2 * std.math.pi) }};
+    var block_ = try extrude(&.{ &outline, &hole }, 0, 5);
+    defer block_.deinit();
+    const block = &block_;
     // Across y at the hole's centre, looking along +y (x across, z up):
     // two rectangles, 20 x 5 less the hole's 4.
     const front: occt_topo.Plane = .{ .o = .{ 0, -2.5, 0 }, .x = .{ 1, 0, 0 }, .n = .{ 0, -1, 0 } };
@@ -523,14 +542,15 @@ fn sections() !void {
     const side: occt_topo.Plane = .{ .o = .{ 0, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
     const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 1.5, 0, 2 * std.math.pi, .{ .key = 1 })});
     const disc = try topo.Face.fromWire(a, ring);
-    const bored = try occt_topo.cutFaces(a, block, side, &.{disc}, -std.math.inf(f64), std.math.inf(f64));
-    defer c.os_solid_free(bored);
+    var bored_ = try occt_topo.cutFaces(a, block, side, &.{disc}, -std.math.inf(f64), std.math.inf(f64));
+    defer bored_.deinit();
+    const bored = &bored_;
     try expectSolid("2D circle cut through along x", bored, 5 * (200 - std.math.pi * 4) - 20 * std.math.pi * 2.25);
     // Only 3 deep from the plane at x 7 inward (d -3 .. 0 along +x).
     const end: occt_topo.Plane = .{ .o = .{ 10, 2.5, 2.5 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
-    const blind = try occt_topo.cutFaces(a, block, end, &.{disc}, -3, 1);
-    defer c.os_solid_free(blind);
-    try expectSolid("2D circle cut 3 deep from the end", blind, 5 * (200 - std.math.pi * 4) - 3 * std.math.pi * 2.25);
+    var blind = try occt_topo.cutFaces(a, block, end, &.{disc}, -3, 1);
+    defer blind.deinit();
+    try expectSolid("2D circle cut 3 deep from the end", &blind, 5 * (200 - std.math.pi * 4) - 3 * std.math.pi * 2.25);
     // The bored block's section across x at 0: the bore a hole in it.
     const across: occt_topo.Plane = .{ .o = .{ 0, 0, 0 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
     const xs = try occt_topo.section(a, bored, across);
@@ -539,12 +559,9 @@ fn sections() !void {
     if (@abs(@abs(xs[0].area()) - (50 - std.math.pi * 2.25)) > 1e-6) return error.Section;
 }
 
-fn volumeOf(s: *const c.os_solid) !f64 {
-    var v: f64 = 0;
-    var valid: c_int = 0;
-    try check(c.os_solid_props(s, &v, &valid));
-    if (valid != 1) return error.InvalidSolid;
-    return v;
+fn volumeOf(s: *const Shape) !f64 {
+    if (!try s.valid()) return error.InvalidSolid;
+    return s.volume();
 }
 
 /// Projection modes (the owner, 2026-12-08): a hollow box (20 cube about
@@ -555,23 +572,22 @@ fn projections() !void {
     defer arena.deinit();
     const a = arena.allocator();
     const pi = std.math.pi;
-    const sq = [_]c.os_segment{ line(-10, -10, 10, -10), line(10, -10, 10, 10), line(10, 10, -10, 10), line(-10, 10, -10, -10) };
-    const outer = try extrude(&.{contour(&sq)}, 0, 20);
-    defer c.os_solid_free(outer);
-    const isq = [_]c.os_segment{ line(-8, -8, 8, -8), line(8, -8, 8, 8), line(8, 8, -8, 8), line(-8, 8, -8, -8) };
-    const cav = try extrude(&.{contour(&isq)}, 2, 18);
-    defer c.os_solid_free(cav);
-    var box: ?*c.os_solid = null;
-    try check(c.os_solid_cut(outer, cav, &box));
-    defer c.os_solid_free(box);
-    const bsq = [_]c.os_segment{ line(-30, -10, -20, -10), line(-20, -10, -20, 10), line(-20, 10, -30, 10), line(-30, 10, -30, -10) };
-    const back = try extrude(&.{contour(&bsq)}, 0, 20);
-    defer c.os_solid_free(back);
+    const sq = square(-10, -10, 20);
+    var outer = try extrude(&.{&sq}, 0, 20);
+    defer outer.deinit();
+    const isq = square(-8, -8, 16);
+    var cav = try extrude(&.{&isq}, 2, 18);
+    defer cav.deinit();
+    var box = try solid.cut(&outer, &cav);
+    defer box.deinit();
+    const bsq = [_]Seg{ line(-30, -10, -20, -10), line(-20, -10, -20, 10), line(-20, 10, -30, 10), line(-30, 10, -30, -10) };
+    var back = try extrude(&.{&bsq}, 0, 20);
+    defer back.deinit();
     const plane: occt_topo.Plane = .{ .o = .{ 15, 0, 10 }, .x = .{ 0, 1, 0 }, .n = .{ 1, 0, 0 } };
     const ring = try topo.Wire.init(a, &.{topo.Edge.arc(.{ .x = 0, .y = 0 }, 2, 0, 2 * pi, .{ .key = 1 })});
     const disc = try topo.Face.fromWire(a, ring);
-    const solids_ = [_]*c.os_solid{ box.?, back };
-    const v0 = [2]f64{ try volumeOf(box.?), try volumeOf(back) };
+    const solids_ = [_]*const Shape{ &box, &back };
+    const v0 = [2]f64{ try volumeOf(&box), try volumeOf(&back) };
     const disc_area = pi * 4;
     const Case = struct { name: []const u8, mode: occt_topo.ProjectMode, depth: f64 = std.math.inf(f64), raise: bool = false, chosen: ?[]const bool = null, dv: [2]f64 };
     const cases = [_]Case{
@@ -585,13 +601,10 @@ fn projections() !void {
     };
     for (cases) |k| {
         const r = try occt_topo.project(a, &solids_, k.chosen, plane, &.{disc}, k.mode, k.depth, k.raise);
-        defer for (r.out, r.kept) |o, kp| {
-            c.os_solid_free(o);
-            if (kp) |x| c.os_solid_free(x);
-        };
+        defer r.deinit(a);
         for (0..2) |i| {
-            const v = try volumeOf(r.out[i]);
-            const kv: f64 = if (r.kept[i]) |x| try volumeOf(x) else 0;
+            const v = try volumeOf(&r.out[i]);
+            const kv: f64 = if (r.kept[i]) |*x| try volumeOf(x) else 0;
             std.debug.print("project, {s}: solid {d} changed {d:.6} (expected {d:.6}), kept {d:.6}\n", .{ k.name, i, v - v0[i], k.dv[i], kv });
             if (@abs(v - v0[i] - k.dv[i]) > 1e-5) return error.VolumeMismatch;
             if (@abs(kv - @abs(k.dv[i])) > 1e-5) return error.VolumeMismatch;
@@ -600,25 +613,23 @@ fn projections() !void {
     // Onto a curve: a cylinder r 10 upright at the origin, the disc
     // following its surface 1 deep: about the disc's area, a little more
     // (the patch is bent round, and the pocket widens inward less).
-    const cyl_c = [_]c.os_segment{.{ .kind = c.OS_ARC, .pts = .{ 10, 0, 10, 0, 0, 0, 0, 0 }, .w = 0, .arc = .{ 0, 0, 10, 0, 0, 10, 0, 2 * pi } }};
-    const cyl = try extrude(&.{contour(&cyl_c)}, 0, 20);
-    defer c.os_solid_free(cyl);
-    const r = try occt_topo.project(a, &.{cyl}, null, plane, &.{disc}, .follow, 1, false);
-    const cv = try volumeOf(r.out[0]);
-    const removed = try volumeOf(cyl) - cv;
+    const cyl_c = [_]Seg{.{ .arc = g.Arc.circle(pt(0, 0), 10, 0, 2 * pi) }};
+    var cyl = try extrude(&.{&cyl_c}, 0, 20);
+    defer cyl.deinit();
+    const r = try occt_topo.project(a, &.{&cyl}, null, plane, &.{disc}, .follow, 1, false);
+    defer r.deinit(a);
+    const cv = try volumeOf(&r.out[0]);
+    const removed = try volumeOf(&cyl) - cv;
     std.debug.print("project onto a cylinder, following it 1 deep: removed {d:.4} (flat {d:.4})\n", .{ removed, disc_area });
     if (!(removed > disc_area * 0.8 and removed < disc_area * 1.2)) return error.VolumeMismatch;
-    c.os_solid_free(r.out[0]);
-    if (r.kept[0]) |x| c.os_solid_free(x);
 }
 
 
 /// The generated direct bindings (occt/solid.zig over occt/direct.zig, no
 /// shim): vtable slots, an exception through the catch frame, then
-/// extrusions, a pocket and sweeps, each checked against the shim's solid
+/// extrusions, a pocket and sweeps, checked against exact volumes.
 /// for the same curves (and exact volumes where there are any).
 fn direct() !void {
-    const g = topo.curve;
     const d = solid.d;
     const bad = d.rt.checkSlots();
     std.debug.print("direct: vtable slots wrong: {d}\n", .{bad});
@@ -636,21 +647,18 @@ fn direct() !void {
         }
     }.l;
     // The plate of `solids`: 20 x 10 x 2 with a round hole of radius 2,
-    // here one whole arc (the shim: four conics).
+    // here one whole arc.
     const plate = [_]g.Segment{ L(0, 0, 20, 0), L(20, 0, 20, 10), L(20, 10, 0, 10), L(0, 10, 0, 0) };
     const hole = [_]g.Segment{.{ .arc = g.Arc.circle(.{ .x = 5, .y = 5 }, 2, 0, 2 * pi) }};
     var body = try solid.extrude(&.{ &plate, &hole }, 0, 2);
     defer body.deinit();
     const body_v = (200 - pi * 4) * 2;
     try near("direct: plate with a hole", try body.volume(), body_v, 1e-9);
-    const sp = [_]c.os_segment{ line(0, 0, 20, 0), line(20, 0, 20, 10), line(20, 10, 0, 10), line(0, 10, 0, 0) };
+    // The same hole as four exact conics.
     const sh = circle(5, 5, 2);
-    const shim_body = try extrude(&.{ contour(&sp), contour(&sh) }, 0, 2);
-    defer c.os_solid_free(shim_body);
-    var shim_v: f64 = 0;
-    var valid: c_int = 0;
-    try check(c.os_solid_props(shim_body, &shim_v, &valid));
-    try near("direct vs shim: plate", try body.volume(), shim_v, 1e-9);
+    var conic_body = try extrude(&.{ &plate, &sh }, 0, 2);
+    defer conic_body.deinit();
+    try near("direct: plate, hole as conics", try conic_body.volume(), try body.volume(), 1e-9);
 
     // A pocket 1 deep: a cubic "D" (area 48 / 4 = 12, scaled by half) and a
     // reversed elliptic arc closing a half-ellipse (area pi * 3 * 1.5 / 2).
@@ -664,20 +672,12 @@ fn direct() !void {
     try near("direct: pocket (reversed elliptic arc, 0.5 deep)", try pocketed2.volume(), body_v - 12 - 0.5 * pi * 3 * 0.8 / 2.0, 1e-6);
 
     // Sweeps, as `pipes`: a 2 x 3 profile along a Bezier S-curve, and round
-    // an ellipse 30 x 20 (here one arc), against the shim's.
+    // an ellipse 30 x 20 (here one arc), and a hole along a line.
     const prof = [_]g.Segment{ L(-1, 0, 1, 0), L(1, 0, 1, 3), L(1, 3, -1, 3), L(-1, 3, -1, 0) };
     const s_curve = [_]g.Segment{.{ .cubic = .{ P{ .x = 0, .y = 0 }, P{ .x = 20, .y = 0 }, P{ .x = 20, .y = 20 }, P{ .x = 40, .y = 20 } } }};
     var sw = try solid.sweep(&.{&prof}, &s_curve);
     defer sw.deinit();
-    const sprof = [_]c.os_segment{ line(-1, 0, 1, 0), line(1, 0, 1, 3), line(1, 3, -1, 3), line(-1, 3, -1, 0) };
-    const pw = [_]c.os_contour{contour(&sprof)};
-    const pf: c.os_face2d = .{ .wires = &pw, .n_wires = 1 };
-    const shim_curve = [_]c.os_segment{.{ .kind = c.OS_CUBIC, .pts = .{ 0, 0, 20, 0, 20, 20, 40, 20 }, .w = 0, .arc = @splat(0) }};
-    var ss: ?*c.os_solid = null;
-    try check(c.os_solid_sweep(&pf, &contour(&shim_curve), &ss));
-    defer c.os_solid_free(ss);
-    try check(c.os_solid_props(ss.?, &shim_v, &valid));
-    try near("direct vs shim: sweep along a Bezier", try sw.volume(), shim_v, 1e-6);
+    try near("direct: sweep along a Bezier", try sw.volume(), 6 * sCurveLength(), 1e-3);
 
     const ell = [_]g.Segment{.{ .arc = g.Arc.ellipse(.{ .x = 0, .y = 0 }, .{ .x = 15, .y = 0 }, .{ .x = 0, .y = 10 }, 0, 2 * pi) }};
     var se = try solid.sweep(&.{&prof}, &ell);
@@ -715,7 +715,6 @@ fn near(name: []const u8, v: f64, expected: f64, rel: f64) !void {
 /// that fails in 3D names its operation and the kernel's reason.
 fn blocks() !void {
     const gpa = std.heap.page_allocator;
-    const g = topo.curve;
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -754,11 +753,10 @@ fn blocks() !void {
     std.debug.print("remote extrude through rpc: volume {d:.9} (300)\n", .{rv});
     if (@abs(rv - 300) > 1e-9) return error.VolumeMismatch;
 
-    // The same through the shim's engine (Wasm extensions' solids): a box
-    // with its top edges filleted, a refusal with the engine's reason, and
-    // one with the operation's own.
-    var shim: occt_topo.ShimSolids = .{ .gpa = gpa };
-    var ss: rpc.Session = .init(gpa, .{ .name = "wasm", .exposes = .full }, .full, .{ .solids = shim.solids() });
+    // As Wasm extensions call it: a box with its top edges filleted, a
+    // refusal with the engine's reason, and one with the operation's own.
+    var eng2 = eng;
+    var ss: rpc.Session = .init(gpa, .{ .name = "wasm", .exposes = .full }, .full, .{ .solids = eng2.solids() });
     defer ss.deinit();
     const sw = try ss.putWire(try topo.roundRect(a, 0, 0, 10, 10, 0, 500));
     const sf = try ss.call("geom.face", &.{ .{ .handle = sw }, .{ .handles = &.{} } });
@@ -766,12 +764,12 @@ fn blocks() !void {
     const top = try ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 1 } });
     const tv = (try ss.callAny("solids.volume", &.{.{ .handle = top }})).num;
     // Each top edge loses (1 - π/4) mm² along its 10 mm, the corners less.
-    std.debug.print("shim engine through rpc: top edges filleted, volume {d:.6} (box 1000)\n", .{tv});
+    std.debug.print("engine through rpc: top edges filleted, volume {d:.6} (box 1000)\n", .{tv});
     if (!(tv < 1000 and tv > 1000 - 4 * 10 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
     // A block as Graven's fabrication plans will be: two faces extruded as
     // one, a compound with a third solid, its top edges at z = 4 filleted.
     {
-        var fb: topo.Block = .init(gpa, .{ .solids = shim.solids() });
+        var fb: topo.Block = .init(gpa, .{ .solids = eng2.solids() });
         defer fb.deinit();
         const two = fb.fuse(fb.face(fb.wire(try topo.roundRect(a, 0, 0, 10, 10, 0, 600)), &.{}), fb.face(fb.wire(try topo.roundRect(a, 20, 0, 10, 10, 0, 700)), &.{}));
         const lower = fb.extrude(two, .of(0), .of(4));
@@ -781,15 +779,15 @@ fn blocks() !void {
             std.debug.print("fab block: {f}\n", .{fb.failure().?});
             return e;
         };
-        const fv = try shim.solids().volumeOf(fb.get(whole));
-        std.debug.print("fab-like block (shim engine): 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
+        const fv = try eng2.solids().volumeOf(fb.get(whole));
+        std.debug.print("fab-like block: 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
         if (!(fv < 1200 and fv > 1200 - 3 * 40 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
     }
     // Optional operations, as graven-fab skips a face or a rounding that
     // fails and goes on: a flat extrusion left out of the compound, a
     // rounding too large giving its solid back unchanged.
     {
-        var fb: topo.Block = .init(gpa, .{ .solids = shim.solids() });
+        var fb: topo.Block = .init(gpa, .{ .solids = eng2.solids() });
         defer fb.deinit();
         const sq = fb.face(fb.wire(try topo.roundRect(a, 0, 0, 10, 10, 0, 900)), &.{});
         const good = fb.optional().extrude(sq, .of(0), .of(4));
@@ -797,12 +795,12 @@ fn blocks() !void {
         const both = fb.compound(&.{ good, flat });
         const kept = fb.at(@src()).optional().roundAt(both, .of(4), .of(30), false);
         try fb.end();
-        const kv = try shim.solids().volumeOf(fb.get(kept));
+        const kv = try eng2.solids().volumeOf(fb.get(kept));
         std.debug.print("optional ops: {d} skipped ({f}; {f}), volume {d:.6} (400), flat present: {}\n", .{ fb.skips().len, fb.skips()[0], fb.skips()[1], kv, fb.has(flat) });
         if (fb.skips().len != 2 or fb.has(flat) or @abs(kv - 400) > 1e-6) return error.OptionalMismatch;
     }
 
     var mb: [200]u8 = undefined;
-    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
-    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 30 } })) |_| return error.ExpectedFailure else |e| std.debug.print("shim refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
+    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 50 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 60 }, .{ .num = 1 } })) |_| return error.ExpectedFailure else |e| std.debug.print("refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
+    if (ss.call("solids.fillet_in", &.{ .{ .handle = sb }, .{ .num = -6 }, .{ .num = -6 }, .{ .num = 9.9 }, .{ .num = 6 }, .{ .num = 6 }, .{ .num = 10.1 }, .{ .num = 30 } })) |_| return error.ExpectedFailure else |e| std.debug.print("refusal: {s}: {s}\n", .{ @errorName(e), ss.message(&mb) });
 }

@@ -4,6 +4,8 @@
 // symbol, and static_asserts on every layout direct.zig assumes.
 // Built with -fno-access-control (offsets of private fields).
 
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -11,6 +13,23 @@
 #include <new>
 #include <string>
 #include <type_traits>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopAbs_Orientation.hxx>
+#include <TopAbs_State.hxx>
+#include <GeomAbs_SurfaceType.hxx>
+#include <GeomAbs_CurveType.hxx>
+#include <GeomAbs_Shape.hxx>
+#include <gp_TrsfForm.hxx>
+#include <IFSelect_ReturnStatus.hxx>
+#include <STEPControl_StepModelType.hxx>
+#include <XCAFDoc_ColorType.hxx>
+#include <Quantity_TypeOfColor.hxx>
+#include <RWMesh_CoordinateSystem.hxx>
+#include <RWGltf_WriterTrsfFormat.hxx>
+#include <ChFi3d_FilletShape.hxx>
+#include <Extrema_ExtFlag.hxx>
+#include <Extrema_ExtAlgo.hxx>
+#include <Convert_ParameterisationType.hxx>
 #include <gp_XYZ.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
@@ -18,20 +37,45 @@
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Mat.hxx>
+#include <gp_Trsf.hxx>
+#include <Poly_Triangle.hxx>
+#include <Bnd_Box.hxx>
 #include <gp_Pln.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopLoc_Location.hxx>
+#include <TopoDS_Builder.hxx>
+#include <BRep_Builder.hxx>
+#include <TopExp_Explorer.hxx>
+#include <NCollection_BaseList.hxx>
+#include <NCollection_List.hxx>
+#include <NCollection_TListIterator.hxx>
+#include <NCollection_BaseMap.hxx>
+#include <NCollection_IndexedMap.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
+#include <NCollection_IndexedDataMap.hxx>
+#include <TopExp.hxx>
+#include <TCollection_AsciiString.hxx>
+#include <TCollection_ExtendedString.hxx>
 #include <Message_ProgressRange.hxx>
 #include <Standard_Transient.hxx>
 #include <Geom_Geometry.hxx>
 #include <Geom_Curve.hxx>
+#include <Geom_Line.hxx>
 #include <Geom_Conic.hxx>
 #include <Geom_BoundedCurve.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <Geom_Circle.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_BezierCurve.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <GeomConvert.hxx>
+#include <GeomConvert_BSplineCurveToBezierCurve.hxx>
+#include <GeomConvert_ApproxCurve.hxx>
 #include <NCollection_Array1.hxx>
 #include <BRepBuilderAPI_Command.hxx>
 #include <BRepBuilderAPI_MakeShape.hxx>
@@ -46,7 +90,72 @@
 #include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepTools_History.hxx>
+#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <BRepOffsetAPI_MakePipeShell.hxx>
+#include <BRepPrimAPI_MakeOneAxis.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepBuilderAPI_ModifyShape.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepFilletAPI_LocalOperation.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepOffsetAPI_MakeOffsetShape.hxx>
+#include <BRepOffsetAPI_MakeThickSolid.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepClass3d_SClassifier.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepGProp_Face.hxx>
+#include <Adaptor3d_Curve.hxx>
+#include <GeomAdaptor_TransformedCurve.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <Adaptor3d_Surface.hxx>
+#include <GeomAdaptor_TransformedSurface.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <GCPnts_QuasiUniformDeflection.hxx>
+#include <BRepTools.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepBndLib.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Poly_PolygonOnTriangulation.hxx>
+#include <BRepMesh_DiscretRoot.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <BRepLib.hxx>
+#include <Message_Printer.hxx>
+#include <Message_Messenger.hxx>
+#include <Standard_Type.hxx>
+#include <Message_PrinterOStream.hxx>
+#include <Message.hxx>
+#include <Interface_Static.hxx>
+#include <XSControl_Reader.hxx>
+#include <STEPControl_Reader.hxx>
+#include <TDF_Label.hxx>
+#include <NCollection_BaseSequence.hxx>
+#include <NCollection_Sequence.hxx>
+#include <CDM_Document.hxx>
+#include <TDocStd_Document.hxx>
+#include <CDM_Application.hxx>
+#include <CDF_Application.hxx>
+#include <TDocStd_Application.hxx>
+#include <XCAFApp_Application.hxx>
+#include <TDF_Attribute.hxx>
+#include <TDataStd_GenericEmpty.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
+#include <Quantity_Color.hxx>
+#include <XCAFDoc_ColorTool.hxx>
+#include <TDataStd_GenericExtString.hxx>
+#include <TDataStd_Name.hxx>
+#include <STEPCAFControl_Writer.hxx>
+#include <RWMesh_CoordinateSystemConverter.hxx>
+#include <RWGltf_CafWriter.hxx>
+#include <RWObj_CafWriter.hxx>
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
 #include <Aspect_AspectFillAreaDefinitionError.hxx>
@@ -159,30 +268,115 @@
 #include <Storage_StreamWriteError.hxx>
 #include <math_SingularMatrix.hxx>
 #include <Standard_Failure.hxx>
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
 
 // Template members direct.zig calls by symbol.
+template NCollection_List<TopoDS_Shape>::NCollection_List();
+template TopoDS_Shape & NCollection_List<TopoDS_Shape>::Append(const TopoDS_Shape &);
+template const TopoDS_Shape & NCollection_List<TopoDS_Shape>::First() const;
+template const TopoDS_Shape & NCollection_List<TopoDS_Shape>::Last() const;
+template NCollection_List<TopoDS_Shape>::~NCollection_List();
+template NCollection_TListIterator<TopoDS_Shape>::NCollection_TListIterator(const NCollection_BaseList &);
+template bool NCollection_TListIterator<TopoDS_Shape>::More() const;
+template void NCollection_TListIterator<TopoDS_Shape>::Next();
+template const TopoDS_Shape & NCollection_TListIterator<TopoDS_Shape>::Value() const;
+template NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>::NCollection_IndexedMap();
+template int NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>::Add(const TopoDS_Shape &);
+template int NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>::FindIndex(const TopoDS_Shape &) const;
+template const TopoDS_Shape & NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>::FindKey(const int) const;
+template NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>::~NCollection_IndexedMap();
+template NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>::NCollection_IndexedDataMap();
+template int NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>::FindIndex(const TopoDS_Shape &) const;
+template const NCollection_List<TopoDS_Shape> & NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>::FindFromIndex(const int) const;
+template NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>::~NCollection_IndexedDataMap();
+template NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>::NCollection_IndexedDataMap();
+template int NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>::Add(const TCollection_AsciiString &, const TCollection_AsciiString &);
+template NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>::~NCollection_IndexedDataMap();
 template NCollection_Array1<gp_Pnt>::NCollection_Array1(const int, const int);
 template void NCollection_Array1<gp_Pnt>::SetValue(const int, const gp_Pnt &);
 template NCollection_Array1<gp_Pnt>::~NCollection_Array1();
 template NCollection_Array1<double>::NCollection_Array1(const int, const int);
 template void NCollection_Array1<double>::SetValue(const int, const double &);
 template NCollection_Array1<double>::~NCollection_Array1();
+template GeomLProp_SLPropsBase<BRepAdaptor_Surface>::GeomLProp_SLPropsBase(const BRepAdaptor_Surface &, const double, const double, const int, const double);
+template bool GeomLProp_SLPropsBase<BRepAdaptor_Surface>::IsNormalDefined();
+template const gp_Dir & GeomLProp_SLPropsBase<BRepAdaptor_Surface>::Normal();
+template NCollection_Sequence<TDF_Label>::NCollection_Sequence();
+template const TDF_Label & NCollection_Sequence<TDF_Label>::Value(const int) const;
+template NCollection_Sequence<TDF_Label>::~NCollection_Sequence();
 
 // Thunks: what has no symbol (inline, implicit).
 extern "C" void graven_occt_t0(gp_Dir *self, const double a0, const double a1, const double a2) { new (self) gp_Dir(a0, a1, a2); }
-extern "C" bool graven_occt_t1(const TopoDS_Shape *self) { return self->IsNull(); }
-extern "C" bool graven_occt_t2(const TopoDS_Shape *self, const TopoDS_Shape *a0) { return self->IsSame(*a0); }
-extern "C" bool graven_occt_t3(const TopoDS_Shape *self) { return self->Closed(); }
-extern "C" void graven_occt_t4(TopoDS_Shape *ret, const TopoDS_Shape *self) { new (ret) TopoDS_Shape(*self); }
-extern "C" void graven_occt_t5(TopoDS_Edge *self) { self->~TopoDS_Edge(); }
-extern "C" void graven_occt_t6(TopoDS_Edge *ret, const TopoDS_Edge *self) { new (ret) TopoDS_Edge(*self); }
-extern "C" void graven_occt_t7(TopoDS_Wire *self) { self->~TopoDS_Wire(); }
-extern "C" void graven_occt_t8(TopoDS_Wire *ret, const TopoDS_Wire *self) { new (ret) TopoDS_Wire(*self); }
-extern "C" void graven_occt_t9(TopoDS_Face *self) { self->~TopoDS_Face(); }
-extern "C" void graven_occt_t10(TopoDS_Face *ret, const TopoDS_Face *self) { new (ret) TopoDS_Face(*self); }
-extern "C" void graven_occt_t11(Message_ProgressRange *self) { new (self) Message_ProgressRange(); }
-extern "C" void graven_occt_t12(TopoDS_Face *ret, const ShapeFix_Face *self) { new (ret) TopoDS_Face(self->Face()); }
-extern "C" void graven_occt_t13(GProp_GProps *self) { self->~GProp_GProps(); }
+extern "C" void graven_occt_t1(gp_Trsf *self) { new (self) gp_Trsf(); }
+extern "C" void graven_occt_t2(gp_Trsf *self, const gp_Vec *a0) { return self->SetTranslation(*a0); }
+extern "C" double graven_occt_t3(const gp_Trsf *self, const int a0, const int a1) { return self->Value(a0, a1); }
+extern "C" void graven_occt_t4(Bnd_Box *self) { new (self) Bnd_Box(); }
+extern "C" bool graven_occt_t5(const Bnd_Box *self) { return self->IsVoid(); }
+extern "C" double graven_occt_t6(const Bnd_Box *self) { return self->SquareExtent(); }
+extern "C" bool graven_occt_t7(const TopoDS_Shape *self) { return self->IsNull(); }
+extern "C" bool graven_occt_t8(const TopoDS_Shape *self, const TopoDS_Shape *a0) { return self->IsSame(*a0); }
+extern "C" bool graven_occt_t9(const TopoDS_Shape *self) { return self->Closed(); }
+extern "C" TopAbs_ShapeEnum graven_occt_t10(const TopoDS_Shape *self) { return self->ShapeType(); }
+extern "C" TopAbs_Orientation graven_occt_t11(const TopoDS_Shape *self) { return self->Orientation(); }
+extern "C" void graven_occt_t12(TopoDS_Shape *self, TopAbs_Orientation a0) { return self->Orientation(a0); }
+extern "C" void graven_occt_t13(TopoDS_Shape *ret, const TopoDS_Shape *self, TopAbs_Orientation a0) { new (ret) TopoDS_Shape(self->Oriented(a0)); }
+extern "C" void graven_occt_t14(TopoDS_Shape *self) { return self->Reverse(); }
+extern "C" void graven_occt_t15(TopoDS_Shape *ret, const TopoDS_Shape *self) { new (ret) TopoDS_Shape(*self); }
+extern "C" void graven_occt_t16(TopoDS_Edge *self) { self->~TopoDS_Edge(); }
+extern "C" void graven_occt_t17(TopoDS_Edge *ret, const TopoDS_Edge *self) { new (ret) TopoDS_Edge(*self); }
+extern "C" void graven_occt_t18(TopoDS_Wire *self) { self->~TopoDS_Wire(); }
+extern "C" void graven_occt_t19(TopoDS_Wire *ret, const TopoDS_Wire *self) { new (ret) TopoDS_Wire(*self); }
+extern "C" void graven_occt_t20(TopoDS_Face *self) { self->~TopoDS_Face(); }
+extern "C" void graven_occt_t21(TopoDS_Face *ret, const TopoDS_Face *self) { new (ret) TopoDS_Face(*self); }
+extern "C" void graven_occt_t22(TopoDS_Compound *self) { self->~TopoDS_Compound(); }
+extern "C" void graven_occt_t23(TopoDS_Compound *ret, const TopoDS_Compound *self) { new (ret) TopoDS_Compound(*self); }
+extern "C" void graven_occt_t24(TopLoc_Location *self) { new (self) TopLoc_Location(); }
+extern "C" void graven_occt_t25(TopLoc_Location *ret, const TopLoc_Location *self) { new (ret) TopLoc_Location(*self); }
+extern "C" void graven_occt_t26(BRep_Builder *self) { new (self) BRep_Builder(); }
+extern "C" void graven_occt_t27(BRep_Builder *self) { self->~BRep_Builder(); }
+extern "C" bool graven_occt_t28(const TopExp_Explorer *self) { return self->More(); }
+extern "C" int graven_occt_t29(const NCollection_BaseList *self) { return self->Extent(); }
+extern "C" void graven_occt_t30(NCollection_TListIterator<TopoDS_Shape> *self) { self->~NCollection_TListIterator(); }
+extern "C" int graven_occt_t31(const NCollection_BaseMap *self) { return self->Extent(); }
+extern "C" void graven_occt_t32(Message_ProgressRange *self) { new (self) Message_ProgressRange(); }
+extern "C" void graven_occt_t33(gp_Pnt *ret, const Geom_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
+extern "C" const gp_Ax2 * graven_occt_t34(const Geom_Conic *self) { return &self->Position(); }
+extern "C" void graven_occt_t35(TopoDS_Face *ret, const ShapeFix_Face *self) { new (ret) TopoDS_Face(self->Face()); }
+extern "C" void graven_occt_t36(BRepAlgoAPI_BuilderAlgo *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetArguments(*a0); }
+extern "C" void graven_occt_t37(opencascade::handle<BRepTools_History> *ret, const BRepAlgoAPI_BuilderAlgo *self) { new (ret) opencascade::handle<BRepTools_History>(self->History()); }
+extern "C" void graven_occt_t38(BRepAlgoAPI_BooleanOperation *self, const NCollection_List<TopoDS_Shape> *a0) { return self->SetTools(*a0); }
+extern "C" const TopoDS_Shape * graven_occt_t39(const ShapeUpgrade_UnifySameDomain *self) { return &self->Shape(); }
+extern "C" opencascade::handle<BRepTools_History> * graven_occt_t40(ShapeUpgrade_UnifySameDomain *self) { return &self->History(); }
+extern "C" bool graven_occt_t41(const BRepCheck_Analyzer *self) { return self->IsValid(); }
+extern "C" void graven_occt_t42(BRepOffsetAPI_MakeThickSolid *self) { self->~BRepOffsetAPI_MakeThickSolid(); }
+extern "C" bool graven_occt_t43(const BRepExtrema_DistShapeShape *self) { return self->IsDone(); }
+extern "C" void graven_occt_t44(BRepGProp_Face *self, const TopoDS_Face *a0, const bool a1) { new (self) BRepGProp_Face(*a0, a1); }
+extern "C" void graven_occt_t45(gp_Pnt *ret, const Adaptor3d_Curve *self, const double a0) { new (ret) gp_Pnt(self->Value(a0)); }
+extern "C" void graven_occt_t46(GeomLProp_SLPropsBase<BRepAdaptor_Surface> *self) { self->~GeomLProp_SLPropsBase(); }
+extern "C" bool graven_occt_t47(const GCPnts_QuasiUniformDeflection *self) { return self->IsDone(); }
+extern "C" int graven_occt_t48(const GCPnts_QuasiUniformDeflection *self) { return self->NbPoints(); }
+extern "C" int graven_occt_t49(const Poly_Triangulation *self) { return self->NbNodes(); }
+extern "C" int graven_occt_t50(const Poly_Triangulation *self) { return self->NbTriangles(); }
+extern "C" void graven_occt_t51(gp_Pnt *ret, const Poly_Triangulation *self, int a0) { new (ret) gp_Pnt(self->Node(a0)); }
+extern "C" const Poly_Triangle * graven_occt_t52(const Poly_Triangulation *self, int a0) { return &self->Triangle(a0); }
+extern "C" int graven_occt_t53(const Poly_PolygonOnTriangulation *self) { return self->NbNodes(); }
+extern "C" int graven_occt_t54(const Poly_PolygonOnTriangulation *self, int a0) { return self->Node(a0); }
+extern "C" bool graven_occt_t55(const BRepMesh_DiscretRoot *self) { return self->IsDone(); }
+extern "C" void graven_occt_t56(STEPControl_Reader *self) { self->~STEPControl_Reader(); }
+extern "C" void graven_occt_t57(TDF_Label *self) { self->~TDF_Label(); }
+extern "C" void graven_occt_t58(TDF_Label *ret, const TDF_Label *self) { new (ret) TDF_Label(*self); }
+extern "C" int graven_occt_t59(const NCollection_BaseSequence *self) { return self->Length(); }
+extern "C" void graven_occt_t60(Quantity_Color *self) { self->~Quantity_Color(); }
+extern "C" void graven_occt_t61(STEPCAFControl_Writer *self, const bool a0) { return self->SetColorMode(a0); }
+extern "C" void graven_occt_t62(STEPCAFControl_Writer *self, const bool a0) { return self->SetNameMode(a0); }
+extern "C" void graven_occt_t63(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetInputLengthUnit(a0); }
+extern "C" void graven_occt_t64(RWMesh_CoordinateSystemConverter *self, double a0) { return self->SetOutputLengthUnit(a0); }
+extern "C" void graven_occt_t65(RWMesh_CoordinateSystemConverter *self, RWMesh_CoordinateSystem a0) { return self->SetInputCoordinateSystem(a0); }
+extern "C" RWMesh_CoordinateSystemConverter * graven_occt_t66(RWGltf_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
+extern "C" void graven_occt_t67(RWGltf_CafWriter *self, RWGltf_WriterTrsfFormat a0) { return self->SetTransformationFormat(a0); }
+extern "C" RWMesh_CoordinateSystemConverter * graven_occt_t68(RWObj_CafWriter *self) { return &self->ChangeCoordinateSystemConverter(); }
+extern "C" void graven_occt_t69(GProp_GProps *self) { self->~GProp_GProps(); }
 
 // The catch frame: runs fn(ctx), which makes the direct calls, and
 // turns what it throws into a code (1-based index into direct.zig's
@@ -312,6 +506,124 @@ extern "C" int graven_occt_try(void (*fn)(void *), void *ctx) {
 
 // Layouts direct.zig assumes. If one fails, OCCT or the compiler changed:
 // run `zig build occt-bind`.
+#if !defined(_WIN32)
+static_assert(sizeof(TopAbs_ShapeEnum) == sizeof(int), "TopAbs_ShapeEnum: size");
+static_assert((long long)TopAbs_COMPOUND == 0, "TopAbs_COMPOUND: value");
+static_assert((long long)TopAbs_COMPSOLID == 1, "TopAbs_COMPSOLID: value");
+static_assert((long long)TopAbs_SOLID == 2, "TopAbs_SOLID: value");
+static_assert((long long)TopAbs_SHELL == 3, "TopAbs_SHELL: value");
+static_assert((long long)TopAbs_FACE == 4, "TopAbs_FACE: value");
+static_assert((long long)TopAbs_WIRE == 5, "TopAbs_WIRE: value");
+static_assert((long long)TopAbs_EDGE == 6, "TopAbs_EDGE: value");
+static_assert((long long)TopAbs_VERTEX == 7, "TopAbs_VERTEX: value");
+static_assert((long long)TopAbs_SHAPE == 8, "TopAbs_SHAPE: value");
+static_assert(sizeof(TopAbs_Orientation) == sizeof(int), "TopAbs_Orientation: size");
+static_assert((long long)TopAbs_FORWARD == 0, "TopAbs_FORWARD: value");
+static_assert((long long)TopAbs_REVERSED == 1, "TopAbs_REVERSED: value");
+static_assert((long long)TopAbs_INTERNAL == 2, "TopAbs_INTERNAL: value");
+static_assert((long long)TopAbs_EXTERNAL == 3, "TopAbs_EXTERNAL: value");
+static_assert(sizeof(TopAbs_State) == sizeof(int), "TopAbs_State: size");
+static_assert((long long)TopAbs_IN == 0, "TopAbs_IN: value");
+static_assert((long long)TopAbs_OUT == 1, "TopAbs_OUT: value");
+static_assert((long long)TopAbs_ON == 2, "TopAbs_ON: value");
+static_assert((long long)TopAbs_UNKNOWN == 3, "TopAbs_UNKNOWN: value");
+static_assert(sizeof(GeomAbs_SurfaceType) == sizeof(int), "GeomAbs_SurfaceType: size");
+static_assert((long long)GeomAbs_Plane == 0, "GeomAbs_Plane: value");
+static_assert((long long)GeomAbs_Cylinder == 1, "GeomAbs_Cylinder: value");
+static_assert((long long)GeomAbs_Cone == 2, "GeomAbs_Cone: value");
+static_assert((long long)GeomAbs_Sphere == 3, "GeomAbs_Sphere: value");
+static_assert((long long)GeomAbs_Torus == 4, "GeomAbs_Torus: value");
+static_assert((long long)GeomAbs_BezierSurface == 5, "GeomAbs_BezierSurface: value");
+static_assert((long long)GeomAbs_BSplineSurface == 6, "GeomAbs_BSplineSurface: value");
+static_assert((long long)GeomAbs_SurfaceOfRevolution == 7, "GeomAbs_SurfaceOfRevolution: value");
+static_assert((long long)GeomAbs_SurfaceOfExtrusion == 8, "GeomAbs_SurfaceOfExtrusion: value");
+static_assert((long long)GeomAbs_OffsetSurface == 9, "GeomAbs_OffsetSurface: value");
+static_assert((long long)GeomAbs_OtherSurface == 10, "GeomAbs_OtherSurface: value");
+static_assert(sizeof(GeomAbs_CurveType) == sizeof(int), "GeomAbs_CurveType: size");
+static_assert((long long)GeomAbs_Line == 0, "GeomAbs_Line: value");
+static_assert((long long)GeomAbs_Circle == 1, "GeomAbs_Circle: value");
+static_assert((long long)GeomAbs_Ellipse == 2, "GeomAbs_Ellipse: value");
+static_assert((long long)GeomAbs_Hyperbola == 3, "GeomAbs_Hyperbola: value");
+static_assert((long long)GeomAbs_Parabola == 4, "GeomAbs_Parabola: value");
+static_assert((long long)GeomAbs_BezierCurve == 5, "GeomAbs_BezierCurve: value");
+static_assert((long long)GeomAbs_BSplineCurve == 6, "GeomAbs_BSplineCurve: value");
+static_assert((long long)GeomAbs_OffsetCurve == 7, "GeomAbs_OffsetCurve: value");
+static_assert((long long)GeomAbs_OtherCurve == 8, "GeomAbs_OtherCurve: value");
+static_assert(sizeof(GeomAbs_Shape) == sizeof(int), "GeomAbs_Shape: size");
+static_assert((long long)GeomAbs_C0 == 0, "GeomAbs_C0: value");
+static_assert((long long)GeomAbs_G1 == 1, "GeomAbs_G1: value");
+static_assert((long long)GeomAbs_C1 == 2, "GeomAbs_C1: value");
+static_assert((long long)GeomAbs_G2 == 3, "GeomAbs_G2: value");
+static_assert((long long)GeomAbs_C2 == 4, "GeomAbs_C2: value");
+static_assert((long long)GeomAbs_C3 == 5, "GeomAbs_C3: value");
+static_assert((long long)GeomAbs_CN == 6, "GeomAbs_CN: value");
+static_assert(sizeof(gp_TrsfForm) == sizeof(int), "gp_TrsfForm: size");
+static_assert((long long)gp_Identity == 0, "gp_Identity: value");
+static_assert((long long)gp_Rotation == 1, "gp_Rotation: value");
+static_assert((long long)gp_Translation == 2, "gp_Translation: value");
+static_assert((long long)gp_PntMirror == 3, "gp_PntMirror: value");
+static_assert((long long)gp_Ax1Mirror == 4, "gp_Ax1Mirror: value");
+static_assert((long long)gp_Ax2Mirror == 5, "gp_Ax2Mirror: value");
+static_assert((long long)gp_Scale == 6, "gp_Scale: value");
+static_assert((long long)gp_CompoundTrsf == 7, "gp_CompoundTrsf: value");
+static_assert((long long)gp_Other == 8, "gp_Other: value");
+static_assert(sizeof(IFSelect_ReturnStatus) == sizeof(int), "IFSelect_ReturnStatus: size");
+static_assert((long long)IFSelect_RetVoid == 0, "IFSelect_RetVoid: value");
+static_assert((long long)IFSelect_RetDone == 1, "IFSelect_RetDone: value");
+static_assert((long long)IFSelect_RetError == 2, "IFSelect_RetError: value");
+static_assert((long long)IFSelect_RetFail == 3, "IFSelect_RetFail: value");
+static_assert((long long)IFSelect_RetStop == 4, "IFSelect_RetStop: value");
+static_assert(sizeof(STEPControl_StepModelType) == sizeof(int), "STEPControl_StepModelType: size");
+static_assert((long long)STEPControl_AsIs == 0, "STEPControl_AsIs: value");
+static_assert((long long)STEPControl_ManifoldSolidBrep == 1, "STEPControl_ManifoldSolidBrep: value");
+static_assert((long long)STEPControl_BrepWithVoids == 2, "STEPControl_BrepWithVoids: value");
+static_assert((long long)STEPControl_FacetedBrep == 3, "STEPControl_FacetedBrep: value");
+static_assert((long long)STEPControl_FacetedBrepAndBrepWithVoids == 4, "STEPControl_FacetedBrepAndBrepWithVoids: value");
+static_assert((long long)STEPControl_ShellBasedSurfaceModel == 5, "STEPControl_ShellBasedSurfaceModel: value");
+static_assert((long long)STEPControl_GeometricCurveSet == 6, "STEPControl_GeometricCurveSet: value");
+static_assert((long long)STEPControl_Hybrid == 7, "STEPControl_Hybrid: value");
+static_assert(sizeof(XCAFDoc_ColorType) == sizeof(int), "XCAFDoc_ColorType: size");
+static_assert((long long)XCAFDoc_ColorGen == 0, "XCAFDoc_ColorGen: value");
+static_assert((long long)XCAFDoc_ColorSurf == 1, "XCAFDoc_ColorSurf: value");
+static_assert((long long)XCAFDoc_ColorCurv == 2, "XCAFDoc_ColorCurv: value");
+static_assert(sizeof(Quantity_TypeOfColor) == sizeof(int), "Quantity_TypeOfColor: size");
+static_assert((long long)Quantity_TOC_RGB == 0, "Quantity_TOC_RGB: value");
+static_assert((long long)Quantity_TOC_sRGB == 1, "Quantity_TOC_sRGB: value");
+static_assert((long long)Quantity_TOC_HLS == 2, "Quantity_TOC_HLS: value");
+static_assert((long long)Quantity_TOC_CIELab == 3, "Quantity_TOC_CIELab: value");
+static_assert((long long)Quantity_TOC_CIELch == 4, "Quantity_TOC_CIELch: value");
+static_assert(sizeof(RWMesh_CoordinateSystem) == sizeof(int), "RWMesh_CoordinateSystem: size");
+static_assert((long long)RWMesh_CoordinateSystem_Undefined == -1, "RWMesh_CoordinateSystem_Undefined: value");
+static_assert((long long)RWMesh_CoordinateSystem_posYfwd_posZup == 0, "RWMesh_CoordinateSystem_posYfwd_posZup: value");
+static_assert((long long)RWMesh_CoordinateSystem_negZfwd_posYup == 1, "RWMesh_CoordinateSystem_negZfwd_posYup: value");
+static_assert((long long)RWMesh_CoordinateSystem_Blender == 0, "RWMesh_CoordinateSystem_Blender: value");
+static_assert((long long)RWMesh_CoordinateSystem_glTF == 1, "RWMesh_CoordinateSystem_glTF: value");
+static_assert((long long)RWMesh_CoordinateSystem_Zup == 0, "RWMesh_CoordinateSystem_Zup: value");
+static_assert((long long)RWMesh_CoordinateSystem_Yup == 1, "RWMesh_CoordinateSystem_Yup: value");
+static_assert(sizeof(RWGltf_WriterTrsfFormat) == sizeof(int), "RWGltf_WriterTrsfFormat: size");
+static_assert((long long)RWGltf_WriterTrsfFormat_Compact == 0, "RWGltf_WriterTrsfFormat_Compact: value");
+static_assert((long long)RWGltf_WriterTrsfFormat_Mat4 == 1, "RWGltf_WriterTrsfFormat_Mat4: value");
+static_assert((long long)RWGltf_WriterTrsfFormat_TRS == 2, "RWGltf_WriterTrsfFormat_TRS: value");
+static_assert(sizeof(ChFi3d_FilletShape) == sizeof(int), "ChFi3d_FilletShape: size");
+static_assert((long long)ChFi3d_Rational == 0, "ChFi3d_Rational: value");
+static_assert((long long)ChFi3d_QuasiAngular == 1, "ChFi3d_QuasiAngular: value");
+static_assert((long long)ChFi3d_Polynomial == 2, "ChFi3d_Polynomial: value");
+static_assert(sizeof(Extrema_ExtFlag) == sizeof(int), "Extrema_ExtFlag: size");
+static_assert((long long)Extrema_ExtFlag_MIN == 0, "Extrema_ExtFlag_MIN: value");
+static_assert((long long)Extrema_ExtFlag_MAX == 1, "Extrema_ExtFlag_MAX: value");
+static_assert((long long)Extrema_ExtFlag_MINMAX == 2, "Extrema_ExtFlag_MINMAX: value");
+static_assert(sizeof(Extrema_ExtAlgo) == sizeof(int), "Extrema_ExtAlgo: size");
+static_assert((long long)Extrema_ExtAlgo_Grad == 0, "Extrema_ExtAlgo_Grad: value");
+static_assert((long long)Extrema_ExtAlgo_Tree == 1, "Extrema_ExtAlgo_Tree: value");
+static_assert(sizeof(Convert_ParameterisationType) == sizeof(int), "Convert_ParameterisationType: size");
+static_assert((long long)Convert_TgtThetaOver2 == 0, "Convert_TgtThetaOver2: value");
+static_assert((long long)Convert_TgtThetaOver2_1 == 1, "Convert_TgtThetaOver2_1: value");
+static_assert((long long)Convert_TgtThetaOver2_2 == 2, "Convert_TgtThetaOver2_2: value");
+static_assert((long long)Convert_TgtThetaOver2_3 == 3, "Convert_TgtThetaOver2_3: value");
+static_assert((long long)Convert_TgtThetaOver2_4 == 4, "Convert_TgtThetaOver2_4: value");
+static_assert((long long)Convert_QuasiAngular == 5, "Convert_QuasiAngular: value");
+static_assert((long long)Convert_RationalC1 == 6, "Convert_RationalC1: value");
+static_assert((long long)Convert_Polynomial == 7, "Convert_Polynomial: value");
 static_assert(sizeof(gp_XYZ) == 24 && alignof(gp_XYZ) == 8, "gp_XYZ: size; run zig build occt-bind");
 static_assert(offsetof(gp_XYZ, x) == 0, "gp_XYZ::x: offset");
 static_assert(offsetof(gp_XYZ, y) == 8, "gp_XYZ::y: offset");
@@ -340,6 +652,28 @@ static_assert(offsetof(gp_Ax3, axis) == 0, "gp_Ax3::axis: offset");
 static_assert(offsetof(gp_Ax3, vydir) == 48, "gp_Ax3::vydir: offset");
 static_assert(offsetof(gp_Ax3, vxdir) == 72, "gp_Ax3::vxdir: offset");
 static_assert((std::is_trivially_copy_constructible<gp_Ax3>::value && std::is_trivially_destructible<gp_Ax3>::value) == true, "gp_Ax3: trivial for calls");
+static_assert(sizeof(gp_Mat) == 72 && alignof(gp_Mat) == 8, "gp_Mat: size; run zig build occt-bind");
+static_assert(offsetof(gp_Mat, myMat) == 0, "gp_Mat::myMat: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Mat>::value && std::is_trivially_destructible<gp_Mat>::value) == true, "gp_Mat: trivial for calls");
+static_assert(sizeof(gp_Trsf) == 112 && alignof(gp_Trsf) == 8, "gp_Trsf: size; run zig build occt-bind");
+static_assert(offsetof(gp_Trsf, scale) == 0, "gp_Trsf::scale: offset");
+static_assert(offsetof(gp_Trsf, shape) == 8, "gp_Trsf::shape: offset");
+static_assert(offsetof(gp_Trsf, matrix) == 16, "gp_Trsf::matrix: offset");
+static_assert(offsetof(gp_Trsf, loc) == 88, "gp_Trsf::loc: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Trsf>::value && std::is_trivially_destructible<gp_Trsf>::value) == true, "gp_Trsf: trivial for calls");
+static_assert(sizeof(Poly_Triangle) == 12 && alignof(Poly_Triangle) == 4, "Poly_Triangle: size; run zig build occt-bind");
+static_assert(offsetof(Poly_Triangle, myNodes) == 0, "Poly_Triangle::myNodes: offset");
+static_assert((std::is_trivially_copy_constructible<Poly_Triangle>::value && std::is_trivially_destructible<Poly_Triangle>::value) == true, "Poly_Triangle: trivial for calls");
+static_assert(sizeof(Bnd_Box) == 64 && alignof(Bnd_Box) == 8, "Bnd_Box: size; run zig build occt-bind");
+static_assert(offsetof(Bnd_Box, Xmin) == 0, "Bnd_Box::Xmin: offset");
+static_assert(offsetof(Bnd_Box, Xmax) == 8, "Bnd_Box::Xmax: offset");
+static_assert(offsetof(Bnd_Box, Ymin) == 16, "Bnd_Box::Ymin: offset");
+static_assert(offsetof(Bnd_Box, Ymax) == 24, "Bnd_Box::Ymax: offset");
+static_assert(offsetof(Bnd_Box, Zmin) == 32, "Bnd_Box::Zmin: offset");
+static_assert(offsetof(Bnd_Box, Zmax) == 40, "Bnd_Box::Zmax: offset");
+static_assert(offsetof(Bnd_Box, Gap) == 48, "Bnd_Box::Gap: offset");
+static_assert(offsetof(Bnd_Box, Flags) == 56, "Bnd_Box::Flags: offset");
+static_assert((std::is_trivially_copy_constructible<Bnd_Box>::value && std::is_trivially_destructible<Bnd_Box>::value) == true, "Bnd_Box: trivial for calls");
 static_assert(sizeof(gp_Pln) == 96 && alignof(gp_Pln) == 8, "gp_Pln: size; run zig build occt-bind");
 static_assert(offsetof(gp_Pln, myPosition) == 0, "gp_Pln::myPosition: offset");
 static_assert((std::is_trivially_copy_constructible<gp_Pln>::value && std::is_trivially_destructible<gp_Pln>::value) == true, "gp_Pln: trivial for calls");
@@ -354,6 +688,41 @@ static_assert((std::is_trivially_copy_constructible<TopoDS_Wire>::value && std::
 static_assert(sizeof(TopoDS_Face) == 24 && alignof(TopoDS_Face) == 8, "TopoDS_Face: size; run zig build occt-bind");
 static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Face>::value, "TopoDS_Face: base");
 static_assert((std::is_trivially_copy_constructible<TopoDS_Face>::value && std::is_trivially_destructible<TopoDS_Face>::value) == false, "TopoDS_Face: trivial for calls");
+static_assert(sizeof(TopoDS_Compound) == 24 && alignof(TopoDS_Compound) == 8, "TopoDS_Compound: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Compound>::value, "TopoDS_Compound: base");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Compound>::value && std::is_trivially_destructible<TopoDS_Compound>::value) == false, "TopoDS_Compound: trivial for calls");
+static_assert(sizeof(TopLoc_Location) == 8 && alignof(TopLoc_Location) == 8, "TopLoc_Location: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopLoc_Location>::value && std::is_trivially_destructible<TopLoc_Location>::value) == false, "TopLoc_Location: trivial for calls");
+static_assert(sizeof(TopoDS_Builder) == 1 && alignof(TopoDS_Builder) == 1, "TopoDS_Builder: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Builder>::value && std::is_trivially_destructible<TopoDS_Builder>::value) == true, "TopoDS_Builder: trivial for calls");
+static_assert(sizeof(BRep_Builder) == 1 && alignof(BRep_Builder) == 1, "BRep_Builder: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Builder, BRep_Builder>::value, "BRep_Builder: base");
+static_assert((std::is_trivially_copy_constructible<BRep_Builder>::value && std::is_trivially_destructible<BRep_Builder>::value) == true, "BRep_Builder: trivial for calls");
+static_assert(sizeof(TopExp_Explorer) == 1184 && alignof(TopExp_Explorer) == 8, "TopExp_Explorer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopExp_Explorer>::value && std::is_trivially_destructible<TopExp_Explorer>::value) == false, "TopExp_Explorer: trivial for calls");
+static_assert(sizeof(NCollection_BaseList) == 40 && alignof(NCollection_BaseList) == 8, "NCollection_BaseList: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseList>::value && std::is_trivially_destructible<NCollection_BaseList>::value) == false, "NCollection_BaseList: trivial for calls");
+static_assert(sizeof(NCollection_List<TopoDS_Shape>) == 40 && alignof(NCollection_List<TopoDS_Shape>) == 8, "NCollection_List<TopoDS_Shape>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseList, NCollection_List<TopoDS_Shape>>::value, "NCollection_List<TopoDS_Shape>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_List<TopoDS_Shape>>::value && std::is_trivially_destructible<NCollection_List<TopoDS_Shape>>::value) == false, "NCollection_List<TopoDS_Shape>: trivial for calls");
+static_assert(sizeof(NCollection_TListIterator<TopoDS_Shape>) == 16 && alignof(NCollection_TListIterator<TopoDS_Shape>) == 8, "NCollection_TListIterator<TopoDS_Shape>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_TListIterator<TopoDS_Shape>>::value && std::is_trivially_destructible<NCollection_TListIterator<TopoDS_Shape>>::value) == true, "NCollection_TListIterator<TopoDS_Shape>: trivial for calls");
+static_assert(sizeof(NCollection_BaseMap) == 56 && alignof(NCollection_BaseMap) == 8, "NCollection_BaseMap: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseMap>::value && std::is_trivially_destructible<NCollection_BaseMap>::value) == false, "NCollection_BaseMap: trivial for calls");
+static_assert(sizeof(NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>) == 56 && alignof(NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>) == 8, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value && std::is_trivially_destructible<NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value) == false, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: trivial for calls");
+static_assert(sizeof(NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>) == 56 && alignof(NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>) == 8, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value && std::is_trivially_destructible<NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value) == false, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: trivial for calls");
+static_assert(sizeof(TopExp) == 1 && alignof(TopExp) == 1, "TopExp: size; run zig build occt-bind");
+static_assert(sizeof(TCollection_AsciiString) == 16 && alignof(TCollection_AsciiString) == 8, "TCollection_AsciiString: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TCollection_AsciiString>::value && std::is_trivially_destructible<TCollection_AsciiString>::value) == false, "TCollection_AsciiString: trivial for calls");
+static_assert(sizeof(TCollection_ExtendedString) == 16 && alignof(TCollection_ExtendedString) == 8, "TCollection_ExtendedString: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TCollection_ExtendedString>::value && std::is_trivially_destructible<TCollection_ExtendedString>::value) == false, "TCollection_ExtendedString: trivial for calls");
+static_assert(sizeof(NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>) == 56 && alignof(NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>) == 8, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value && std::is_trivially_destructible<NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value) == false, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: trivial for calls");
 static_assert(sizeof(Message_ProgressRange) == 32 && alignof(Message_ProgressRange) == 8, "Message_ProgressRange: size; run zig build occt-bind");
 static_assert((std::is_trivially_copy_constructible<Message_ProgressRange>::value && std::is_trivially_destructible<Message_ProgressRange>::value) == false, "Message_ProgressRange: trivial for calls");
 static_assert(sizeof(Standard_Transient) == 16 && alignof(Standard_Transient) == 8, "Standard_Transient: size; run zig build occt-bind");
@@ -364,12 +733,18 @@ static_assert(std::is_base_of<Standard_Transient, Geom_Geometry>::value, "Geom_G
 static_assert(sizeof(Geom_Curve) == 16 && alignof(Geom_Curve) == 8, "Geom_Curve: size; run zig build occt-bind");
 static_assert(std::is_base_of<Geom_Geometry, Geom_Curve>::value, "Geom_Curve: base");
 static_assert(std::is_base_of<Standard_Transient, Geom_Curve>::value, "Geom_Curve: transient");
+static_assert(sizeof(Geom_Line) == 64 && alignof(Geom_Line) == 8, "Geom_Line: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Curve, Geom_Line>::value, "Geom_Line: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Line>::value, "Geom_Line: transient");
 static_assert(sizeof(Geom_Conic) == 112 && alignof(Geom_Conic) == 8, "Geom_Conic: size; run zig build occt-bind");
 static_assert(std::is_base_of<Geom_Curve, Geom_Conic>::value, "Geom_Conic: base");
 static_assert(std::is_base_of<Standard_Transient, Geom_Conic>::value, "Geom_Conic: transient");
 static_assert(sizeof(Geom_BoundedCurve) == 16 && alignof(Geom_BoundedCurve) == 8, "Geom_BoundedCurve: size; run zig build occt-bind");
 static_assert(std::is_base_of<Geom_Curve, Geom_BoundedCurve>::value, "Geom_BoundedCurve: base");
 static_assert(std::is_base_of<Standard_Transient, Geom_BoundedCurve>::value, "Geom_BoundedCurve: transient");
+static_assert(sizeof(Geom_TrimmedCurve) == 40 && alignof(Geom_TrimmedCurve) == 8, "Geom_TrimmedCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_BoundedCurve, Geom_TrimmedCurve>::value, "Geom_TrimmedCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_TrimmedCurve>::value, "Geom_TrimmedCurve: transient");
 static_assert(sizeof(Geom_Circle) == 120 && alignof(Geom_Circle) == 8, "Geom_Circle: size; run zig build occt-bind");
 static_assert(std::is_base_of<Geom_Conic, Geom_Circle>::value, "Geom_Circle: base");
 static_assert(std::is_base_of<Standard_Transient, Geom_Circle>::value, "Geom_Circle: transient");
@@ -379,6 +754,14 @@ static_assert(std::is_base_of<Standard_Transient, Geom_Ellipse>::value, "Geom_El
 static_assert(sizeof(Geom_BezierCurve) == 128 && alignof(Geom_BezierCurve) == 8, "Geom_BezierCurve: size; run zig build occt-bind");
 static_assert(std::is_base_of<Geom_BoundedCurve, Geom_BezierCurve>::value, "Geom_BezierCurve: base");
 static_assert(std::is_base_of<Standard_Transient, Geom_BezierCurve>::value, "Geom_BezierCurve: transient");
+static_assert(sizeof(Geom_BSplineCurve) == 256 && alignof(Geom_BSplineCurve) == 8, "Geom_BSplineCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_BoundedCurve, Geom_BSplineCurve>::value, "Geom_BSplineCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_BSplineCurve>::value, "Geom_BSplineCurve: transient");
+static_assert(sizeof(GeomConvert) == 1 && alignof(GeomConvert) == 1, "GeomConvert: size; run zig build occt-bind");
+static_assert(sizeof(GeomConvert_BSplineCurveToBezierCurve) == 8 && alignof(GeomConvert_BSplineCurveToBezierCurve) == 8, "GeomConvert_BSplineCurveToBezierCurve: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomConvert_BSplineCurveToBezierCurve>::value && std::is_trivially_destructible<GeomConvert_BSplineCurveToBezierCurve>::value) == false, "GeomConvert_BSplineCurveToBezierCurve: trivial for calls");
+static_assert(sizeof(GeomConvert_ApproxCurve) == 24 && alignof(GeomConvert_ApproxCurve) == 8, "GeomConvert_ApproxCurve: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomConvert_ApproxCurve>::value && std::is_trivially_destructible<GeomConvert_ApproxCurve>::value) == false, "GeomConvert_ApproxCurve: trivial for calls");
 static_assert(sizeof(NCollection_Array1<gp_Pnt>) == 40 && alignof(NCollection_Array1<gp_Pnt>) == 8, "NCollection_Array1<gp_Pnt>: size; run zig build occt-bind");
 static_assert((std::is_trivially_copy_constructible<NCollection_Array1<gp_Pnt>>::value && std::is_trivially_destructible<NCollection_Array1<gp_Pnt>>::value) == false, "NCollection_Array1<gp_Pnt>: trivial for calls");
 static_assert(sizeof(NCollection_Array1<double>) == 40 && alignof(NCollection_Array1<double>) == 8, "NCollection_Array1<double>: size; run zig build occt-bind");
@@ -421,14 +804,657 @@ static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_BooleanOperation
 static_assert(sizeof(BRepAlgoAPI_Cut) == 264 && alignof(BRepAlgoAPI_Cut) == 8, "BRepAlgoAPI_Cut: size; run zig build occt-bind");
 static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Cut>::value, "BRepAlgoAPI_Cut: base");
 static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Cut>::value && std::is_trivially_destructible<BRepAlgoAPI_Cut>::value) == false, "BRepAlgoAPI_Cut: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Fuse) == 264 && alignof(BRepAlgoAPI_Fuse) == 8, "BRepAlgoAPI_Fuse: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Fuse>::value, "BRepAlgoAPI_Fuse: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Fuse>::value && std::is_trivially_destructible<BRepAlgoAPI_Fuse>::value) == false, "BRepAlgoAPI_Fuse: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Common) == 264 && alignof(BRepAlgoAPI_Common) == 8, "BRepAlgoAPI_Common: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Common>::value, "BRepAlgoAPI_Common: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Common>::value && std::is_trivially_destructible<BRepAlgoAPI_Common>::value) == false, "BRepAlgoAPI_Common: trivial for calls");
+static_assert(sizeof(BRepTools_History) == 184 && alignof(BRepTools_History) == 8, "BRepTools_History: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepTools_History>::value, "BRepTools_History: base");
+static_assert(std::is_base_of<Standard_Transient, BRepTools_History>::value, "BRepTools_History: transient");
+static_assert(sizeof(ShapeUpgrade_UnifySameDomain) == 328 && alignof(ShapeUpgrade_UnifySameDomain) == 8, "ShapeUpgrade_UnifySameDomain: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, ShapeUpgrade_UnifySameDomain>::value, "ShapeUpgrade_UnifySameDomain: base");
+static_assert((std::is_trivially_copy_constructible<ShapeUpgrade_UnifySameDomain>::value && std::is_trivially_destructible<ShapeUpgrade_UnifySameDomain>::value) == false, "ShapeUpgrade_UnifySameDomain: trivial for calls");
 static_assert(sizeof(BRepOffsetAPI_MakePipeShell) == 88 && alignof(BRepOffsetAPI_MakePipeShell) == 8, "BRepOffsetAPI_MakePipeShell: size; run zig build occt-bind");
 static_assert(std::is_base_of<BRepPrimAPI_MakeSweep, BRepOffsetAPI_MakePipeShell>::value, "BRepOffsetAPI_MakePipeShell: base");
 static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakePipeShell>::value && std::is_trivially_destructible<BRepOffsetAPI_MakePipeShell>::value) == false, "BRepOffsetAPI_MakePipeShell: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakeOneAxis) == 80 && alignof(BRepPrimAPI_MakeOneAxis) == 8, "BRepPrimAPI_MakeOneAxis: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepPrimAPI_MakeOneAxis>::value, "BRepPrimAPI_MakeOneAxis: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakeOneAxis>::value && std::is_trivially_destructible<BRepPrimAPI_MakeOneAxis>::value) == false, "BRepPrimAPI_MakeOneAxis: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakeRevol) == 528 && alignof(BRepPrimAPI_MakeRevol) == 8, "BRepPrimAPI_MakeRevol: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepPrimAPI_MakeSweep, BRepPrimAPI_MakeRevol>::value, "BRepPrimAPI_MakeRevol: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakeRevol>::value && std::is_trivially_destructible<BRepPrimAPI_MakeRevol>::value) == false, "BRepPrimAPI_MakeRevol: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_ModifyShape) == 432 && alignof(BRepBuilderAPI_ModifyShape) == 8, "BRepBuilderAPI_ModifyShape: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepBuilderAPI_ModifyShape>::value, "BRepBuilderAPI_ModifyShape: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_ModifyShape>::value && std::is_trivially_destructible<BRepBuilderAPI_ModifyShape>::value) == false, "BRepBuilderAPI_ModifyShape: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_Transform) == 560 && alignof(BRepBuilderAPI_Transform) == 8, "BRepBuilderAPI_Transform: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_ModifyShape, BRepBuilderAPI_Transform>::value, "BRepBuilderAPI_Transform: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_Transform>::value && std::is_trivially_destructible<BRepBuilderAPI_Transform>::value) == false, "BRepBuilderAPI_Transform: trivial for calls");
+static_assert(sizeof(BRepCheck_Analyzer) == 88 && alignof(BRepCheck_Analyzer) == 8, "BRepCheck_Analyzer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepCheck_Analyzer>::value && std::is_trivially_destructible<BRepCheck_Analyzer>::value) == false, "BRepCheck_Analyzer: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_LocalOperation) == 80 && alignof(BRepFilletAPI_LocalOperation) == 8, "BRepFilletAPI_LocalOperation: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepFilletAPI_LocalOperation>::value, "BRepFilletAPI_LocalOperation: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_LocalOperation>::value && std::is_trivially_destructible<BRepFilletAPI_LocalOperation>::value) == false, "BRepFilletAPI_LocalOperation: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_MakeFillet) == 960 && alignof(BRepFilletAPI_MakeFillet) == 8, "BRepFilletAPI_MakeFillet: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepFilletAPI_LocalOperation, BRepFilletAPI_MakeFillet>::value, "BRepFilletAPI_MakeFillet: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_MakeFillet>::value && std::is_trivially_destructible<BRepFilletAPI_MakeFillet>::value) == false, "BRepFilletAPI_MakeFillet: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_MakeChamfer) == 960 && alignof(BRepFilletAPI_MakeChamfer) == 8, "BRepFilletAPI_MakeChamfer: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepFilletAPI_LocalOperation, BRepFilletAPI_MakeChamfer>::value, "BRepFilletAPI_MakeChamfer: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_MakeChamfer>::value && std::is_trivially_destructible<BRepFilletAPI_MakeChamfer>::value) == false, "BRepFilletAPI_MakeChamfer: trivial for calls");
+static_assert(sizeof(BRepOffsetAPI_MakeOffsetShape) == 2240 && alignof(BRepOffsetAPI_MakeOffsetShape) == 8, "BRepOffsetAPI_MakeOffsetShape: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepOffsetAPI_MakeOffsetShape>::value, "BRepOffsetAPI_MakeOffsetShape: base");
+static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakeOffsetShape>::value && std::is_trivially_destructible<BRepOffsetAPI_MakeOffsetShape>::value) == false, "BRepOffsetAPI_MakeOffsetShape: trivial for calls");
+static_assert(sizeof(BRepOffsetAPI_MakeThickSolid) == 2240 && alignof(BRepOffsetAPI_MakeThickSolid) == 8, "BRepOffsetAPI_MakeThickSolid: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepOffsetAPI_MakeOffsetShape, BRepOffsetAPI_MakeThickSolid>::value, "BRepOffsetAPI_MakeThickSolid: base");
+static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakeThickSolid>::value && std::is_trivially_destructible<BRepOffsetAPI_MakeThickSolid>::value) == false, "BRepOffsetAPI_MakeThickSolid: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_Sewing) == 968 && alignof(BRepBuilderAPI_Sewing) == 8, "BRepBuilderAPI_Sewing: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepBuilderAPI_Sewing>::value, "BRepBuilderAPI_Sewing: base");
+static_assert(std::is_base_of<Standard_Transient, BRepBuilderAPI_Sewing>::value, "BRepBuilderAPI_Sewing: transient");
+static_assert(sizeof(BRepExtrema_DistShapeShape) == 792 && alignof(BRepExtrema_DistShapeShape) == 8, "BRepExtrema_DistShapeShape: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepExtrema_DistShapeShape>::value && std::is_trivially_destructible<BRepExtrema_DistShapeShape>::value) == false, "BRepExtrema_DistShapeShape: trivial for calls");
+static_assert(sizeof(BRepClass3d_SClassifier) == 32 && alignof(BRepClass3d_SClassifier) == 8, "BRepClass3d_SClassifier: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepClass3d_SClassifier>::value && std::is_trivially_destructible<BRepClass3d_SClassifier>::value) == false, "BRepClass3d_SClassifier: trivial for calls");
+static_assert(sizeof(BRepClass3d_SolidClassifier) == 2600 && alignof(BRepClass3d_SolidClassifier) == 8, "BRepClass3d_SolidClassifier: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepClass3d_SClassifier, BRepClass3d_SolidClassifier>::value, "BRepClass3d_SolidClassifier: base");
+static_assert((std::is_trivially_copy_constructible<BRepClass3d_SolidClassifier>::value && std::is_trivially_destructible<BRepClass3d_SolidClassifier>::value) == false, "BRepClass3d_SolidClassifier: trivial for calls");
+static_assert(sizeof(BRepGProp_Face) == 704 && alignof(BRepGProp_Face) == 8, "BRepGProp_Face: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepGProp_Face>::value && std::is_trivially_destructible<BRepGProp_Face>::value) == false, "BRepGProp_Face: trivial for calls");
+static_assert(sizeof(Adaptor3d_Curve) == 16 && alignof(Adaptor3d_Curve) == 8, "Adaptor3d_Curve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Adaptor3d_Curve>::value, "Adaptor3d_Curve: base");
+static_assert((std::is_trivially_copy_constructible<Adaptor3d_Curve>::value && std::is_trivially_destructible<Adaptor3d_Curve>::value) == false, "Adaptor3d_Curve: trivial for calls");
+static_assert(sizeof(GeomAdaptor_TransformedCurve) == 304 && alignof(GeomAdaptor_TransformedCurve) == 8, "GeomAdaptor_TransformedCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Adaptor3d_Curve, GeomAdaptor_TransformedCurve>::value, "GeomAdaptor_TransformedCurve: base");
+static_assert((std::is_trivially_copy_constructible<GeomAdaptor_TransformedCurve>::value && std::is_trivially_destructible<GeomAdaptor_TransformedCurve>::value) == false, "GeomAdaptor_TransformedCurve: trivial for calls");
+static_assert(sizeof(BRepAdaptor_Curve) == 328 && alignof(BRepAdaptor_Curve) == 8, "BRepAdaptor_Curve: size; run zig build occt-bind");
+static_assert(std::is_base_of<GeomAdaptor_TransformedCurve, BRepAdaptor_Curve>::value, "BRepAdaptor_Curve: base");
+static_assert((std::is_trivially_copy_constructible<BRepAdaptor_Curve>::value && std::is_trivially_destructible<BRepAdaptor_Curve>::value) == false, "BRepAdaptor_Curve: trivial for calls");
+static_assert(sizeof(Adaptor3d_Surface) == 16 && alignof(Adaptor3d_Surface) == 8, "Adaptor3d_Surface: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Adaptor3d_Surface>::value, "Adaptor3d_Surface: base");
+static_assert((std::is_trivially_copy_constructible<Adaptor3d_Surface>::value && std::is_trivially_destructible<Adaptor3d_Surface>::value) == false, "Adaptor3d_Surface: trivial for calls");
+static_assert(sizeof(GeomAdaptor_TransformedSurface) == 536 && alignof(GeomAdaptor_TransformedSurface) == 8, "GeomAdaptor_TransformedSurface: size; run zig build occt-bind");
+static_assert(std::is_base_of<Adaptor3d_Surface, GeomAdaptor_TransformedSurface>::value, "GeomAdaptor_TransformedSurface: base");
+static_assert((std::is_trivially_copy_constructible<GeomAdaptor_TransformedSurface>::value && std::is_trivially_destructible<GeomAdaptor_TransformedSurface>::value) == false, "GeomAdaptor_TransformedSurface: trivial for calls");
+static_assert(sizeof(BRepAdaptor_Surface) == 560 && alignof(BRepAdaptor_Surface) == 8, "BRepAdaptor_Surface: size; run zig build occt-bind");
+static_assert(std::is_base_of<GeomAdaptor_TransformedSurface, BRepAdaptor_Surface>::value, "BRepAdaptor_Surface: base");
+static_assert((std::is_trivially_copy_constructible<BRepAdaptor_Surface>::value && std::is_trivially_destructible<BRepAdaptor_Surface>::value) == false, "BRepAdaptor_Surface: trivial for calls");
+static_assert(sizeof(GeomLProp_SLPropsBase<BRepAdaptor_Surface>) == 864 && alignof(GeomLProp_SLPropsBase<BRepAdaptor_Surface>) == 8, "GeomLProp_SLPropsBase<BRepAdaptor_Surface>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomLProp_SLPropsBase<BRepAdaptor_Surface>>::value && std::is_trivially_destructible<GeomLProp_SLPropsBase<BRepAdaptor_Surface>>::value) == false, "GeomLProp_SLPropsBase<BRepAdaptor_Surface>: trivial for calls");
+static_assert(sizeof(GCPnts_QuasiUniformDeflection) == 136 && alignof(GCPnts_QuasiUniformDeflection) == 8, "GCPnts_QuasiUniformDeflection: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GCPnts_QuasiUniformDeflection>::value && std::is_trivially_destructible<GCPnts_QuasiUniformDeflection>::value) == false, "GCPnts_QuasiUniformDeflection: trivial for calls");
+static_assert(sizeof(BRepTools) == 1 && alignof(BRepTools) == 1, "BRepTools: size; run zig build occt-bind");
+static_assert(sizeof(BRepTools_WireExplorer) == 208 && alignof(BRepTools_WireExplorer) == 8, "BRepTools_WireExplorer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepTools_WireExplorer>::value && std::is_trivially_destructible<BRepTools_WireExplorer>::value) == false, "BRepTools_WireExplorer: trivial for calls");
+static_assert(sizeof(BRep_Tool) == 1 && alignof(BRep_Tool) == 1, "BRep_Tool: size; run zig build occt-bind");
+static_assert(sizeof(BRepBndLib) == 1 && alignof(BRepBndLib) == 1, "BRepBndLib: size; run zig build occt-bind");
+static_assert(sizeof(Poly_Triangulation) == 320 && alignof(Poly_Triangulation) == 8, "Poly_Triangulation: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Poly_Triangulation>::value, "Poly_Triangulation: base");
+static_assert(std::is_base_of<Standard_Transient, Poly_Triangulation>::value, "Poly_Triangulation: transient");
+static_assert(sizeof(Poly_PolygonOnTriangulation) == 72 && alignof(Poly_PolygonOnTriangulation) == 8, "Poly_PolygonOnTriangulation: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Poly_PolygonOnTriangulation>::value, "Poly_PolygonOnTriangulation: base");
+static_assert(std::is_base_of<Standard_Transient, Poly_PolygonOnTriangulation>::value, "Poly_PolygonOnTriangulation: transient");
+static_assert(sizeof(BRepMesh_DiscretRoot) == 48 && alignof(BRepMesh_DiscretRoot) == 8, "BRepMesh_DiscretRoot: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepMesh_DiscretRoot>::value, "BRepMesh_DiscretRoot: base");
+static_assert((std::is_trivially_copy_constructible<BRepMesh_DiscretRoot>::value && std::is_trivially_destructible<BRepMesh_DiscretRoot>::value) == false, "BRepMesh_DiscretRoot: trivial for calls");
+static_assert(sizeof(BRepMesh_IncrementalMesh) == 120 && alignof(BRepMesh_IncrementalMesh) == 8, "BRepMesh_IncrementalMesh: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepMesh_DiscretRoot, BRepMesh_IncrementalMesh>::value, "BRepMesh_IncrementalMesh: base");
+static_assert((std::is_trivially_copy_constructible<BRepMesh_IncrementalMesh>::value && std::is_trivially_destructible<BRepMesh_IncrementalMesh>::value) == false, "BRepMesh_IncrementalMesh: trivial for calls");
+static_assert(sizeof(BRepLib) == 1 && alignof(BRepLib) == 1, "BRepLib: size; run zig build occt-bind");
+static_assert(sizeof(Message_Printer) == 16 && alignof(Message_Printer) == 8, "Message_Printer: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Message_Printer>::value, "Message_Printer: base");
+static_assert(std::is_base_of<Standard_Transient, Message_Printer>::value, "Message_Printer: transient");
+static_assert(sizeof(Message_Messenger) == 72 && alignof(Message_Messenger) == 8, "Message_Messenger: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Message_Messenger>::value, "Message_Messenger: base");
+static_assert(std::is_base_of<Standard_Transient, Message_Messenger>::value, "Message_Messenger: transient");
+static_assert(sizeof(Standard_Type) == 48 && alignof(Standard_Type) == 8, "Standard_Type: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Standard_Type>::value, "Standard_Type: base");
+static_assert(std::is_base_of<Standard_Transient, Standard_Type>::value, "Standard_Type: transient");
+static_assert(sizeof(Message_PrinterOStream) == 32 && alignof(Message_PrinterOStream) == 8, "Message_PrinterOStream: size; run zig build occt-bind");
+static_assert(std::is_base_of<Message_Printer, Message_PrinterOStream>::value, "Message_PrinterOStream: base");
+static_assert(sizeof(Message) == 1 && alignof(Message) == 1, "Message: size; run zig build occt-bind");
+static_assert(sizeof(Interface_Static) == 648 && alignof(Interface_Static) == 8, "Interface_Static: size; run zig build occt-bind");
+static_assert(sizeof(XSControl_Reader) == 136 && alignof(XSControl_Reader) == 8, "XSControl_Reader: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<XSControl_Reader>::value && std::is_trivially_destructible<XSControl_Reader>::value) == false, "XSControl_Reader: trivial for calls");
+static_assert(sizeof(STEPControl_Reader) == 136 && alignof(STEPControl_Reader) == 8, "STEPControl_Reader: size; run zig build occt-bind");
+static_assert(std::is_base_of<XSControl_Reader, STEPControl_Reader>::value, "STEPControl_Reader: base");
+static_assert((std::is_trivially_copy_constructible<STEPControl_Reader>::value && std::is_trivially_destructible<STEPControl_Reader>::value) == false, "STEPControl_Reader: trivial for calls");
+static_assert(sizeof(TDF_Label) == 8 && alignof(TDF_Label) == 8, "TDF_Label: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TDF_Label>::value && std::is_trivially_destructible<TDF_Label>::value) == true, "TDF_Label: trivial for calls");
+static_assert(sizeof(NCollection_BaseSequence) == 56 && alignof(NCollection_BaseSequence) == 8, "NCollection_BaseSequence: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseSequence>::value && std::is_trivially_destructible<NCollection_BaseSequence>::value) == false, "NCollection_BaseSequence: trivial for calls");
+static_assert(sizeof(NCollection_Sequence<TDF_Label>) == 56 && alignof(NCollection_Sequence<TDF_Label>) == 8, "NCollection_Sequence<TDF_Label>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseSequence, NCollection_Sequence<TDF_Label>>::value, "NCollection_Sequence<TDF_Label>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_Sequence<TDF_Label>>::value && std::is_trivially_destructible<NCollection_Sequence<TDF_Label>>::value) == false, "NCollection_Sequence<TDF_Label>: trivial for calls");
+static_assert(sizeof(CDM_Document) == 304 && alignof(CDM_Document) == 8, "CDM_Document: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, CDM_Document>::value, "CDM_Document: base");
+static_assert(std::is_base_of<Standard_Transient, CDM_Document>::value, "CDM_Document: transient");
+static_assert(sizeof(TDocStd_Document) == 520 && alignof(TDocStd_Document) == 8, "TDocStd_Document: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDM_Document, TDocStd_Document>::value, "TDocStd_Document: base");
+static_assert(std::is_base_of<Standard_Transient, TDocStd_Document>::value, "TDocStd_Document: transient");
+static_assert(sizeof(CDM_Application) == 80 && alignof(CDM_Application) == 8, "CDM_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, CDM_Application>::value, "CDM_Application: base");
+static_assert(std::is_base_of<Standard_Transient, CDM_Application>::value, "CDM_Application: transient");
+static_assert(sizeof(CDF_Application) == 232 && alignof(CDF_Application) == 8, "CDF_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDM_Application, CDF_Application>::value, "CDF_Application: base");
+static_assert(std::is_base_of<Standard_Transient, CDF_Application>::value, "CDF_Application: transient");
+static_assert(sizeof(TDocStd_Application) == 248 && alignof(TDocStd_Application) == 8, "TDocStd_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDF_Application, TDocStd_Application>::value, "TDocStd_Application: base");
+static_assert(std::is_base_of<Standard_Transient, TDocStd_Application>::value, "TDocStd_Application: transient");
+static_assert(sizeof(XCAFApp_Application) == 248 && alignof(XCAFApp_Application) == 8, "XCAFApp_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDocStd_Application, XCAFApp_Application>::value, "XCAFApp_Application: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFApp_Application>::value, "XCAFApp_Application: transient");
+static_assert(sizeof(TDF_Attribute) == 56 && alignof(TDF_Attribute) == 8, "TDF_Attribute: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, TDF_Attribute>::value, "TDF_Attribute: base");
+static_assert(std::is_base_of<Standard_Transient, TDF_Attribute>::value, "TDF_Attribute: transient");
+static_assert(sizeof(TDataStd_GenericEmpty) == 56 && alignof(TDataStd_GenericEmpty) == 8, "TDataStd_GenericEmpty: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDF_Attribute, TDataStd_GenericEmpty>::value, "TDataStd_GenericEmpty: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_GenericEmpty>::value, "TDataStd_GenericEmpty: transient");
+static_assert(sizeof(XCAFDoc_DocumentTool) == 56 && alignof(XCAFDoc_DocumentTool) == 8, "XCAFDoc_DocumentTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_DocumentTool>::value, "XCAFDoc_DocumentTool: base");
+static_assert(sizeof(XCAFDoc_ShapeTool) == 232 && alignof(XCAFDoc_ShapeTool) == 8, "XCAFDoc_ShapeTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_ShapeTool>::value, "XCAFDoc_ShapeTool: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFDoc_ShapeTool>::value, "XCAFDoc_ShapeTool: transient");
+static_assert(sizeof(Quantity_Color) == 12 && alignof(Quantity_Color) == 4, "Quantity_Color: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<Quantity_Color>::value && std::is_trivially_destructible<Quantity_Color>::value) == true, "Quantity_Color: trivial for calls");
+static_assert(sizeof(XCAFDoc_ColorTool) == 64 && alignof(XCAFDoc_ColorTool) == 8, "XCAFDoc_ColorTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_ColorTool>::value, "XCAFDoc_ColorTool: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFDoc_ColorTool>::value, "XCAFDoc_ColorTool: transient");
+static_assert(sizeof(TDataStd_GenericExtString) == 88 && alignof(TDataStd_GenericExtString) == 8, "TDataStd_GenericExtString: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDF_Attribute, TDataStd_GenericExtString>::value, "TDataStd_GenericExtString: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_GenericExtString>::value, "TDataStd_GenericExtString: transient");
+static_assert(sizeof(TDataStd_Name) == 88 && alignof(TDataStd_Name) == 8, "TDataStd_Name: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericExtString, TDataStd_Name>::value, "TDataStd_Name: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_Name>::value, "TDataStd_Name: transient");
+static_assert(sizeof(STEPCAFControl_Writer) == 456 && alignof(STEPCAFControl_Writer) == 8, "STEPCAFControl_Writer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<STEPCAFControl_Writer>::value && std::is_trivially_destructible<STEPCAFControl_Writer>::value) == false, "STEPCAFControl_Writer: trivial for calls");
+static_assert(sizeof(RWMesh_CoordinateSystemConverter) == 520 && alignof(RWMesh_CoordinateSystemConverter) == 8, "RWMesh_CoordinateSystemConverter: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<RWMesh_CoordinateSystemConverter>::value && std::is_trivially_destructible<RWMesh_CoordinateSystemConverter>::value) == true, "RWMesh_CoordinateSystemConverter: trivial for calls");
+static_assert(sizeof(RWGltf_CafWriter) == 936 && alignof(RWGltf_CafWriter) == 8, "RWGltf_CafWriter: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, RWGltf_CafWriter>::value, "RWGltf_CafWriter: base");
+static_assert(std::is_base_of<Standard_Transient, RWGltf_CafWriter>::value, "RWGltf_CafWriter: transient");
+static_assert(sizeof(RWObj_CafWriter) == 592 && alignof(RWObj_CafWriter) == 8, "RWObj_CafWriter: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, RWObj_CafWriter>::value, "RWObj_CafWriter: base");
+static_assert(std::is_base_of<Standard_Transient, RWObj_CafWriter>::value, "RWObj_CafWriter: transient");
 static_assert(sizeof(GProp_GProps) == 128 && alignof(GProp_GProps) == 8, "GProp_GProps: size; run zig build occt-bind");
 static_assert((std::is_trivially_copy_constructible<GProp_GProps>::value && std::is_trivially_destructible<GProp_GProps>::value) == true, "GProp_GProps: trivial for calls");
 static_assert(sizeof(BRepGProp) == 1 && alignof(BRepGProp) == 1, "BRepGProp: size; run zig build occt-bind");
 static_assert(offsetof(Standard_Transient, myRefCount_) == 8, "Standard_Transient: reference count");
 static_assert(sizeof(opencascade::handle<Standard_Transient>) == sizeof(void *), "Handle: one pointer");
+#elif defined(_WIN32)
+static_assert(sizeof(TopAbs_ShapeEnum) == sizeof(int), "TopAbs_ShapeEnum: size");
+static_assert((long long)TopAbs_COMPOUND == 0, "TopAbs_COMPOUND: value");
+static_assert((long long)TopAbs_COMPSOLID == 1, "TopAbs_COMPSOLID: value");
+static_assert((long long)TopAbs_SOLID == 2, "TopAbs_SOLID: value");
+static_assert((long long)TopAbs_SHELL == 3, "TopAbs_SHELL: value");
+static_assert((long long)TopAbs_FACE == 4, "TopAbs_FACE: value");
+static_assert((long long)TopAbs_WIRE == 5, "TopAbs_WIRE: value");
+static_assert((long long)TopAbs_EDGE == 6, "TopAbs_EDGE: value");
+static_assert((long long)TopAbs_VERTEX == 7, "TopAbs_VERTEX: value");
+static_assert((long long)TopAbs_SHAPE == 8, "TopAbs_SHAPE: value");
+static_assert(sizeof(TopAbs_Orientation) == sizeof(int), "TopAbs_Orientation: size");
+static_assert((long long)TopAbs_FORWARD == 0, "TopAbs_FORWARD: value");
+static_assert((long long)TopAbs_REVERSED == 1, "TopAbs_REVERSED: value");
+static_assert((long long)TopAbs_INTERNAL == 2, "TopAbs_INTERNAL: value");
+static_assert((long long)TopAbs_EXTERNAL == 3, "TopAbs_EXTERNAL: value");
+static_assert(sizeof(TopAbs_State) == sizeof(int), "TopAbs_State: size");
+static_assert((long long)TopAbs_IN == 0, "TopAbs_IN: value");
+static_assert((long long)TopAbs_OUT == 1, "TopAbs_OUT: value");
+static_assert((long long)TopAbs_ON == 2, "TopAbs_ON: value");
+static_assert((long long)TopAbs_UNKNOWN == 3, "TopAbs_UNKNOWN: value");
+static_assert(sizeof(GeomAbs_SurfaceType) == sizeof(int), "GeomAbs_SurfaceType: size");
+static_assert((long long)GeomAbs_Plane == 0, "GeomAbs_Plane: value");
+static_assert((long long)GeomAbs_Cylinder == 1, "GeomAbs_Cylinder: value");
+static_assert((long long)GeomAbs_Cone == 2, "GeomAbs_Cone: value");
+static_assert((long long)GeomAbs_Sphere == 3, "GeomAbs_Sphere: value");
+static_assert((long long)GeomAbs_Torus == 4, "GeomAbs_Torus: value");
+static_assert((long long)GeomAbs_BezierSurface == 5, "GeomAbs_BezierSurface: value");
+static_assert((long long)GeomAbs_BSplineSurface == 6, "GeomAbs_BSplineSurface: value");
+static_assert((long long)GeomAbs_SurfaceOfRevolution == 7, "GeomAbs_SurfaceOfRevolution: value");
+static_assert((long long)GeomAbs_SurfaceOfExtrusion == 8, "GeomAbs_SurfaceOfExtrusion: value");
+static_assert((long long)GeomAbs_OffsetSurface == 9, "GeomAbs_OffsetSurface: value");
+static_assert((long long)GeomAbs_OtherSurface == 10, "GeomAbs_OtherSurface: value");
+static_assert(sizeof(GeomAbs_CurveType) == sizeof(int), "GeomAbs_CurveType: size");
+static_assert((long long)GeomAbs_Line == 0, "GeomAbs_Line: value");
+static_assert((long long)GeomAbs_Circle == 1, "GeomAbs_Circle: value");
+static_assert((long long)GeomAbs_Ellipse == 2, "GeomAbs_Ellipse: value");
+static_assert((long long)GeomAbs_Hyperbola == 3, "GeomAbs_Hyperbola: value");
+static_assert((long long)GeomAbs_Parabola == 4, "GeomAbs_Parabola: value");
+static_assert((long long)GeomAbs_BezierCurve == 5, "GeomAbs_BezierCurve: value");
+static_assert((long long)GeomAbs_BSplineCurve == 6, "GeomAbs_BSplineCurve: value");
+static_assert((long long)GeomAbs_OffsetCurve == 7, "GeomAbs_OffsetCurve: value");
+static_assert((long long)GeomAbs_OtherCurve == 8, "GeomAbs_OtherCurve: value");
+static_assert(sizeof(GeomAbs_Shape) == sizeof(int), "GeomAbs_Shape: size");
+static_assert((long long)GeomAbs_C0 == 0, "GeomAbs_C0: value");
+static_assert((long long)GeomAbs_G1 == 1, "GeomAbs_G1: value");
+static_assert((long long)GeomAbs_C1 == 2, "GeomAbs_C1: value");
+static_assert((long long)GeomAbs_G2 == 3, "GeomAbs_G2: value");
+static_assert((long long)GeomAbs_C2 == 4, "GeomAbs_C2: value");
+static_assert((long long)GeomAbs_C3 == 5, "GeomAbs_C3: value");
+static_assert((long long)GeomAbs_CN == 6, "GeomAbs_CN: value");
+static_assert(sizeof(gp_TrsfForm) == sizeof(int), "gp_TrsfForm: size");
+static_assert((long long)gp_Identity == 0, "gp_Identity: value");
+static_assert((long long)gp_Rotation == 1, "gp_Rotation: value");
+static_assert((long long)gp_Translation == 2, "gp_Translation: value");
+static_assert((long long)gp_PntMirror == 3, "gp_PntMirror: value");
+static_assert((long long)gp_Ax1Mirror == 4, "gp_Ax1Mirror: value");
+static_assert((long long)gp_Ax2Mirror == 5, "gp_Ax2Mirror: value");
+static_assert((long long)gp_Scale == 6, "gp_Scale: value");
+static_assert((long long)gp_CompoundTrsf == 7, "gp_CompoundTrsf: value");
+static_assert((long long)gp_Other == 8, "gp_Other: value");
+static_assert(sizeof(IFSelect_ReturnStatus) == sizeof(int), "IFSelect_ReturnStatus: size");
+static_assert((long long)IFSelect_RetVoid == 0, "IFSelect_RetVoid: value");
+static_assert((long long)IFSelect_RetDone == 1, "IFSelect_RetDone: value");
+static_assert((long long)IFSelect_RetError == 2, "IFSelect_RetError: value");
+static_assert((long long)IFSelect_RetFail == 3, "IFSelect_RetFail: value");
+static_assert((long long)IFSelect_RetStop == 4, "IFSelect_RetStop: value");
+static_assert(sizeof(STEPControl_StepModelType) == sizeof(int), "STEPControl_StepModelType: size");
+static_assert((long long)STEPControl_AsIs == 0, "STEPControl_AsIs: value");
+static_assert((long long)STEPControl_ManifoldSolidBrep == 1, "STEPControl_ManifoldSolidBrep: value");
+static_assert((long long)STEPControl_BrepWithVoids == 2, "STEPControl_BrepWithVoids: value");
+static_assert((long long)STEPControl_FacetedBrep == 3, "STEPControl_FacetedBrep: value");
+static_assert((long long)STEPControl_FacetedBrepAndBrepWithVoids == 4, "STEPControl_FacetedBrepAndBrepWithVoids: value");
+static_assert((long long)STEPControl_ShellBasedSurfaceModel == 5, "STEPControl_ShellBasedSurfaceModel: value");
+static_assert((long long)STEPControl_GeometricCurveSet == 6, "STEPControl_GeometricCurveSet: value");
+static_assert((long long)STEPControl_Hybrid == 7, "STEPControl_Hybrid: value");
+static_assert(sizeof(XCAFDoc_ColorType) == sizeof(int), "XCAFDoc_ColorType: size");
+static_assert((long long)XCAFDoc_ColorGen == 0, "XCAFDoc_ColorGen: value");
+static_assert((long long)XCAFDoc_ColorSurf == 1, "XCAFDoc_ColorSurf: value");
+static_assert((long long)XCAFDoc_ColorCurv == 2, "XCAFDoc_ColorCurv: value");
+static_assert(sizeof(Quantity_TypeOfColor) == sizeof(int), "Quantity_TypeOfColor: size");
+static_assert((long long)Quantity_TOC_RGB == 0, "Quantity_TOC_RGB: value");
+static_assert((long long)Quantity_TOC_sRGB == 1, "Quantity_TOC_sRGB: value");
+static_assert((long long)Quantity_TOC_HLS == 2, "Quantity_TOC_HLS: value");
+static_assert((long long)Quantity_TOC_CIELab == 3, "Quantity_TOC_CIELab: value");
+static_assert((long long)Quantity_TOC_CIELch == 4, "Quantity_TOC_CIELch: value");
+static_assert(sizeof(RWMesh_CoordinateSystem) == sizeof(int), "RWMesh_CoordinateSystem: size");
+static_assert((long long)RWMesh_CoordinateSystem_Undefined == -1, "RWMesh_CoordinateSystem_Undefined: value");
+static_assert((long long)RWMesh_CoordinateSystem_posYfwd_posZup == 0, "RWMesh_CoordinateSystem_posYfwd_posZup: value");
+static_assert((long long)RWMesh_CoordinateSystem_negZfwd_posYup == 1, "RWMesh_CoordinateSystem_negZfwd_posYup: value");
+static_assert((long long)RWMesh_CoordinateSystem_Blender == 0, "RWMesh_CoordinateSystem_Blender: value");
+static_assert((long long)RWMesh_CoordinateSystem_glTF == 1, "RWMesh_CoordinateSystem_glTF: value");
+static_assert((long long)RWMesh_CoordinateSystem_Zup == 0, "RWMesh_CoordinateSystem_Zup: value");
+static_assert((long long)RWMesh_CoordinateSystem_Yup == 1, "RWMesh_CoordinateSystem_Yup: value");
+static_assert(sizeof(RWGltf_WriterTrsfFormat) == sizeof(int), "RWGltf_WriterTrsfFormat: size");
+static_assert((long long)RWGltf_WriterTrsfFormat_Compact == 0, "RWGltf_WriterTrsfFormat_Compact: value");
+static_assert((long long)RWGltf_WriterTrsfFormat_Mat4 == 1, "RWGltf_WriterTrsfFormat_Mat4: value");
+static_assert((long long)RWGltf_WriterTrsfFormat_TRS == 2, "RWGltf_WriterTrsfFormat_TRS: value");
+static_assert(sizeof(ChFi3d_FilletShape) == sizeof(int), "ChFi3d_FilletShape: size");
+static_assert((long long)ChFi3d_Rational == 0, "ChFi3d_Rational: value");
+static_assert((long long)ChFi3d_QuasiAngular == 1, "ChFi3d_QuasiAngular: value");
+static_assert((long long)ChFi3d_Polynomial == 2, "ChFi3d_Polynomial: value");
+static_assert(sizeof(Extrema_ExtFlag) == sizeof(int), "Extrema_ExtFlag: size");
+static_assert((long long)Extrema_ExtFlag_MIN == 0, "Extrema_ExtFlag_MIN: value");
+static_assert((long long)Extrema_ExtFlag_MAX == 1, "Extrema_ExtFlag_MAX: value");
+static_assert((long long)Extrema_ExtFlag_MINMAX == 2, "Extrema_ExtFlag_MINMAX: value");
+static_assert(sizeof(Extrema_ExtAlgo) == sizeof(int), "Extrema_ExtAlgo: size");
+static_assert((long long)Extrema_ExtAlgo_Grad == 0, "Extrema_ExtAlgo_Grad: value");
+static_assert((long long)Extrema_ExtAlgo_Tree == 1, "Extrema_ExtAlgo_Tree: value");
+static_assert(sizeof(Convert_ParameterisationType) == sizeof(int), "Convert_ParameterisationType: size");
+static_assert((long long)Convert_TgtThetaOver2 == 0, "Convert_TgtThetaOver2: value");
+static_assert((long long)Convert_TgtThetaOver2_1 == 1, "Convert_TgtThetaOver2_1: value");
+static_assert((long long)Convert_TgtThetaOver2_2 == 2, "Convert_TgtThetaOver2_2: value");
+static_assert((long long)Convert_TgtThetaOver2_3 == 3, "Convert_TgtThetaOver2_3: value");
+static_assert((long long)Convert_TgtThetaOver2_4 == 4, "Convert_TgtThetaOver2_4: value");
+static_assert((long long)Convert_QuasiAngular == 5, "Convert_QuasiAngular: value");
+static_assert((long long)Convert_RationalC1 == 6, "Convert_RationalC1: value");
+static_assert((long long)Convert_Polynomial == 7, "Convert_Polynomial: value");
+static_assert(sizeof(gp_XYZ) == 24 && alignof(gp_XYZ) == 8, "gp_XYZ: size; run zig build occt-bind");
+static_assert(offsetof(gp_XYZ, x) == 0, "gp_XYZ::x: offset");
+static_assert(offsetof(gp_XYZ, y) == 8, "gp_XYZ::y: offset");
+static_assert(offsetof(gp_XYZ, z) == 16, "gp_XYZ::z: offset");
+static_assert((std::is_trivially_copy_constructible<gp_XYZ>::value && std::is_trivially_destructible<gp_XYZ>::value) == true, "gp_XYZ: trivial for calls");
+static_assert(sizeof(gp_Pnt) == 24 && alignof(gp_Pnt) == 8, "gp_Pnt: size; run zig build occt-bind");
+static_assert(offsetof(gp_Pnt, coord) == 0, "gp_Pnt::coord: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Pnt>::value && std::is_trivially_destructible<gp_Pnt>::value) == true, "gp_Pnt: trivial for calls");
+static_assert(sizeof(gp_Vec) == 24 && alignof(gp_Vec) == 8, "gp_Vec: size; run zig build occt-bind");
+static_assert(offsetof(gp_Vec, coord) == 0, "gp_Vec::coord: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Vec>::value && std::is_trivially_destructible<gp_Vec>::value) == true, "gp_Vec: trivial for calls");
+static_assert(sizeof(gp_Dir) == 24 && alignof(gp_Dir) == 8, "gp_Dir: size; run zig build occt-bind");
+static_assert(offsetof(gp_Dir, coord) == 0, "gp_Dir::coord: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Dir>::value && std::is_trivially_destructible<gp_Dir>::value) == true, "gp_Dir: trivial for calls");
+static_assert(sizeof(gp_Ax1) == 48 && alignof(gp_Ax1) == 8, "gp_Ax1: size; run zig build occt-bind");
+static_assert(offsetof(gp_Ax1, loc) == 0, "gp_Ax1::loc: offset");
+static_assert(offsetof(gp_Ax1, vdir) == 24, "gp_Ax1::vdir: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Ax1>::value && std::is_trivially_destructible<gp_Ax1>::value) == true, "gp_Ax1: trivial for calls");
+static_assert(sizeof(gp_Ax2) == 96 && alignof(gp_Ax2) == 8, "gp_Ax2: size; run zig build occt-bind");
+static_assert(offsetof(gp_Ax2, axis) == 0, "gp_Ax2::axis: offset");
+static_assert(offsetof(gp_Ax2, vydir) == 48, "gp_Ax2::vydir: offset");
+static_assert(offsetof(gp_Ax2, vxdir) == 72, "gp_Ax2::vxdir: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Ax2>::value && std::is_trivially_destructible<gp_Ax2>::value) == true, "gp_Ax2: trivial for calls");
+static_assert(sizeof(gp_Ax3) == 96 && alignof(gp_Ax3) == 8, "gp_Ax3: size; run zig build occt-bind");
+static_assert(offsetof(gp_Ax3, axis) == 0, "gp_Ax3::axis: offset");
+static_assert(offsetof(gp_Ax3, vydir) == 48, "gp_Ax3::vydir: offset");
+static_assert(offsetof(gp_Ax3, vxdir) == 72, "gp_Ax3::vxdir: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Ax3>::value && std::is_trivially_destructible<gp_Ax3>::value) == true, "gp_Ax3: trivial for calls");
+static_assert(sizeof(gp_Mat) == 72 && alignof(gp_Mat) == 8, "gp_Mat: size; run zig build occt-bind");
+static_assert(offsetof(gp_Mat, myMat) == 0, "gp_Mat::myMat: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Mat>::value && std::is_trivially_destructible<gp_Mat>::value) == true, "gp_Mat: trivial for calls");
+static_assert(sizeof(gp_Trsf) == 112 && alignof(gp_Trsf) == 8, "gp_Trsf: size; run zig build occt-bind");
+static_assert(offsetof(gp_Trsf, scale) == 0, "gp_Trsf::scale: offset");
+static_assert(offsetof(gp_Trsf, shape) == 8, "gp_Trsf::shape: offset");
+static_assert(offsetof(gp_Trsf, matrix) == 16, "gp_Trsf::matrix: offset");
+static_assert(offsetof(gp_Trsf, loc) == 88, "gp_Trsf::loc: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Trsf>::value && std::is_trivially_destructible<gp_Trsf>::value) == true, "gp_Trsf: trivial for calls");
+static_assert(sizeof(Poly_Triangle) == 12 && alignof(Poly_Triangle) == 4, "Poly_Triangle: size; run zig build occt-bind");
+static_assert(offsetof(Poly_Triangle, myNodes) == 0, "Poly_Triangle::myNodes: offset");
+static_assert((std::is_trivially_copy_constructible<Poly_Triangle>::value && std::is_trivially_destructible<Poly_Triangle>::value) == true, "Poly_Triangle: trivial for calls");
+static_assert(sizeof(Bnd_Box) == 64 && alignof(Bnd_Box) == 8, "Bnd_Box: size; run zig build occt-bind");
+static_assert(offsetof(Bnd_Box, Xmin) == 0, "Bnd_Box::Xmin: offset");
+static_assert(offsetof(Bnd_Box, Xmax) == 8, "Bnd_Box::Xmax: offset");
+static_assert(offsetof(Bnd_Box, Ymin) == 16, "Bnd_Box::Ymin: offset");
+static_assert(offsetof(Bnd_Box, Ymax) == 24, "Bnd_Box::Ymax: offset");
+static_assert(offsetof(Bnd_Box, Zmin) == 32, "Bnd_Box::Zmin: offset");
+static_assert(offsetof(Bnd_Box, Zmax) == 40, "Bnd_Box::Zmax: offset");
+static_assert(offsetof(Bnd_Box, Gap) == 48, "Bnd_Box::Gap: offset");
+static_assert(offsetof(Bnd_Box, Flags) == 56, "Bnd_Box::Flags: offset");
+static_assert((std::is_trivially_copy_constructible<Bnd_Box>::value && std::is_trivially_destructible<Bnd_Box>::value) == true, "Bnd_Box: trivial for calls");
+static_assert(sizeof(gp_Pln) == 96 && alignof(gp_Pln) == 8, "gp_Pln: size; run zig build occt-bind");
+static_assert(offsetof(gp_Pln, myPosition) == 0, "gp_Pln::myPosition: offset");
+static_assert((std::is_trivially_copy_constructible<gp_Pln>::value && std::is_trivially_destructible<gp_Pln>::value) == true, "gp_Pln: trivial for calls");
+static_assert(sizeof(TopoDS_Shape) == 24 && alignof(TopoDS_Shape) == 8, "TopoDS_Shape: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Shape>::value && std::is_trivially_destructible<TopoDS_Shape>::value) == false, "TopoDS_Shape: trivial for calls");
+static_assert(sizeof(TopoDS_Edge) == 24 && alignof(TopoDS_Edge) == 8, "TopoDS_Edge: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Edge>::value, "TopoDS_Edge: base");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Edge>::value && std::is_trivially_destructible<TopoDS_Edge>::value) == false, "TopoDS_Edge: trivial for calls");
+static_assert(sizeof(TopoDS_Wire) == 24 && alignof(TopoDS_Wire) == 8, "TopoDS_Wire: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Wire>::value, "TopoDS_Wire: base");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Wire>::value && std::is_trivially_destructible<TopoDS_Wire>::value) == false, "TopoDS_Wire: trivial for calls");
+static_assert(sizeof(TopoDS_Face) == 24 && alignof(TopoDS_Face) == 8, "TopoDS_Face: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Face>::value, "TopoDS_Face: base");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Face>::value && std::is_trivially_destructible<TopoDS_Face>::value) == false, "TopoDS_Face: trivial for calls");
+static_assert(sizeof(TopoDS_Compound) == 24 && alignof(TopoDS_Compound) == 8, "TopoDS_Compound: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Shape, TopoDS_Compound>::value, "TopoDS_Compound: base");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Compound>::value && std::is_trivially_destructible<TopoDS_Compound>::value) == false, "TopoDS_Compound: trivial for calls");
+static_assert(sizeof(TopLoc_Location) == 8 && alignof(TopLoc_Location) == 8, "TopLoc_Location: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopLoc_Location>::value && std::is_trivially_destructible<TopLoc_Location>::value) == false, "TopLoc_Location: trivial for calls");
+static_assert(sizeof(TopoDS_Builder) == 1 && alignof(TopoDS_Builder) == 1, "TopoDS_Builder: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopoDS_Builder>::value && std::is_trivially_destructible<TopoDS_Builder>::value) == true, "TopoDS_Builder: trivial for calls");
+static_assert(sizeof(BRep_Builder) == 1 && alignof(BRep_Builder) == 1, "BRep_Builder: size; run zig build occt-bind");
+static_assert(std::is_base_of<TopoDS_Builder, BRep_Builder>::value, "BRep_Builder: base");
+static_assert((std::is_trivially_copy_constructible<BRep_Builder>::value && std::is_trivially_destructible<BRep_Builder>::value) == true, "BRep_Builder: trivial for calls");
+static_assert(sizeof(TopExp_Explorer) == 1184 && alignof(TopExp_Explorer) == 8, "TopExp_Explorer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TopExp_Explorer>::value && std::is_trivially_destructible<TopExp_Explorer>::value) == false, "TopExp_Explorer: trivial for calls");
+static_assert(sizeof(NCollection_BaseList) == 40 && alignof(NCollection_BaseList) == 8, "NCollection_BaseList: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseList>::value && std::is_trivially_destructible<NCollection_BaseList>::value) == false, "NCollection_BaseList: trivial for calls");
+static_assert(sizeof(NCollection_List<TopoDS_Shape>) == 40 && alignof(NCollection_List<TopoDS_Shape>) == 8, "NCollection_List<TopoDS_Shape>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseList, NCollection_List<TopoDS_Shape>>::value, "NCollection_List<TopoDS_Shape>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_List<TopoDS_Shape>>::value && std::is_trivially_destructible<NCollection_List<TopoDS_Shape>>::value) == false, "NCollection_List<TopoDS_Shape>: trivial for calls");
+static_assert(sizeof(NCollection_TListIterator<TopoDS_Shape>) == 16 && alignof(NCollection_TListIterator<TopoDS_Shape>) == 8, "NCollection_TListIterator<TopoDS_Shape>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_TListIterator<TopoDS_Shape>>::value && std::is_trivially_destructible<NCollection_TListIterator<TopoDS_Shape>>::value) == true, "NCollection_TListIterator<TopoDS_Shape>: trivial for calls");
+static_assert(sizeof(NCollection_BaseMap) == 56 && alignof(NCollection_BaseMap) == 8, "NCollection_BaseMap: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseMap>::value && std::is_trivially_destructible<NCollection_BaseMap>::value) == false, "NCollection_BaseMap: trivial for calls");
+static_assert(sizeof(NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>) == 56 && alignof(NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>) == 8, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value && std::is_trivially_destructible<NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>>::value) == false, "NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher>: trivial for calls");
+static_assert(sizeof(NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>) == 56 && alignof(NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>) == 8, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value && std::is_trivially_destructible<NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>>::value) == false, "NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher>: trivial for calls");
+static_assert(sizeof(TopExp) == 1 && alignof(TopExp) == 1, "TopExp: size; run zig build occt-bind");
+static_assert(sizeof(TCollection_AsciiString) == 16 && alignof(TCollection_AsciiString) == 8, "TCollection_AsciiString: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TCollection_AsciiString>::value && std::is_trivially_destructible<TCollection_AsciiString>::value) == false, "TCollection_AsciiString: trivial for calls");
+static_assert(sizeof(TCollection_ExtendedString) == 16 && alignof(TCollection_ExtendedString) == 8, "TCollection_ExtendedString: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TCollection_ExtendedString>::value && std::is_trivially_destructible<TCollection_ExtendedString>::value) == false, "TCollection_ExtendedString: trivial for calls");
+static_assert(sizeof(NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>) == 56 && alignof(NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>) == 8, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseMap, NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value && std::is_trivially_destructible<NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>>::value) == false, "NCollection_IndexedDataMap<TCollection_AsciiString, TCollection_AsciiString>: trivial for calls");
+static_assert(sizeof(Message_ProgressRange) == 32 && alignof(Message_ProgressRange) == 8, "Message_ProgressRange: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<Message_ProgressRange>::value && std::is_trivially_destructible<Message_ProgressRange>::value) == false, "Message_ProgressRange: trivial for calls");
+static_assert(sizeof(Standard_Transient) == 16 && alignof(Standard_Transient) == 8, "Standard_Transient: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Standard_Transient>::value, "Standard_Transient: transient");
+static_assert(sizeof(Geom_Geometry) == 16 && alignof(Geom_Geometry) == 8, "Geom_Geometry: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Geom_Geometry>::value, "Geom_Geometry: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Geometry>::value, "Geom_Geometry: transient");
+static_assert(sizeof(Geom_Curve) == 16 && alignof(Geom_Curve) == 8, "Geom_Curve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Geometry, Geom_Curve>::value, "Geom_Curve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Curve>::value, "Geom_Curve: transient");
+static_assert(sizeof(Geom_Line) == 64 && alignof(Geom_Line) == 8, "Geom_Line: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Curve, Geom_Line>::value, "Geom_Line: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Line>::value, "Geom_Line: transient");
+static_assert(sizeof(Geom_Conic) == 112 && alignof(Geom_Conic) == 8, "Geom_Conic: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Curve, Geom_Conic>::value, "Geom_Conic: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Conic>::value, "Geom_Conic: transient");
+static_assert(sizeof(Geom_BoundedCurve) == 16 && alignof(Geom_BoundedCurve) == 8, "Geom_BoundedCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Curve, Geom_BoundedCurve>::value, "Geom_BoundedCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_BoundedCurve>::value, "Geom_BoundedCurve: transient");
+static_assert(sizeof(Geom_TrimmedCurve) == 40 && alignof(Geom_TrimmedCurve) == 8, "Geom_TrimmedCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_BoundedCurve, Geom_TrimmedCurve>::value, "Geom_TrimmedCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_TrimmedCurve>::value, "Geom_TrimmedCurve: transient");
+static_assert(sizeof(Geom_Circle) == 120 && alignof(Geom_Circle) == 8, "Geom_Circle: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Conic, Geom_Circle>::value, "Geom_Circle: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Circle>::value, "Geom_Circle: transient");
+static_assert(sizeof(Geom_Ellipse) == 128 && alignof(Geom_Ellipse) == 8, "Geom_Ellipse: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_Conic, Geom_Ellipse>::value, "Geom_Ellipse: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_Ellipse>::value, "Geom_Ellipse: transient");
+static_assert(sizeof(Geom_BezierCurve) == 128 && alignof(Geom_BezierCurve) == 8, "Geom_BezierCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_BoundedCurve, Geom_BezierCurve>::value, "Geom_BezierCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_BezierCurve>::value, "Geom_BezierCurve: transient");
+static_assert(sizeof(Geom_BSplineCurve) == 256 && alignof(Geom_BSplineCurve) == 8, "Geom_BSplineCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Geom_BoundedCurve, Geom_BSplineCurve>::value, "Geom_BSplineCurve: base");
+static_assert(std::is_base_of<Standard_Transient, Geom_BSplineCurve>::value, "Geom_BSplineCurve: transient");
+static_assert(sizeof(GeomConvert) == 1 && alignof(GeomConvert) == 1, "GeomConvert: size; run zig build occt-bind");
+static_assert(sizeof(GeomConvert_BSplineCurveToBezierCurve) == 8 && alignof(GeomConvert_BSplineCurveToBezierCurve) == 8, "GeomConvert_BSplineCurveToBezierCurve: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomConvert_BSplineCurveToBezierCurve>::value && std::is_trivially_destructible<GeomConvert_BSplineCurveToBezierCurve>::value) == false, "GeomConvert_BSplineCurveToBezierCurve: trivial for calls");
+static_assert(sizeof(GeomConvert_ApproxCurve) == 24 && alignof(GeomConvert_ApproxCurve) == 8, "GeomConvert_ApproxCurve: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomConvert_ApproxCurve>::value && std::is_trivially_destructible<GeomConvert_ApproxCurve>::value) == false, "GeomConvert_ApproxCurve: trivial for calls");
+static_assert(sizeof(NCollection_Array1<gp_Pnt>) == 40 && alignof(NCollection_Array1<gp_Pnt>) == 8, "NCollection_Array1<gp_Pnt>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_Array1<gp_Pnt>>::value && std::is_trivially_destructible<NCollection_Array1<gp_Pnt>>::value) == false, "NCollection_Array1<gp_Pnt>: trivial for calls");
+static_assert(sizeof(NCollection_Array1<double>) == 40 && alignof(NCollection_Array1<double>) == 8, "NCollection_Array1<double>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_Array1<double>>::value && std::is_trivially_destructible<NCollection_Array1<double>>::value) == false, "NCollection_Array1<double>: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_Command) == 16 && alignof(BRepBuilderAPI_Command) == 8, "BRepBuilderAPI_Command: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_Command>::value && std::is_trivially_destructible<BRepBuilderAPI_Command>::value) == false, "BRepBuilderAPI_Command: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_MakeShape) == 80 && alignof(BRepBuilderAPI_MakeShape) == 8, "BRepBuilderAPI_MakeShape: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_Command, BRepBuilderAPI_MakeShape>::value, "BRepBuilderAPI_MakeShape: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_MakeShape>::value && std::is_trivially_destructible<BRepBuilderAPI_MakeShape>::value) == false, "BRepBuilderAPI_MakeShape: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_MakeEdge) == 296 && alignof(BRepBuilderAPI_MakeEdge) == 8, "BRepBuilderAPI_MakeEdge: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepBuilderAPI_MakeEdge>::value, "BRepBuilderAPI_MakeEdge: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_MakeEdge>::value && std::is_trivially_destructible<BRepBuilderAPI_MakeEdge>::value) == false, "BRepBuilderAPI_MakeEdge: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_MakeWire) == 424 && alignof(BRepBuilderAPI_MakeWire) == 8, "BRepBuilderAPI_MakeWire: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepBuilderAPI_MakeWire>::value, "BRepBuilderAPI_MakeWire: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_MakeWire>::value && std::is_trivially_destructible<BRepBuilderAPI_MakeWire>::value) == false, "BRepBuilderAPI_MakeWire: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_MakeFace) == 248 && alignof(BRepBuilderAPI_MakeFace) == 8, "BRepBuilderAPI_MakeFace: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepBuilderAPI_MakeFace>::value, "BRepBuilderAPI_MakeFace: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_MakeFace>::value && std::is_trivially_destructible<BRepBuilderAPI_MakeFace>::value) == false, "BRepBuilderAPI_MakeFace: trivial for calls");
+static_assert(sizeof(ShapeFix_Root) == 80 && alignof(ShapeFix_Root) == 8, "ShapeFix_Root: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, ShapeFix_Root>::value, "ShapeFix_Root: base");
+static_assert((std::is_trivially_copy_constructible<ShapeFix_Root>::value && std::is_trivially_destructible<ShapeFix_Root>::value) == false, "ShapeFix_Root: trivial for calls");
+static_assert(sizeof(ShapeFix_Face) == 200 && alignof(ShapeFix_Face) == 8, "ShapeFix_Face: size; run zig build occt-bind");
+static_assert(std::is_base_of<ShapeFix_Root, ShapeFix_Face>::value, "ShapeFix_Face: base");
+static_assert((std::is_trivially_copy_constructible<ShapeFix_Face>::value && std::is_trivially_destructible<ShapeFix_Face>::value) == false, "ShapeFix_Face: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakeSweep) == 80 && alignof(BRepPrimAPI_MakeSweep) == 8, "BRepPrimAPI_MakeSweep: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepPrimAPI_MakeSweep>::value, "BRepPrimAPI_MakeSweep: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakeSweep>::value && std::is_trivially_destructible<BRepPrimAPI_MakeSweep>::value) == false, "BRepPrimAPI_MakeSweep: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakePrism) == 448 && alignof(BRepPrimAPI_MakePrism) == 8, "BRepPrimAPI_MakePrism: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepPrimAPI_MakeSweep, BRepPrimAPI_MakePrism>::value, "BRepPrimAPI_MakePrism: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakePrism>::value && std::is_trivially_destructible<BRepPrimAPI_MakePrism>::value) == false, "BRepPrimAPI_MakePrism: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Algo) == 128 && alignof(BRepAlgoAPI_Algo) == 8, "BRepAlgoAPI_Algo: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepAlgoAPI_Algo>::value, "BRepAlgoAPI_Algo: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Algo>::value && std::is_trivially_destructible<BRepAlgoAPI_Algo>::value) == false, "BRepAlgoAPI_Algo: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_BuilderAlgo) == 216 && alignof(BRepAlgoAPI_BuilderAlgo) == 8, "BRepAlgoAPI_BuilderAlgo: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_Algo, BRepAlgoAPI_BuilderAlgo>::value, "BRepAlgoAPI_BuilderAlgo: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_BuilderAlgo>::value && std::is_trivially_destructible<BRepAlgoAPI_BuilderAlgo>::value) == false, "BRepAlgoAPI_BuilderAlgo: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_BooleanOperation) == 264 && alignof(BRepAlgoAPI_BooleanOperation) == 8, "BRepAlgoAPI_BooleanOperation: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BuilderAlgo, BRepAlgoAPI_BooleanOperation>::value, "BRepAlgoAPI_BooleanOperation: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_BooleanOperation>::value && std::is_trivially_destructible<BRepAlgoAPI_BooleanOperation>::value) == false, "BRepAlgoAPI_BooleanOperation: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Cut) == 264 && alignof(BRepAlgoAPI_Cut) == 8, "BRepAlgoAPI_Cut: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Cut>::value, "BRepAlgoAPI_Cut: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Cut>::value && std::is_trivially_destructible<BRepAlgoAPI_Cut>::value) == false, "BRepAlgoAPI_Cut: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Fuse) == 264 && alignof(BRepAlgoAPI_Fuse) == 8, "BRepAlgoAPI_Fuse: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Fuse>::value, "BRepAlgoAPI_Fuse: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Fuse>::value && std::is_trivially_destructible<BRepAlgoAPI_Fuse>::value) == false, "BRepAlgoAPI_Fuse: trivial for calls");
+static_assert(sizeof(BRepAlgoAPI_Common) == 264 && alignof(BRepAlgoAPI_Common) == 8, "BRepAlgoAPI_Common: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepAlgoAPI_BooleanOperation, BRepAlgoAPI_Common>::value, "BRepAlgoAPI_Common: base");
+static_assert((std::is_trivially_copy_constructible<BRepAlgoAPI_Common>::value && std::is_trivially_destructible<BRepAlgoAPI_Common>::value) == false, "BRepAlgoAPI_Common: trivial for calls");
+static_assert(sizeof(BRepTools_History) == 184 && alignof(BRepTools_History) == 8, "BRepTools_History: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepTools_History>::value, "BRepTools_History: base");
+static_assert(std::is_base_of<Standard_Transient, BRepTools_History>::value, "BRepTools_History: transient");
+static_assert(sizeof(ShapeUpgrade_UnifySameDomain) == 328 && alignof(ShapeUpgrade_UnifySameDomain) == 8, "ShapeUpgrade_UnifySameDomain: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, ShapeUpgrade_UnifySameDomain>::value, "ShapeUpgrade_UnifySameDomain: base");
+static_assert((std::is_trivially_copy_constructible<ShapeUpgrade_UnifySameDomain>::value && std::is_trivially_destructible<ShapeUpgrade_UnifySameDomain>::value) == false, "ShapeUpgrade_UnifySameDomain: trivial for calls");
+static_assert(sizeof(BRepOffsetAPI_MakePipeShell) == 88 && alignof(BRepOffsetAPI_MakePipeShell) == 8, "BRepOffsetAPI_MakePipeShell: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepPrimAPI_MakeSweep, BRepOffsetAPI_MakePipeShell>::value, "BRepOffsetAPI_MakePipeShell: base");
+static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakePipeShell>::value && std::is_trivially_destructible<BRepOffsetAPI_MakePipeShell>::value) == false, "BRepOffsetAPI_MakePipeShell: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakeOneAxis) == 80 && alignof(BRepPrimAPI_MakeOneAxis) == 8, "BRepPrimAPI_MakeOneAxis: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepPrimAPI_MakeOneAxis>::value, "BRepPrimAPI_MakeOneAxis: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakeOneAxis>::value && std::is_trivially_destructible<BRepPrimAPI_MakeOneAxis>::value) == false, "BRepPrimAPI_MakeOneAxis: trivial for calls");
+static_assert(sizeof(BRepPrimAPI_MakeRevol) == 528 && alignof(BRepPrimAPI_MakeRevol) == 8, "BRepPrimAPI_MakeRevol: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepPrimAPI_MakeSweep, BRepPrimAPI_MakeRevol>::value, "BRepPrimAPI_MakeRevol: base");
+static_assert((std::is_trivially_copy_constructible<BRepPrimAPI_MakeRevol>::value && std::is_trivially_destructible<BRepPrimAPI_MakeRevol>::value) == false, "BRepPrimAPI_MakeRevol: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_ModifyShape) == 432 && alignof(BRepBuilderAPI_ModifyShape) == 8, "BRepBuilderAPI_ModifyShape: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepBuilderAPI_ModifyShape>::value, "BRepBuilderAPI_ModifyShape: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_ModifyShape>::value && std::is_trivially_destructible<BRepBuilderAPI_ModifyShape>::value) == false, "BRepBuilderAPI_ModifyShape: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_Transform) == 560 && alignof(BRepBuilderAPI_Transform) == 8, "BRepBuilderAPI_Transform: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_ModifyShape, BRepBuilderAPI_Transform>::value, "BRepBuilderAPI_Transform: base");
+static_assert((std::is_trivially_copy_constructible<BRepBuilderAPI_Transform>::value && std::is_trivially_destructible<BRepBuilderAPI_Transform>::value) == false, "BRepBuilderAPI_Transform: trivial for calls");
+static_assert(sizeof(BRepCheck_Analyzer) == 88 && alignof(BRepCheck_Analyzer) == 8, "BRepCheck_Analyzer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepCheck_Analyzer>::value && std::is_trivially_destructible<BRepCheck_Analyzer>::value) == false, "BRepCheck_Analyzer: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_LocalOperation) == 80 && alignof(BRepFilletAPI_LocalOperation) == 8, "BRepFilletAPI_LocalOperation: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepFilletAPI_LocalOperation>::value, "BRepFilletAPI_LocalOperation: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_LocalOperation>::value && std::is_trivially_destructible<BRepFilletAPI_LocalOperation>::value) == false, "BRepFilletAPI_LocalOperation: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_MakeFillet) == 960 && alignof(BRepFilletAPI_MakeFillet) == 8, "BRepFilletAPI_MakeFillet: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepFilletAPI_LocalOperation, BRepFilletAPI_MakeFillet>::value, "BRepFilletAPI_MakeFillet: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_MakeFillet>::value && std::is_trivially_destructible<BRepFilletAPI_MakeFillet>::value) == false, "BRepFilletAPI_MakeFillet: trivial for calls");
+static_assert(sizeof(BRepFilletAPI_MakeChamfer) == 960 && alignof(BRepFilletAPI_MakeChamfer) == 8, "BRepFilletAPI_MakeChamfer: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepFilletAPI_LocalOperation, BRepFilletAPI_MakeChamfer>::value, "BRepFilletAPI_MakeChamfer: base");
+static_assert((std::is_trivially_copy_constructible<BRepFilletAPI_MakeChamfer>::value && std::is_trivially_destructible<BRepFilletAPI_MakeChamfer>::value) == false, "BRepFilletAPI_MakeChamfer: trivial for calls");
+static_assert(sizeof(BRepOffsetAPI_MakeOffsetShape) == 2240 && alignof(BRepOffsetAPI_MakeOffsetShape) == 8, "BRepOffsetAPI_MakeOffsetShape: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepBuilderAPI_MakeShape, BRepOffsetAPI_MakeOffsetShape>::value, "BRepOffsetAPI_MakeOffsetShape: base");
+static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakeOffsetShape>::value && std::is_trivially_destructible<BRepOffsetAPI_MakeOffsetShape>::value) == false, "BRepOffsetAPI_MakeOffsetShape: trivial for calls");
+static_assert(sizeof(BRepOffsetAPI_MakeThickSolid) == 2240 && alignof(BRepOffsetAPI_MakeThickSolid) == 8, "BRepOffsetAPI_MakeThickSolid: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepOffsetAPI_MakeOffsetShape, BRepOffsetAPI_MakeThickSolid>::value, "BRepOffsetAPI_MakeThickSolid: base");
+static_assert((std::is_trivially_copy_constructible<BRepOffsetAPI_MakeThickSolid>::value && std::is_trivially_destructible<BRepOffsetAPI_MakeThickSolid>::value) == false, "BRepOffsetAPI_MakeThickSolid: trivial for calls");
+static_assert(sizeof(BRepBuilderAPI_Sewing) == 968 && alignof(BRepBuilderAPI_Sewing) == 8, "BRepBuilderAPI_Sewing: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepBuilderAPI_Sewing>::value, "BRepBuilderAPI_Sewing: base");
+static_assert(std::is_base_of<Standard_Transient, BRepBuilderAPI_Sewing>::value, "BRepBuilderAPI_Sewing: transient");
+static_assert(sizeof(BRepExtrema_DistShapeShape) == 792 && alignof(BRepExtrema_DistShapeShape) == 8, "BRepExtrema_DistShapeShape: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepExtrema_DistShapeShape>::value && std::is_trivially_destructible<BRepExtrema_DistShapeShape>::value) == false, "BRepExtrema_DistShapeShape: trivial for calls");
+static_assert(sizeof(BRepClass3d_SClassifier) == 32 && alignof(BRepClass3d_SClassifier) == 8, "BRepClass3d_SClassifier: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepClass3d_SClassifier>::value && std::is_trivially_destructible<BRepClass3d_SClassifier>::value) == false, "BRepClass3d_SClassifier: trivial for calls");
+static_assert(sizeof(BRepClass3d_SolidClassifier) == 2600 && alignof(BRepClass3d_SolidClassifier) == 8, "BRepClass3d_SolidClassifier: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepClass3d_SClassifier, BRepClass3d_SolidClassifier>::value, "BRepClass3d_SolidClassifier: base");
+static_assert((std::is_trivially_copy_constructible<BRepClass3d_SolidClassifier>::value && std::is_trivially_destructible<BRepClass3d_SolidClassifier>::value) == false, "BRepClass3d_SolidClassifier: trivial for calls");
+static_assert(sizeof(BRepGProp_Face) == 704 && alignof(BRepGProp_Face) == 8, "BRepGProp_Face: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepGProp_Face>::value && std::is_trivially_destructible<BRepGProp_Face>::value) == false, "BRepGProp_Face: trivial for calls");
+static_assert(sizeof(Adaptor3d_Curve) == 16 && alignof(Adaptor3d_Curve) == 8, "Adaptor3d_Curve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Adaptor3d_Curve>::value, "Adaptor3d_Curve: base");
+static_assert((std::is_trivially_copy_constructible<Adaptor3d_Curve>::value && std::is_trivially_destructible<Adaptor3d_Curve>::value) == false, "Adaptor3d_Curve: trivial for calls");
+static_assert(sizeof(GeomAdaptor_TransformedCurve) == 304 && alignof(GeomAdaptor_TransformedCurve) == 8, "GeomAdaptor_TransformedCurve: size; run zig build occt-bind");
+static_assert(std::is_base_of<Adaptor3d_Curve, GeomAdaptor_TransformedCurve>::value, "GeomAdaptor_TransformedCurve: base");
+static_assert((std::is_trivially_copy_constructible<GeomAdaptor_TransformedCurve>::value && std::is_trivially_destructible<GeomAdaptor_TransformedCurve>::value) == false, "GeomAdaptor_TransformedCurve: trivial for calls");
+static_assert(sizeof(BRepAdaptor_Curve) == 328 && alignof(BRepAdaptor_Curve) == 8, "BRepAdaptor_Curve: size; run zig build occt-bind");
+static_assert(std::is_base_of<GeomAdaptor_TransformedCurve, BRepAdaptor_Curve>::value, "BRepAdaptor_Curve: base");
+static_assert((std::is_trivially_copy_constructible<BRepAdaptor_Curve>::value && std::is_trivially_destructible<BRepAdaptor_Curve>::value) == false, "BRepAdaptor_Curve: trivial for calls");
+static_assert(sizeof(Adaptor3d_Surface) == 16 && alignof(Adaptor3d_Surface) == 8, "Adaptor3d_Surface: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Adaptor3d_Surface>::value, "Adaptor3d_Surface: base");
+static_assert((std::is_trivially_copy_constructible<Adaptor3d_Surface>::value && std::is_trivially_destructible<Adaptor3d_Surface>::value) == false, "Adaptor3d_Surface: trivial for calls");
+static_assert(sizeof(GeomAdaptor_TransformedSurface) == 536 && alignof(GeomAdaptor_TransformedSurface) == 8, "GeomAdaptor_TransformedSurface: size; run zig build occt-bind");
+static_assert(std::is_base_of<Adaptor3d_Surface, GeomAdaptor_TransformedSurface>::value, "GeomAdaptor_TransformedSurface: base");
+static_assert((std::is_trivially_copy_constructible<GeomAdaptor_TransformedSurface>::value && std::is_trivially_destructible<GeomAdaptor_TransformedSurface>::value) == false, "GeomAdaptor_TransformedSurface: trivial for calls");
+static_assert(sizeof(BRepAdaptor_Surface) == 560 && alignof(BRepAdaptor_Surface) == 8, "BRepAdaptor_Surface: size; run zig build occt-bind");
+static_assert(std::is_base_of<GeomAdaptor_TransformedSurface, BRepAdaptor_Surface>::value, "BRepAdaptor_Surface: base");
+static_assert((std::is_trivially_copy_constructible<BRepAdaptor_Surface>::value && std::is_trivially_destructible<BRepAdaptor_Surface>::value) == false, "BRepAdaptor_Surface: trivial for calls");
+static_assert(sizeof(GeomLProp_SLPropsBase<BRepAdaptor_Surface>) == 864 && alignof(GeomLProp_SLPropsBase<BRepAdaptor_Surface>) == 8, "GeomLProp_SLPropsBase<BRepAdaptor_Surface>: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GeomLProp_SLPropsBase<BRepAdaptor_Surface>>::value && std::is_trivially_destructible<GeomLProp_SLPropsBase<BRepAdaptor_Surface>>::value) == false, "GeomLProp_SLPropsBase<BRepAdaptor_Surface>: trivial for calls");
+static_assert(sizeof(GCPnts_QuasiUniformDeflection) == 136 && alignof(GCPnts_QuasiUniformDeflection) == 8, "GCPnts_QuasiUniformDeflection: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GCPnts_QuasiUniformDeflection>::value && std::is_trivially_destructible<GCPnts_QuasiUniformDeflection>::value) == false, "GCPnts_QuasiUniformDeflection: trivial for calls");
+static_assert(sizeof(BRepTools) == 1 && alignof(BRepTools) == 1, "BRepTools: size; run zig build occt-bind");
+static_assert(sizeof(BRepTools_WireExplorer) == 208 && alignof(BRepTools_WireExplorer) == 8, "BRepTools_WireExplorer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<BRepTools_WireExplorer>::value && std::is_trivially_destructible<BRepTools_WireExplorer>::value) == false, "BRepTools_WireExplorer: trivial for calls");
+static_assert(sizeof(BRep_Tool) == 1 && alignof(BRep_Tool) == 1, "BRep_Tool: size; run zig build occt-bind");
+static_assert(sizeof(BRepBndLib) == 1 && alignof(BRepBndLib) == 1, "BRepBndLib: size; run zig build occt-bind");
+static_assert(sizeof(Poly_Triangulation) == 208 && alignof(Poly_Triangulation) == 8, "Poly_Triangulation: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Poly_Triangulation>::value, "Poly_Triangulation: base");
+static_assert(std::is_base_of<Standard_Transient, Poly_Triangulation>::value, "Poly_Triangulation: transient");
+static_assert(sizeof(Poly_PolygonOnTriangulation) == 72 && alignof(Poly_PolygonOnTriangulation) == 8, "Poly_PolygonOnTriangulation: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Poly_PolygonOnTriangulation>::value, "Poly_PolygonOnTriangulation: base");
+static_assert(std::is_base_of<Standard_Transient, Poly_PolygonOnTriangulation>::value, "Poly_PolygonOnTriangulation: transient");
+static_assert(sizeof(BRepMesh_DiscretRoot) == 48 && alignof(BRepMesh_DiscretRoot) == 8, "BRepMesh_DiscretRoot: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, BRepMesh_DiscretRoot>::value, "BRepMesh_DiscretRoot: base");
+static_assert((std::is_trivially_copy_constructible<BRepMesh_DiscretRoot>::value && std::is_trivially_destructible<BRepMesh_DiscretRoot>::value) == false, "BRepMesh_DiscretRoot: trivial for calls");
+static_assert(sizeof(BRepMesh_IncrementalMesh) == 120 && alignof(BRepMesh_IncrementalMesh) == 8, "BRepMesh_IncrementalMesh: size; run zig build occt-bind");
+static_assert(std::is_base_of<BRepMesh_DiscretRoot, BRepMesh_IncrementalMesh>::value, "BRepMesh_IncrementalMesh: base");
+static_assert((std::is_trivially_copy_constructible<BRepMesh_IncrementalMesh>::value && std::is_trivially_destructible<BRepMesh_IncrementalMesh>::value) == false, "BRepMesh_IncrementalMesh: trivial for calls");
+static_assert(sizeof(BRepLib) == 1 && alignof(BRepLib) == 1, "BRepLib: size; run zig build occt-bind");
+static_assert(sizeof(Message_Printer) == 16 && alignof(Message_Printer) == 8, "Message_Printer: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Message_Printer>::value, "Message_Printer: base");
+static_assert(std::is_base_of<Standard_Transient, Message_Printer>::value, "Message_Printer: transient");
+static_assert(sizeof(Message_Messenger) == 72 && alignof(Message_Messenger) == 8, "Message_Messenger: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Message_Messenger>::value, "Message_Messenger: base");
+static_assert(std::is_base_of<Standard_Transient, Message_Messenger>::value, "Message_Messenger: transient");
+static_assert(sizeof(Standard_Type) == 48 && alignof(Standard_Type) == 8, "Standard_Type: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, Standard_Type>::value, "Standard_Type: base");
+static_assert(std::is_base_of<Standard_Transient, Standard_Type>::value, "Standard_Type: transient");
+static_assert(sizeof(Message_PrinterOStream) == 32 && alignof(Message_PrinterOStream) == 8, "Message_PrinterOStream: size; run zig build occt-bind");
+static_assert(std::is_base_of<Message_Printer, Message_PrinterOStream>::value, "Message_PrinterOStream: base");
+static_assert(sizeof(Message) == 1 && alignof(Message) == 1, "Message: size; run zig build occt-bind");
+static_assert(sizeof(Interface_Static) == 648 && alignof(Interface_Static) == 8, "Interface_Static: size; run zig build occt-bind");
+static_assert(sizeof(XSControl_Reader) == 136 && alignof(XSControl_Reader) == 8, "XSControl_Reader: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<XSControl_Reader>::value && std::is_trivially_destructible<XSControl_Reader>::value) == false, "XSControl_Reader: trivial for calls");
+static_assert(sizeof(STEPControl_Reader) == 136 && alignof(STEPControl_Reader) == 8, "STEPControl_Reader: size; run zig build occt-bind");
+static_assert(std::is_base_of<XSControl_Reader, STEPControl_Reader>::value, "STEPControl_Reader: base");
+static_assert((std::is_trivially_copy_constructible<STEPControl_Reader>::value && std::is_trivially_destructible<STEPControl_Reader>::value) == false, "STEPControl_Reader: trivial for calls");
+static_assert(sizeof(TDF_Label) == 8 && alignof(TDF_Label) == 8, "TDF_Label: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<TDF_Label>::value && std::is_trivially_destructible<TDF_Label>::value) == true, "TDF_Label: trivial for calls");
+static_assert(sizeof(NCollection_BaseSequence) == 56 && alignof(NCollection_BaseSequence) == 8, "NCollection_BaseSequence: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<NCollection_BaseSequence>::value && std::is_trivially_destructible<NCollection_BaseSequence>::value) == false, "NCollection_BaseSequence: trivial for calls");
+static_assert(sizeof(NCollection_Sequence<TDF_Label>) == 56 && alignof(NCollection_Sequence<TDF_Label>) == 8, "NCollection_Sequence<TDF_Label>: size; run zig build occt-bind");
+static_assert(std::is_base_of<NCollection_BaseSequence, NCollection_Sequence<TDF_Label>>::value, "NCollection_Sequence<TDF_Label>: base");
+static_assert((std::is_trivially_copy_constructible<NCollection_Sequence<TDF_Label>>::value && std::is_trivially_destructible<NCollection_Sequence<TDF_Label>>::value) == false, "NCollection_Sequence<TDF_Label>: trivial for calls");
+static_assert(sizeof(CDM_Document) == 304 && alignof(CDM_Document) == 8, "CDM_Document: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, CDM_Document>::value, "CDM_Document: base");
+static_assert(std::is_base_of<Standard_Transient, CDM_Document>::value, "CDM_Document: transient");
+static_assert(sizeof(TDocStd_Document) == 520 && alignof(TDocStd_Document) == 8, "TDocStd_Document: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDM_Document, TDocStd_Document>::value, "TDocStd_Document: base");
+static_assert(std::is_base_of<Standard_Transient, TDocStd_Document>::value, "TDocStd_Document: transient");
+static_assert(sizeof(CDM_Application) == 80 && alignof(CDM_Application) == 8, "CDM_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, CDM_Application>::value, "CDM_Application: base");
+static_assert(std::is_base_of<Standard_Transient, CDM_Application>::value, "CDM_Application: transient");
+static_assert(sizeof(CDF_Application) == 232 && alignof(CDF_Application) == 8, "CDF_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDM_Application, CDF_Application>::value, "CDF_Application: base");
+static_assert(std::is_base_of<Standard_Transient, CDF_Application>::value, "CDF_Application: transient");
+static_assert(sizeof(TDocStd_Application) == 248 && alignof(TDocStd_Application) == 8, "TDocStd_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<CDF_Application, TDocStd_Application>::value, "TDocStd_Application: base");
+static_assert(std::is_base_of<Standard_Transient, TDocStd_Application>::value, "TDocStd_Application: transient");
+static_assert(sizeof(XCAFApp_Application) == 248 && alignof(XCAFApp_Application) == 8, "XCAFApp_Application: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDocStd_Application, XCAFApp_Application>::value, "XCAFApp_Application: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFApp_Application>::value, "XCAFApp_Application: transient");
+static_assert(sizeof(TDF_Attribute) == 56 && alignof(TDF_Attribute) == 8, "TDF_Attribute: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, TDF_Attribute>::value, "TDF_Attribute: base");
+static_assert(std::is_base_of<Standard_Transient, TDF_Attribute>::value, "TDF_Attribute: transient");
+static_assert(sizeof(TDataStd_GenericEmpty) == 56 && alignof(TDataStd_GenericEmpty) == 8, "TDataStd_GenericEmpty: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDF_Attribute, TDataStd_GenericEmpty>::value, "TDataStd_GenericEmpty: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_GenericEmpty>::value, "TDataStd_GenericEmpty: transient");
+static_assert(sizeof(XCAFDoc_DocumentTool) == 56 && alignof(XCAFDoc_DocumentTool) == 8, "XCAFDoc_DocumentTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_DocumentTool>::value, "XCAFDoc_DocumentTool: base");
+static_assert(sizeof(XCAFDoc_ShapeTool) == 232 && alignof(XCAFDoc_ShapeTool) == 8, "XCAFDoc_ShapeTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_ShapeTool>::value, "XCAFDoc_ShapeTool: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFDoc_ShapeTool>::value, "XCAFDoc_ShapeTool: transient");
+static_assert(sizeof(Quantity_Color) == 12 && alignof(Quantity_Color) == 4, "Quantity_Color: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<Quantity_Color>::value && std::is_trivially_destructible<Quantity_Color>::value) == true, "Quantity_Color: trivial for calls");
+static_assert(sizeof(XCAFDoc_ColorTool) == 64 && alignof(XCAFDoc_ColorTool) == 8, "XCAFDoc_ColorTool: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericEmpty, XCAFDoc_ColorTool>::value, "XCAFDoc_ColorTool: base");
+static_assert(std::is_base_of<Standard_Transient, XCAFDoc_ColorTool>::value, "XCAFDoc_ColorTool: transient");
+static_assert(sizeof(TDataStd_GenericExtString) == 88 && alignof(TDataStd_GenericExtString) == 8, "TDataStd_GenericExtString: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDF_Attribute, TDataStd_GenericExtString>::value, "TDataStd_GenericExtString: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_GenericExtString>::value, "TDataStd_GenericExtString: transient");
+static_assert(sizeof(TDataStd_Name) == 88 && alignof(TDataStd_Name) == 8, "TDataStd_Name: size; run zig build occt-bind");
+static_assert(std::is_base_of<TDataStd_GenericExtString, TDataStd_Name>::value, "TDataStd_Name: base");
+static_assert(std::is_base_of<Standard_Transient, TDataStd_Name>::value, "TDataStd_Name: transient");
+static_assert(sizeof(STEPCAFControl_Writer) == 456 && alignof(STEPCAFControl_Writer) == 8, "STEPCAFControl_Writer: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<STEPCAFControl_Writer>::value && std::is_trivially_destructible<STEPCAFControl_Writer>::value) == false, "STEPCAFControl_Writer: trivial for calls");
+static_assert(sizeof(RWMesh_CoordinateSystemConverter) == 520 && alignof(RWMesh_CoordinateSystemConverter) == 8, "RWMesh_CoordinateSystemConverter: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<RWMesh_CoordinateSystemConverter>::value && std::is_trivially_destructible<RWMesh_CoordinateSystemConverter>::value) == true, "RWMesh_CoordinateSystemConverter: trivial for calls");
+static_assert(sizeof(RWGltf_CafWriter) == 936 && alignof(RWGltf_CafWriter) == 8, "RWGltf_CafWriter: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, RWGltf_CafWriter>::value, "RWGltf_CafWriter: base");
+static_assert(std::is_base_of<Standard_Transient, RWGltf_CafWriter>::value, "RWGltf_CafWriter: transient");
+static_assert(sizeof(RWObj_CafWriter) == 592 && alignof(RWObj_CafWriter) == 8, "RWObj_CafWriter: size; run zig build occt-bind");
+static_assert(std::is_base_of<Standard_Transient, RWObj_CafWriter>::value, "RWObj_CafWriter: base");
+static_assert(std::is_base_of<Standard_Transient, RWObj_CafWriter>::value, "RWObj_CafWriter: transient");
+static_assert(sizeof(GProp_GProps) == 128 && alignof(GProp_GProps) == 8, "GProp_GProps: size; run zig build occt-bind");
+static_assert((std::is_trivially_copy_constructible<GProp_GProps>::value && std::is_trivially_destructible<GProp_GProps>::value) == true, "GProp_GProps: trivial for calls");
+static_assert(sizeof(BRepGProp) == 1 && alignof(BRepGProp) == 1, "BRepGProp: size; run zig build occt-bind");
+static_assert(offsetof(Standard_Transient, myRefCount_) == 8, "Standard_Transient: reference count");
+static_assert(sizeof(opencascade::handle<Standard_Transient>) == sizeof(void *), "Handle: one pointer");
+#endif
 
 // The vtable slot of a virtual member (Itanium: a member pointer to a
 // virtual function holds 1 + its offset in the vtable).
@@ -443,9 +1469,18 @@ template <class M> static long graven_occt_slot(M m) {
 extern "C" int graven_occt_check_slots(void) {
     int bad = 0;
     if (graven_occt_slot(&Standard_Transient::Delete) != 3) bad++;
+    if (graven_occt_slot(static_cast<opencascade::handle<Geom_Geometry> (Geom_Geometry::*)() const>(&Geom_Geometry::Copy)) != 5) bad++;
     if (graven_occt_slot(static_cast<bool (BRepBuilderAPI_Command::*)() const>(&BRepBuilderAPI_Command::IsDone)) != 2) bad++;
     if (graven_occt_slot(static_cast<const TopoDS_Shape & (BRepBuilderAPI_MakeShape::*)()>(&BRepBuilderAPI_MakeShape::Shape)) != 4) bad++;
     if (graven_occt_slot(static_cast<void (BRepBuilderAPI_MakeShape::*)(const Message_ProgressRange &)>(&BRepBuilderAPI_MakeShape::Build)) != 3) bad++;
     if (graven_occt_slot(static_cast<void (BRepOffsetAPI_MakePipeShell::*)(const Message_ProgressRange &)>(&BRepOffsetAPI_MakePipeShell::Build)) != 3) bad++;
+    if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::FirstParameter)) != 5) bad++;
+    if (graven_occt_slot(static_cast<double (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::LastParameter)) != 6) bad++;
+    if (graven_occt_slot(static_cast<GeomAbs_CurveType (Adaptor3d_Curve::*)() const>(&Adaptor3d_Curve::GetType)) != 15) bad++;
+    if (graven_occt_slot(static_cast<GeomAbs_SurfaceType (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::GetType)) != 25) bad++;
+    if (graven_occt_slot(static_cast<gp_Pln (Adaptor3d_Surface::*)() const>(&Adaptor3d_Surface::Plane)) != 26) bad++;
+    if (graven_occt_slot(static_cast<IFSelect_ReturnStatus (XSControl_Reader::*)(const char *const)>(&XSControl_Reader::ReadFile)) != 2) bad++;
+    if (graven_occt_slot(static_cast<bool (RWGltf_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWGltf_CafWriter::Perform)) != 5) bad++;
+    if (graven_occt_slot(static_cast<bool (RWObj_CafWriter::*)(const opencascade::handle<TDocStd_Document> &, const NCollection_IndexedDataMap<TCollection_AsciiString,TCollection_AsciiString> &, const Message_ProgressRange &)>(&RWObj_CafWriter::Perform)) != 5) bad++;
     return bad;
 }
