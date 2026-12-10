@@ -1,0 +1,533 @@
+//! Blocks: geometry built as a program of operations, run as a whole (the
+//! owner, 2026-12-10: the library's interface is Zig, and its builder is
+//! block-oriented). Each call records an operation and returns a lazy
+//! reference to its result, typed by what it makes, so no statement needs a
+//! `try`; `try b.end()` runs what is left and reports the first failure, with
+//! the operation that failed and, when given, the source line that recorded
+//! it. `b.eval(ref)` runs the block up to a reference when a value is needed
+//! before the end (a block of one operation behaves as if interpreted).
+//!
+//!     var b: Block = .init(a, .{ .solids = occt_engine.solids() });
+//!     defer b.deinit();
+//!     const plate = b.face(b.wire(try topo.roundRect(a, 0, 0, 60, 40, 4, 100)), &.{});
+//!     const hole = b.face(b.at(@src()).wire(circle), &.{});
+//!     const body = b.extrude(b.cut(plate, hole), .of(0), .of(3));
+//!     try b.end();                      // error.Failed: b.failure() says where
+//!     const v = b.solids.?.volume(b.get(body));
+//!
+//! The recorded operations are the saved action program for geometry (the
+//! owner, 2026-12-10, "Record actions as the save format"), so an operation
+//! is plain data: a stable `OpId` (never reused, so edits and rewrites keep
+//! references), a kind with a version, its arguments as numbers or
+//! expression references and other operations' IDs, never pointers or
+//! kernel objects. Running it gives each operation an input hash (its kind,
+//! version, resolved arguments and the hashes of what it refers to), the key
+//! for caching results on replay.
+//!
+//! 2D runs on the library's own exact geometry (or another `Backend`); 3D
+//! runs through `Solids`, an engine the caller passes (OCCT's:
+//! `occt/engine.zig`), so a block that only does 2D links no kernel.
+
+const std = @import("std");
+const root = @import("root.zig");
+const builder = @import("builder.zig");
+const exact = @import("exact.zig");
+
+const Allocator = std.mem.Allocator;
+const Wire = root.Wire;
+const Face = root.Face;
+const Backend = root.Backend;
+const Value = builder.Value;
+const Resolver = builder.Resolver;
+const Path = builder.Path;
+
+/// An operation's identity in its block's program: stable across edits,
+/// never reused.
+pub const OpId = enum(u32) { _ };
+
+/// What an operation makes.
+pub const Kind = enum { wire, faces, solid };
+
+/// A lazy reference to the result of an operation that makes `kind`.
+pub fn Ref(comptime kind: Kind) type {
+    return struct {
+        pub const made = kind;
+        id: OpId,
+        /// The block it belongs to (a reference used in another block fails
+        /// there).
+        block: u32,
+    };
+}
+
+/// A solid an engine made, held by the engine (`Solids.release`).
+pub const Solid = struct { ptr: *anyopaque };
+
+/// The 3D engine a block's solid operations run on (OCCT's is
+/// `occt/engine.zig`). Every call may fail with an error of the engine's;
+/// `why` then says more, if it can.
+pub const Solids = struct {
+    ctx: ?*anyopaque = null,
+    /// The kernel and its version, recorded on the block (results are the
+    /// same for the same inputs on the same kernel).
+    kernel: []const u8,
+    /// `faces` swept straight up from z0 to z1 (z1 > z0).
+    extrude: *const fn (ctx: ?*anyopaque, faces: []const Face, z0: f64, z1: f64) anyerror!Solid,
+    /// `x` with `y` cut out of it.
+    cut: *const fn (ctx: ?*anyopaque, x: Solid, y: Solid) anyerror!Solid,
+    /// `profile` (in the plane across the spine's start: u to the right of
+    /// travel, v up) carried along `spine` in z = 0.
+    sweep: *const fn (ctx: ?*anyopaque, profile: []const Face, spine: Wire) anyerror!Solid,
+    volume: *const fn (ctx: ?*anyopaque, s: Solid) anyerror!f64,
+    release: *const fn (ctx: ?*anyopaque, s: Solid) void,
+    why: *const fn (ctx: ?*anyopaque) []const u8,
+
+    pub fn volumeOf(e: Solids, s: Solid) anyerror!f64 {
+        return e.volume(e.ctx, s);
+    }
+};
+
+/// What a block runs with.
+pub const Context = struct {
+    /// Values for the expressions operations refer to.
+    resolver: Resolver = .none,
+    /// 2D booleans: the library's exact geometry unless another is given.
+    backend: Backend = exact.backend,
+    /// 3D: none, so a solid operation fails (`error.NoSolids`).
+    solids: ?Solids = null,
+};
+
+/// One recorded operation: plain data.
+pub const Op = struct {
+    id: OpId,
+    args: Args,
+    /// Where it was recorded, if the caller said (`at(@src())`).
+    src: ?std.builtin.SourceLocation = null,
+
+    pub fn kind(op: Op) OpKind {
+        return op.args;
+    }
+
+    /// What its kind means, by version: a change in meaning bumps it.
+    pub fn version(op: Op) u16 {
+        return switch (op.args) {
+            inline else => |_, k| versions.get(k),
+        };
+    }
+};
+
+pub const OpKind = std.meta.Tag(Args);
+
+const versions: std.EnumArray(OpKind, u16) = .initFill(1);
+
+/// Every operation's arguments: numbers (constants or expression
+/// references), paths as their steps, and other operations' IDs.
+pub const Args = union(enum) {
+    /// A path drawn from its steps (wire).
+    path: Path,
+    /// A fixed wire given whole (wire).
+    wire: Wire,
+    /// A face: a closed outer wire and closed holes inside it (faces).
+    face: struct { outer: OpId, holes: []const OpId },
+    /// 2D booleans of faces (faces).
+    fuse: [2]OpId,
+    cut: [2]OpId,
+    common: [2]OpId,
+    /// Faces swept up from z0 to z1 (solid).
+    extrude: struct { faces: OpId, z0: Value, z1: Value },
+    /// A solid with another cut out of it (solid).
+    cut_solid: [2]OpId,
+    /// A profile carried along a spine (solid).
+    sweep: struct { profile: OpId, spine: OpId },
+
+    fn makes(args: Args) Kind {
+        return switch (args) {
+            .path, .wire => .wire,
+            .face, .fuse, .cut, .common => .faces,
+            .extrude, .cut_solid, .sweep => .solid,
+        };
+    }
+};
+
+/// Where and why a block stopped.
+pub const Failure = struct {
+    /// The operation that failed (null: a reference from another block, or
+    /// memory, while recording).
+    op: ?OpId,
+    kind: ?OpKind,
+    src: ?std.builtin.SourceLocation,
+    err: anyerror,
+    /// The engine's word on it, if any.
+    why: []const u8 = "",
+
+    pub fn format(f: Failure, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{s}", .{@errorName(f.err)});
+        if (f.kind) |k| try w.print(" in {s}", .{@tagName(k)});
+        if (f.op) |id| try w.print(" (op {d})", .{@intFromEnum(id)});
+        if (f.src) |s| try w.print(" at {s}:{d}", .{ s.file, s.line });
+        if (f.why.len > 0) try w.print(": {s}", .{f.why});
+    }
+};
+
+const Value_ = union(Kind) {
+    wire: Wire,
+    faces: []const Face,
+    solid: Solid,
+};
+
+const Done = struct { value: Value_, hash: u64 };
+
+var next_block = std.atomic.Value(u32).init(1);
+
+pub const Block = struct {
+    gpa: Allocator,
+    arena: std.heap.ArenaAllocator,
+    ctx: Context,
+    id: u32,
+    ops: std.ArrayList(Op) = .empty,
+    /// Each operation's place in `ops`, by ID.
+    index: std.AutoHashMapUnmanaged(OpId, u32) = .empty,
+    next_id: u32 = 0,
+    /// Results of the operations run so far (`ops[0..done.items.len]`).
+    done: std.ArrayList(Done) = .empty,
+    failed: ?Failure = null,
+    src: ?std.builtin.SourceLocation = null,
+
+    pub const Error = Allocator.Error || error{
+        /// An operation failed: `failure()` says which, where and why.
+        Failed,
+    };
+
+    pub fn init(gpa: Allocator, ctx: Context) Block {
+        return .{ .gpa = gpa, .arena = .init(gpa), .ctx = ctx, .id = next_block.fetchAdd(1, .monotonic) };
+    }
+
+    pub fn deinit(b: *Block) void {
+        if (b.ctx.solids) |e| for (b.done.items) |d| switch (d.value) {
+            .solid => |s| e.release(e.ctx, s),
+            else => {},
+        };
+        b.done.deinit(b.gpa);
+        b.ops.deinit(b.gpa);
+        b.index.deinit(b.gpa);
+        b.arena.deinit();
+    }
+
+    /// The program as recorded.
+    pub fn program(b: *const Block) []const Op {
+        return b.ops.items;
+    }
+
+    /// The first failure, once recording or running has met one.
+    pub fn failure(b: *const Block) ?Failure {
+        return b.failed;
+    }
+
+    /// The kernel the block's solids come from ("" without one).
+    pub fn kernel(b: *const Block) []const u8 {
+        return if (b.ctx.solids) |e| e.kernel else "";
+    }
+
+    /// Names the source line of the next operation recorded:
+    /// `b.at(@src()).extrude(...)`.
+    pub fn at(b: *Block, src: std.builtin.SourceLocation) *Block {
+        b.src = src;
+        return b;
+    }
+
+    // ---- recording: no errors here; the first is kept for `end` ----
+
+    fn record(b: *Block, comptime k: Kind, args: Args) Ref(k) {
+        const id: OpId = @enumFromInt(b.next_id);
+        b.next_id += 1;
+        const src = b.src;
+        b.src = null;
+        const r: Ref(k) = .{ .id = id, .block = b.id };
+        if (b.failed != null) return r;
+        b.index.put(b.gpa, id, @intCast(b.ops.items.len)) catch |e| return b.fail(r, null, src, e);
+        b.ops.append(b.gpa, .{ .id = id, .args = args, .src = src }) catch |e| {
+            _ = b.index.remove(id);
+            return b.fail(r, null, src, e);
+        };
+        return r;
+    }
+
+    fn fail(b: *Block, r: anytype, k: ?OpKind, src: ?std.builtin.SourceLocation, e: anyerror) @TypeOf(r) {
+        if (b.failed == null) b.failed = .{ .op = null, .kind = k, .src = src, .err = e };
+        return r;
+    }
+
+    /// The ID of `r`, checked to be this block's (else recorded as the
+    /// block's failure).
+    fn own(b: *Block, r: anytype) OpId {
+        if (r.block != b.id and b.failed == null)
+            b.failed = .{ .op = null, .kind = null, .src = b.src, .err = error.ForeignRef };
+        return r.id;
+    }
+
+    /// A path drawn from a builder's steps (copied).
+    pub fn path(b: *Block, p: Path) Ref(.wire) {
+        const a = b.arena.allocator();
+        const steps = a.dupe(builder.Step, p.steps) catch |e| return b.fail(Ref(.wire){ .id = undefined, .block = b.id }, .path, b.src, e);
+        const cs = a.dupe(builder.Constraint, p.constraints) catch |e| return b.fail(Ref(.wire){ .id = undefined, .block = b.id }, .path, b.src, e);
+        return b.record(.wire, .{ .path = .{ .key = p.key, .steps = steps, .constraints = cs } });
+    }
+
+    /// A fixed wire (copied).
+    pub fn wire(b: *Block, w: Wire) Ref(.wire) {
+        const a = b.arena.allocator();
+        const segs = a.dupe(root.Segment, w.segments) catch |e| return b.fail(Ref(.wire){ .id = undefined, .block = b.id }, .wire, b.src, e);
+        const names = if (w.names) |n| a.dupe(root.Name, n) catch |e| return b.fail(Ref(.wire){ .id = undefined, .block = b.id }, .wire, b.src, e) else null;
+        return b.record(.wire, .{ .wire = .{ .segments = segs, .names = names } });
+    }
+
+    /// The face `outer` bounds, less `holes`.
+    pub fn face(b: *Block, outer: Ref(.wire), holes: []const Ref(.wire)) Ref(.faces) {
+        const ids = b.arena.allocator().alloc(OpId, holes.len) catch |e| return b.fail(Ref(.faces){ .id = undefined, .block = b.id }, .face, b.src, e);
+        for (holes, ids) |h, *d| d.* = b.own(h);
+        return b.record(.faces, .{ .face = .{ .outer = b.own(outer), .holes = ids } });
+    }
+
+    pub fn fuse(b: *Block, x: Ref(.faces), y: Ref(.faces)) Ref(.faces) {
+        return b.record(.faces, .{ .fuse = .{ b.own(x), b.own(y) } });
+    }
+
+    pub fn cut(b: *Block, x: Ref(.faces), y: Ref(.faces)) Ref(.faces) {
+        return b.record(.faces, .{ .cut = .{ b.own(x), b.own(y) } });
+    }
+
+    pub fn common(b: *Block, x: Ref(.faces), y: Ref(.faces)) Ref(.faces) {
+        return b.record(.faces, .{ .common = .{ b.own(x), b.own(y) } });
+    }
+
+    /// `faces` swept straight up from z0 to z1.
+    pub fn extrude(b: *Block, faces: Ref(.faces), z0: Value, z1: Value) Ref(.solid) {
+        return b.record(.solid, .{ .extrude = .{ .faces = b.own(faces), .z0 = z0, .z1 = z1 } });
+    }
+
+    /// Solid `x` with `y` cut out of it.
+    pub fn cutSolid(b: *Block, x: Ref(.solid), y: Ref(.solid)) Ref(.solid) {
+        return b.record(.solid, .{ .cut_solid = .{ b.own(x), b.own(y) } });
+    }
+
+    /// `profile` carried along `spine`.
+    pub fn sweep(b: *Block, profile: Ref(.faces), spine: Ref(.wire)) Ref(.solid) {
+        return b.record(.solid, .{ .sweep = .{ .profile = b.own(profile), .spine = b.own(spine) } });
+    }
+
+    // ---- running ----
+
+    /// Runs every operation not yet run.
+    pub fn end(b: *Block) Error!void {
+        try b.runTo(b.ops.items.len);
+    }
+
+    /// Runs the block as far as `r` (no further) and gives its result.
+    pub fn eval(b: *Block, r: anytype) Error!Result(@TypeOf(r).made) {
+        if (b.failed != null) return error.Failed;
+        const i = b.index.get(b.own(r)) orelse return error.Failed;
+        try b.runTo(i + 1);
+        return b.get(r);
+    }
+
+    /// The result of `r`, once run (`end` or `eval`); the block keeps it.
+    pub fn get(b: *const Block, r: anytype) Result(@TypeOf(r).made) {
+        const i = b.index.get(r.id).?;
+        return @field(b.done.items[i].value, @tagName(@TypeOf(r).made));
+    }
+
+    /// The input hash of `r`'s operation, once run.
+    pub fn hashOf(b: *const Block, r: anytype) u64 {
+        return b.done.items[b.index.get(r.id).?].hash;
+    }
+
+    fn runTo(b: *Block, n: usize) Error!void {
+        if (b.failed != null) return error.Failed;
+        while (b.done.items.len < n) {
+            const op = b.ops.items[b.done.items.len];
+            const d = b.run(op) catch |e| {
+                if (e == error.OutOfMemory) return error.OutOfMemory;
+                b.failed = .{
+                    .op = op.id,
+                    .kind = op.kind(),
+                    .src = op.src,
+                    .err = e,
+                    .why = if (b.ctx.solids != null and op.args.makes() == .solid) b.ctx.solids.?.why(b.ctx.solids.?.ctx) else "",
+                };
+                return error.Failed;
+            };
+            try b.done.append(b.gpa, d);
+        }
+    }
+
+    fn input(b: *const Block, id: OpId) Done {
+        return b.done.items[b.index.get(id).?];
+    }
+
+    fn run(b: *Block, op: Op) anyerror!Done {
+        const a = b.arena.allocator();
+        const r = b.ctx.resolver;
+        var h: std.hash.Wyhash = .init(0);
+        h.update(@tagName(op.kind()));
+        h.update(std.mem.asBytes(&op.version()));
+        const value: Value_ = switch (op.args) {
+            .path => |p| blk: {
+                const w = try p.wire(a, r);
+                hashWire(&h, w, p.key);
+                break :blk .{ .wire = w };
+            },
+            .wire => |w| blk: {
+                hashWire(&h, w, 0);
+                break :blk .{ .wire = w };
+            },
+            .face => |f| blk: {
+                const outer = b.input(f.outer);
+                hashIn(&h, outer);
+                const hs = try a.alloc(Wire, f.holes.len);
+                for (f.holes, hs) |id, *d| {
+                    const in = b.input(id);
+                    hashIn(&h, in);
+                    d.* = in.value.wire;
+                }
+                const fs = try a.alloc(Face, 1);
+                fs[0] = try Face.init(a, outer.value.wire, hs);
+                break :blk .{ .faces = fs };
+            },
+            inline .fuse, .cut, .common => |xy, k| blk: {
+                const x = b.input(xy[0]);
+                const y = b.input(xy[1]);
+                hashIn(&h, x);
+                hashIn(&h, y);
+                const op2: root.Op = @field(root.Op, @tagName(k));
+                break :blk .{ .faces = try b.ctx.backend.run(b.ctx.backend.ctx, a, op2, x.value.faces, y.value.faces) };
+            },
+            .extrude => |e| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const f = b.input(e.faces);
+                hashIn(&h, f);
+                const z0 = try e.z0.get(r);
+                const z1 = try e.z1.get(r);
+                h.update(std.mem.asBytes(&z0));
+                h.update(std.mem.asBytes(&z1));
+                break :blk .{ .solid = try eng.extrude(eng.ctx, f.value.faces, z0, z1) };
+            },
+            .cut_solid => |xy| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const x = b.input(xy[0]);
+                const y = b.input(xy[1]);
+                hashIn(&h, x);
+                hashIn(&h, y);
+                break :blk .{ .solid = try eng.cut(eng.ctx, x.value.solid, y.value.solid) };
+            },
+            .sweep => |s| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const p = b.input(s.profile);
+                const sp = b.input(s.spine);
+                hashIn(&h, p);
+                hashIn(&h, sp);
+                break :blk .{ .solid = try eng.sweep(eng.ctx, p.value.faces, sp.value.wire) };
+            },
+        };
+        return .{ .value = value, .hash = h.final() };
+    }
+};
+
+/// What a reference to an operation making `k` gives once run.
+pub fn Result(comptime k: Kind) type {
+    return switch (k) {
+        .wire => Wire,
+        .faces => []const Face,
+        .solid => Solid,
+    };
+}
+
+fn hashIn(h: *std.hash.Wyhash, d: Done) void {
+    h.update(std.mem.asBytes(&d.hash));
+}
+
+/// A wire's geometry, as drawn now (its resolved values), and its names.
+fn hashWire(h: *std.hash.Wyhash, w: Wire, key: u64) void {
+    h.update(std.mem.asBytes(&key));
+    for (w.segments) |s| {
+        h.update(@tagName(s));
+        switch (s) {
+            inline else => |p| h.update(std.mem.asBytes(&p)),
+        }
+    }
+    // Names field by field: no padding read.
+    if (w.names) |ns| for (ns) |n| {
+        h.update(std.mem.asBytes(&n.key));
+        h.update(std.mem.asBytes(&n.t0));
+        h.update(std.mem.asBytes(&n.t1));
+    };
+}
+
+const testing = std.testing;
+
+fn square(b: *Block, a: Allocator, x: f64, y: f64, s: f64, key: u64) !Ref(.wire) {
+    return b.wire(try root.roundRect(a, x, y, s, s, 0, key));
+}
+
+test "block: 2D ops recorded without try, run at the end; a plate less a hole" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: Block = .init(testing.allocator, .{});
+    defer b.deinit();
+    const plate = b.face(try square(&b, a, 0, 0, 10, 100), &.{});
+    const hole = b.face(try square(&b, a, 0, 0, 4, 200), &.{});
+    const holed = b.cut(plate, hole);
+    try testing.expectEqual(0, b.done.items.len); // nothing run yet
+    try b.end();
+    var area: f64 = 0;
+    for (b.get(holed)) |f| area += f.area();
+    try testing.expectApproxEqAbs(84, area, 1e-9);
+    try testing.expectEqual(5, b.program().len);
+}
+
+test "block: eval runs only as far as asked; the hash follows the inputs" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: Block = .init(testing.allocator, .{});
+    defer b.deinit();
+    const sq = try square(&b, a, 0, 0, 10, 100);
+    const f = b.face(sq, &.{});
+    const g = b.face(try square(&b, a, 0, 0, 12, 100), &.{});
+    const faces = try b.eval(f);
+    try testing.expectApproxEqAbs(100, faces[0].area(), 1e-9);
+    try testing.expectEqual(2, b.done.items.len);
+    try b.end();
+    try testing.expect(b.hashOf(f) != b.hashOf(g));
+}
+
+test "block: a failure names its operation and source line; later ops do nothing" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var b: Block = .init(testing.allocator, .{}); // no 3D engine
+    defer b.deinit();
+    const f = b.face(try square(&b, a, 0, 0, 10, 100), &.{});
+    const s = b.at(@src()).extrude(f, .of(0), .of(3));
+    _ = b.cutSolid(s, s);
+    try testing.expectError(error.Failed, b.end());
+    const why = b.failure().?;
+    try testing.expectEqual(error.NoSolids, why.err);
+    try testing.expectEqual(OpKind.extrude, why.kind.?);
+    try testing.expect(std.mem.endsWith(u8, why.src.?.file, "block.zig"));
+    try testing.expectEqual(2, b.done.items.len);
+}
+
+test "block: an open wire's face fails at its op; a reference from another block is refused" {
+    var b: Block = .init(testing.allocator, .{});
+    defer b.deinit();
+    const open = b.wire(.{ .segments = &.{.{ .line = .{ .{ .x = 0, .y = 0 }, .{ .x = 1, .y = 0 } } }} });
+    _ = b.face(open, &.{});
+    try testing.expectError(error.Failed, b.end());
+    try testing.expectEqual(error.NotClosed, b.failure().?.err);
+
+    var c: Block = .init(testing.allocator, .{});
+    defer c.deinit();
+    _ = c.face(open, &.{});
+    try testing.expectError(error.Failed, c.end());
+    try testing.expectEqual(error.ForeignRef, c.failure().?.err);
+}

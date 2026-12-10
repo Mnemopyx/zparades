@@ -91,6 +91,20 @@ pub fn solidModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
     });
 }
 
+/// OCCT as a block's 3D engine (`occt/engine.zig`, `topo.block.Solids`),
+/// over `solid`, the module `solidModule` made (one per program).
+pub fn engineModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, solid: *std.Build.Module) *std.Build.Module {
+    return b.createModule(.{
+        .root_source_file = here(b, "occt/engine.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "graven_topo", .module = topo },
+            .{ .name = "occt_solid", .module = solid },
+        },
+    });
+}
+
 /// `zig build occt-bind`: regenerates occt/direct.zig and occt/direct.cpp
 /// from occt/bind/spec.zig against every target's prebuilt OCCT (Linux and
 /// Windows x86-64): their headers' syntax trees, record and vtable layouts
@@ -129,7 +143,9 @@ pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.b
     const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"), shim_mod);
     mod.addImport("graven_topo", topo);
     mod.addImport("occt_topo", backend);
-    mod.addImport("occt_solid", solidModule(b, target, optimize, topo));
+    const solid = solidModule(b, target, optimize, topo);
+    mod.addImport("occt_solid", solid);
+    mod.addImport("occt_engine", engineModule(b, target, optimize, topo, solid));
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 

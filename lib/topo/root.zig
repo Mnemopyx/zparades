@@ -65,6 +65,10 @@ pub const tessellate = @import("tessellate.zig");
 /// The exact backend: `Backend` over `boolean.zig`'s curve booleans
 /// (was Graven's `lib/topo_exact`).
 pub const exact = @import("exact.zig");
+/// Geometry built as a program of operations, run as a whole (the
+/// library's builder: lazy typed references, one `try` at the end).
+pub const block = @import("block.zig");
+pub const Block = block.Block;
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;
@@ -374,5 +378,6 @@ test {
     _ = trim;
     _ = tessellate;
     _ = exact;
+    _ = block;
     _ = @import("tests.zig");
 }

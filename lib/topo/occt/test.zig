@@ -3,6 +3,7 @@ const c = @import("occt_shim");
 const topo = @import("graven_topo");
 const occt_topo = @import("occt_topo");
 const solid = @import("occt_solid");
+const engine = @import("occt_engine");
 
 fn line(x0: f64, y0: f64, x1: f64, y1: f64) c.os_segment {
     return .{ .kind = c.OS_LINE, .pts = .{ x0, y0, x1, y1, 0, 0, 0, 0 }, .w = 0, .arc = @splat(0) };
@@ -135,6 +136,7 @@ fn meshed() !void {
 
 pub fn main() !void {
     try direct();
+    try blocks();
     try topoBackends();
     try sweeps();
     try sections();
@@ -705,4 +707,38 @@ fn near(name: []const u8, v: f64, expected: f64, rel: f64) !void {
     const r = (v - expected) / @max(1.0, @abs(expected));
     std.debug.print("{s}: volume {d:.9} (expected {d:.9}, rel {e})\n", .{ name, v, expected, r });
     if (@abs(r) > rel) return error.VolumeMismatch;
+}
+
+/// A block (topo.Block) run on OCCT (occt/engine.zig): a 20 x 10 plate less
+/// a round hole of radius 2, cut in 2D on the exact geometry, extruded 2,
+/// then a 4 x 4 x 1 pocket cut from it as a solid; volumes exact. A block
+/// that fails in 3D names its operation and the kernel's reason.
+fn blocks() !void {
+    const gpa = std.heap.page_allocator;
+    const g = topo.curve;
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var eng: engine.Engine = .{ .gpa = gpa };
+    var b: topo.Block = .init(gpa, .{ .solids = eng.solids() });
+    defer b.deinit();
+    const plate = b.face(b.wire(try topo.roundRect(a, 10, 5, 20, 10, 0, 100)), &.{});
+    const hole = b.face(b.wire(.{ .segments = &.{.{ .arc = g.Arc.circle(.{ .x = 5, .y = 5 }, 2, 0, 2 * std.math.pi) }} }), &.{});
+    const body = b.extrude(b.cut(plate, hole), .of(0), .of(2));
+    const tool = b.extrude(b.face(b.wire(try topo.roundRect(a, 14, 5, 4, 4, 0, 200)), &.{}), .of(1), .of(3));
+    const done = b.at(@src()).cutSolid(body, tool);
+    b.end() catch |e| {
+        std.debug.print("block: {f}\n", .{b.failure().?});
+        return e;
+    };
+    const v = try eng.solids().volumeOf(b.get(done));
+    const want = (200 - 4 * std.math.pi) * 2 - 16;
+    std.debug.print("block on OCCT ({s}): plate less hole, extruded, pocketed: volume {d:.9} (exact {d:.9}), {d} ops\n", .{ b.kernel(), v, want, b.program().len });
+    if (@abs(v - want) > 1e-6) return error.VolumeMismatch;
+
+    var bad: topo.Block = .init(gpa, .{ .solids = eng.solids() });
+    defer bad.deinit();
+    const f = bad.face(bad.wire(try topo.roundRect(a, 0, 0, 4, 4, 0, 300)), &.{});
+    _ = bad.at(@src()).extrude(f, .of(2), .of(2));
+    if (bad.end()) |_| return error.ExpectedFailure else |_| std.debug.print("block failure: {f}\n", .{bad.failure().?});
 }
