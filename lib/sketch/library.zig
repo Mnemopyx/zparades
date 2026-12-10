@@ -1,6 +1,6 @@
 //! Library objects with parameters (the owner, 2026-11-28; blueprint
 //! "Library objects with parameters"). One tool or one library call makes
-//! one object: a sealed group (`lib/constraint/group.zig`) of kind
+//! one object: a sealed group (`lib/topo/constraint/group.zig`) of kind
 //! `library`, its type named by a string (`round-rect`), holding its
 //! geometry and the constraints of its contract, and a list of parameters.
 //!

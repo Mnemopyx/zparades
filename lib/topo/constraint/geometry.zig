@@ -7,7 +7,8 @@
 //! segments) the same way.
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const topo = @import("graven_topo");
+const geom = topo.curve;
 const dual = @import("dual.zig");
 const solve = @import("solve.zig");
 const dimension = @import("dimension.zig");
@@ -378,7 +379,7 @@ pub const Tessellation = struct {
     /// The corner's place for a spacing of 1 and no turn, from the tile
     /// centred at `c`: null when the tile has no such corner.
     pub fn nodeLocal(t: Tessellation, i: u32, j: u32) ?Point {
-        const ti = geom.tessellate.tilingFor(t.sides) orelse return null;
+        const ti = topo.tessellate.tilingFor(t.sides) orelse return null;
         const n = nodeOf(i, j);
         if (n.k >= ti.vertices.len) return null;
         const fi: f64 = @floatFromInt(n.i);

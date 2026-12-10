@@ -12,7 +12,8 @@
 //! caller drawing at a fixed size on screen divides its pixels by the zoom.
 
 const std = @import("std");
-const geom = @import("graven_geom");
+const topo = @import("graven_topo");
+const geom = topo.curve;
 
 const Point = geom.Point;
 

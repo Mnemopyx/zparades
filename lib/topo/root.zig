@@ -23,7 +23,8 @@
 //! Plain data, no objects: an operation takes slices and an allocator and
 //! returns new slices. Backends are chosen per operation (`Backend`) and
 //! live outside this file: OCCT's in `occt/backend.zig` (part of this
-//! library), Graven's exact 2D geometry in Graven (`lib/topo_exact`). Units
+//! library), the exact one over this library's own curve booleans in
+//! `exact.zig` (2026-12-10; was Graven's `lib/topo_exact`). Units
 //! are the caller's (mm in documents); y points up.
 //!
 //! This folder is a library of its own inside Graven (the owner,
@@ -61,6 +62,9 @@ pub const stroke = @import("stroke.zig");
 pub const wrap = @import("wrap.zig");
 pub const trim = @import("trim.zig");
 pub const tessellate = @import("tessellate.zig");
+/// The exact backend: `Backend` over `boolean.zig`'s curve booleans
+/// (was Graven's `lib/topo_exact`).
+pub const exact = @import("exact.zig");
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;
@@ -369,5 +373,6 @@ test {
     _ = wrap;
     _ = trim;
     _ = tessellate;
+    _ = exact;
     _ = @import("tests.zig");
 }

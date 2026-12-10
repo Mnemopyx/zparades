@@ -1,8 +1,8 @@
 //! Graven's exact backend for lib/topo: its booleans, named.
 
 const std = @import("std");
-const topo = @import("graven_topo");
-const exact = @import("root.zig");
+const topo = @import("root.zig");
+const exact = @import("exact.zig");
 
 const testing = std.testing;
 const Allocator = std.mem.Allocator;

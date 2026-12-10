@@ -28,6 +28,19 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
     });
 }
 
+/// The constraint library (`constraint/`, moved from Graven's
+/// `lib/constraint`, 2026-12-10): unknowns, the least-change solver and its
+/// analysis, dimensions, units and expressions, the geometry and every
+/// constraint kind over it. Needs only `topo`.
+pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
+    return b.addModule("graven_constraint", .{
+        .root_source_file = here(b, "constraint/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "graven_topo", .module = topo }},
+    });
+}
+
 /// The shim's C API as a module (Zig 0.17 has no @cImport). A module that
 /// imports it must link OCCT too (`linkOcct`).
 pub fn shim(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
@@ -53,12 +66,11 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
 
 /// The OCCT test (`occt/test.zig`): the shim's solids, STEP, meshes and
 /// sweeps, and the OCCT backend's booleans checked against `reference`,
-/// another backend (Graven's exact one, `graven_topo_exact`).
-pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, shim_mod: *std.Build.Module, topo: *std.Build.Module, backend: *std.Build.Module, reference: *std.Build.Module) *std.Build.Step.Compile {
+/// the library's exact backend (`topo.exact`).
+pub fn occtTest(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, occt: Occt, shim_mod: *std.Build.Module, topo: *std.Build.Module, backend: *std.Build.Module) *std.Build.Step.Compile {
     const mod = occtModule(b, target, optimize, occt, here(b, "occt/test.zig"), shim_mod);
     mod.addImport("graven_topo", topo);
     mod.addImport("occt_topo", backend);
-    mod.addImport("graven_topo_exact", reference);
     return b.addExecutable(.{ .name = "occt-bridge-test", .root_module = mod });
 }
 

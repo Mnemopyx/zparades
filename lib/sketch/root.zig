@@ -153,7 +153,7 @@ pub const Sketch = struct {
     /// Its connections: logical objects over its geometry and
     /// constraints (`connector.zig`).
     connectors: std.ArrayList(@import("connector.zig").Connector) = .empty,
-    /// Its groups and composite objects (`lib/constraint/group.zig`): each
+    /// Its groups and composite objects (`lib/topo/constraint/group.zig`): each
     /// geometry and constraint names its innermost group, and each group
     /// lists its members, rebuilt from those (`rebuildGroups`) on reading.
     groups: group.Groups = .{},
