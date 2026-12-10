@@ -69,6 +69,9 @@ pub const exact = @import("exact.zig");
 /// library's builder: lazy typed references, one `try` at the end).
 pub const block = @import("block.zig");
 pub const Block = block.Block;
+/// Remote calls (MCP, extensions): wrappers generated from `block.api`,
+/// handles, domains checked per interface and client.
+pub const rpc = @import("rpc.zig");
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;
@@ -379,5 +382,6 @@ test {
     _ = tessellate;
     _ = exact;
     _ = block;
+    _ = rpc;
     _ = @import("tests.zig");
 }
