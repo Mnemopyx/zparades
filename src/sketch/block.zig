@@ -4,39 +4,49 @@
 //! what it makes, typed by kind, so no statement needs a `try`; `try
 //! b.end()` makes the sketch from the steps, solves it, and reports the
 //! first failure with the step and, when given (`b.at(@src())`), the source
-//! line that recorded it. Every number is an expression over the block's
-//! parameters (`param`), so the program is the driving data: change a
-//! parameter (`set`) and `solve` again, and the same geometry follows.
+//! line that recorded it.
 //!
-//!     var b: Block = .init(gpa);
+//! Every number is a native expression (`zparades.expression`, the owner
+//! 2026-12-11: no formula strings) built with the block's expression
+//! builder `b.ex`: parameters are named representations, `p.value()` reads
+//! one when evaluated, `p.assign(e)` gives one a value, and the builder's
+//! operations (`e.div`, `e.sqrt` …) combine them. A parameter no assignment
+//! gives a value is an input, set with `b.set`:
+//!
+//!     var b: Block = .init(gpa);          // in place: parameters point at b.ex
 //!     defer b.deinit();
-//!     b.param("w", "60");
-//!     b.param("h", "w / 2");
-//!     const plate = b.rectangle(.origin, "w", "h");
-//!     _ = b.circle(.xy("w / 2", "h / 2"), "h / 4");
-//!     const lever = b.line(plate.corner(.top_right), "h", "30");
-//!     _ = b.circle(lever.end(), "h / 6");
-//!     try b.end();                       // error.Failed: b.failure() says where
+//!     const e = &b.ex;
+//!     const w = e.param("w");
+//!     const h = e.param("h");
+//!     b.set(w, 60);
+//!     h.assign(e.div(w.value(), 2));
+//!     const plate = b.rectangle(.origin, w.value(), h.value());
+//!     _ = b.circle(.xy(e.div(w.value(), 2), e.div(h.value(), 2)), e.div(h.value(), 4));
+//!     const lever = b.line(plate.corner(.top_right), h.value(), 30);
+//!     _ = b.circle(lever.end(), e.div(h.value(), 6));
+//!     try b.end();                         // error.Failed: b.failure() says where
 //!
-//! Changing parameters is a block too (the owner, 2026-12-10): after `end`,
+//! Changing inputs is a block too (the owner, 2026-12-10): after `end`,
 //! `set` records a change and nothing else. Whatever reads the sketch
-//! (`physical`, `where`, `sync`) first applies the changes recorded since,
-//! together, and solves again only if one of them changed a parameter; a
-//! change the sketch cannot take is undone as a whole (`rejected` says
-//! why) and the sketch stays as it was. So a display that draws from the
-//! block never solves by hand:
+//! (`physical`, `where`, `value`, `sync`) first applies the changes recorded
+//! since, together: the expressions evaluated again, every dimension given
+//! its new value, the sketch solved once. A change the sketch cannot take is
+//! undone as a whole (`rejected` says why) and the sketch stays as it was.
+//! So a display that draws from the block never solves by hand:
 //!
-//!     b.set("w", "80");
-//!     b.set("a", "-20");
-//!     const segs = try b.physical(a);     // solved for both, once
+//!     b.set(w, 80);
+//!     b.set(a, -20);
+//!     const segs = try b.physical(arena);  // solved for both, once
 //!
 //! Each step adds its geometry with the constraints that make it what it
 //! says (a rectangle's corners joined, its sides level and upright, its
 //! width and height driven), placed first where its expressions put it, so
-//! the solver starts from the answer. The sketch underneath (`b.sketch`)
-//! is an ordinary `Sketch`: everything else in this module works on it.
+//! the solver starts from the answer. The sketch underneath (`b.sketch`) is
+//! an ordinary `Sketch`; its dimensions hold plain values here (the
+//! sketch's own text expressions remain for Graven's existing sketches).
 
 const std = @import("std");
+const topo = @import("zparades");
 const root = @import("root.zig");
 const geom = @import("geom.zig");
 
@@ -45,6 +55,10 @@ const Sketch = root.Sketch;
 const GeomId = root.GeomId;
 const Point = geom.Point;
 
+pub const expression = topo.expression;
+pub const Expr = expression.Expr;
+pub const Param = expression.Param;
+
 /// A step's place in its block's program.
 pub const StepId = enum(u32) { _ };
 
@@ -52,10 +66,10 @@ pub const StepId = enum(u32) { _ };
 /// expressions (from the origin), or a point of what an earlier step made.
 pub const Pt = union(enum) {
     origin,
-    place: [2][]const u8,
+    place: [2]Expr,
     of: struct { step: StepId, role: Role },
 
-    pub fn xy(x: []const u8, y: []const u8) Pt {
+    pub fn xy(x: Expr, y: Expr) Pt {
         return .{ .place = .{ x, y } };
     }
 };
@@ -93,15 +107,16 @@ pub const Circle = struct {
     }
 };
 
-/// One recorded step: plain data (expressions as text, points by step).
+/// One recorded step: plain data (expressions as nodes of `ex`, points by
+/// step).
 pub const Step = union(enum) {
-    rectangle: struct { corner: Pt, width: []const u8, height: []const u8 },
-    line: struct { from: Pt, length: []const u8, angle: []const u8 },
-    circle: struct { centre: Pt, radius: []const u8 },
+    rectangle: struct { corner: Pt, width: Expr, height: Expr },
+    line: struct { from: Pt, length: Expr, angle: Expr },
+    circle: struct { centre: Pt, radius: Expr },
 };
 
-/// Why a block failed: the step (none: a parameter), where it was recorded,
-/// and the error.
+/// Why a block failed: the step (none: the parameters), where it was
+/// recorded, and the error.
 pub const Failure = struct {
     step: ?StepId,
     src: ?std.builtin.SourceLocation,
@@ -117,29 +132,40 @@ pub const Failure = struct {
 pub const Block = struct {
     gpa: Allocator,
     arena: std.heap.ArenaAllocator,
+    /// The block's expressions: parameters, assignments, every number its
+    /// steps take. A block must stay where it was made once a parameter is
+    /// named (parameters point at it).
+    ex: expression.Builder,
     /// The sketch the steps make (empty until `end`).
     sketch: Sketch,
     steps: std.ArrayList(Step) = .empty,
     srcs: std.ArrayList(?std.builtin.SourceLocation) = .empty,
     /// Per step, the geometry it made (filled by `end`).
     made: std.ArrayList([4]GeomId) = .empty,
+    /// The driving dimensions and the expressions that give their values.
+    dims: std.ArrayList(Dim) = .empty,
     fail: ?Failure = null,
     next_src: ?std.builtin.SourceLocation = null,
     /// Whether the last solve held every constraint.
     solved: bool = false,
     /// Whether `end` has made the sketch (after it, `set` records changes).
     built: bool = false,
-    /// Parameter changes recorded since the sketch was last solved.
-    pending: std.ArrayList(Change) = .empty,
+    /// The inputs' values the sketch is solved for.
+    inputs: std.ArrayList(Input) = .empty,
+    /// Input changes recorded since the sketch was last solved.
+    pending: std.ArrayList(Input) = .empty,
+    /// The last evaluation (the values the sketch is solved for).
+    values: ?expression.Values = null,
     /// Why the last change block was undone (null: it was taken).
     rejected: ?anyerror = null,
     /// Counts the solves that changed the sketch: a display redraws when it moves.
     generation: u64 = 0,
 
-    const Change = struct { name: []const u8, text: []const u8 };
+    const Input = struct { p: expression.ParamId, v: f64 };
+    const Dim = struct { id: root.ConstraintId, e: Expr, angle: bool };
 
     pub fn init(gpa: Allocator) Block {
-        var b: Block = .{ .gpa = gpa, .arena = .init(gpa), .sketch = undefined };
+        var b: Block = .{ .gpa = gpa, .arena = .init(gpa), .ex = .init(gpa), .sketch = undefined };
         b.sketch = Sketch.init(b.arena.allocator()) catch |e| blk: {
             b.fail = .{ .step = null, .src = null, .err = e };
             break :blk undefined;
@@ -148,6 +174,8 @@ pub const Block = struct {
     }
 
     pub fn deinit(b: *Block) void {
+        if (b.values) |*v| v.deinit(b.gpa);
+        b.ex.deinit();
         b.arena.deinit();
     }
 
@@ -170,70 +198,95 @@ pub const Block = struct {
         if (b.fail == null) b.fail = .{ .step = step, .src = src, .err = e };
     }
 
-    /// Adds parameter `name` (an expression over the others), or changes it.
-    pub fn param(b: *Block, name: []const u8, text: []const u8) void {
-        if (b.fail != null) return;
-        b.sketch.setParam(b.ar(), name, text) catch |e| b.fails(null, b.next_src, e);
-        b.next_src = null;
+    /// The block's parameter `name` (the same as `b.ex.param(name)`).
+    pub fn param(b: *Block, name: []const u8) Param {
+        return b.ex.param(name);
     }
 
-    /// Before `end`, the same as `param`. After it, records a change to
-    /// parameter `name`, applied (with the others recorded since) when the
-    /// sketch is next read.
-    pub fn set(b: *Block, name: []const u8, text: []const u8) void {
-        if (!b.built) return b.param(name, text);
-        const t = b.ar().dupe(u8, text) catch |e| return b.fails(null, null, e);
-        for (b.pending.items) |*c| if (std.mem.eql(u8, c.name, name)) {
-            c.text = t;
+    /// Gives input `p` value `v`. Before `end`, the value the sketch is
+    /// first made with; after it, a change recorded, applied (with the
+    /// others recorded since) when the sketch is next read.
+    pub fn set(b: *Block, p: Param, v: f64) void {
+        const list = if (b.built) &b.pending else &b.inputs;
+        for (list.items) |*in| if (in.p == p.id) {
+            in.v = v;
             return;
         };
-        const n = b.ar().dupe(u8, name) catch |e| return b.fails(null, null, e);
-        b.pending.append(b.ar(), .{ .name = n, .text = t }) catch |e| b.fails(null, null, e);
+        list.append(b.ar(), .{ .p = p.id, .v = v }) catch |e| b.fails(null, null, e);
     }
 
-    /// A parameter's expression as the sketch has it now.
-    fn paramText(b: *const Block, name: []const u8) ?[]const u8 {
-        for (b.sketch.params.items) |p| if (std.mem.eql(u8, p.name, name)) return p.expr;
-        return null;
+    /// Evaluates the block's expressions for `inputs` (each a value the
+    /// caller owns; the last evaluation is replaced).
+    fn evaluate(b: *Block, inputs: []const Input) !expression.Values {
+        var given: std.ArrayList(struct { Param, f64 }) = .empty;
+        defer given.deinit(b.gpa);
+        for (inputs) |in| try given.append(b.gpa, .{ b.ex.paramOf(in.p), in.v });
+        return b.ex.evaluate(b.gpa, given.items);
     }
 
-    /// Applies the changes recorded since the last read, and solves again if
-    /// any of them changed a parameter. A change block the sketch cannot take
-    /// (a name or expression it does not know, a sketch that does not solve)
-    /// is undone whole: `rejected` says why, and error.Failed is returned.
+    fn keep(b: *Block, v: expression.Values) void {
+        if (b.values) |*old| old.deinit(b.gpa);
+        b.values = v;
+    }
+
+    /// Gives every driving dimension its expression's value.
+    fn applyValues(b: *Block) !void {
+        const v = b.values.?;
+        for (b.dims.items) |d| {
+            const x = v.get(d.e) orelse return error.Unassigned;
+            try b.sketch.setValue(d.id, if (d.angle) std.math.degreesToRadians(x) else x);
+        }
+    }
+
+    /// Applies the changes recorded since the last read, and solves again
+    /// if any of them changed an input. A change block the sketch cannot
+    /// take (an expression out of its domain, a dimension it cannot have, a
+    /// sketch that does not solve) is undone whole: `rejected` says why, and
+    /// error.Failed is returned.
     pub fn sync(b: *Block) error{Failed}!void {
         if (b.fail != null) return error.Failed;
         if (!b.built or b.pending.items.len == 0) return;
         defer b.pending.clearRetainingCapacity();
-        var old: std.ArrayList(?[]const u8) = .empty;
+        // The inputs as they would be after the change.
+        var next: std.ArrayList(Input) = .empty;
+        defer next.deinit(b.gpa);
+        next.appendSlice(b.gpa, b.inputs.items) catch |e| return b.failAll(e);
         var changed = false;
         for (b.pending.items) |c| {
-            const was = b.paramText(c.name);
-            old.append(b.ar(), was) catch |e| return b.failAll(e);
-            if (was == null or !std.mem.eql(u8, was.?, c.text)) changed = true;
+            for (next.items) |*in| {
+                if (in.p == c.p) {
+                    if (in.v != c.v) changed = true;
+                    in.v = c.v;
+                    break;
+                }
+            } else {
+                changed = true;
+                next.append(b.gpa, c) catch |e| return b.failAll(e);
+            }
         }
         if (!changed) return;
         b.rejected = null;
         const err: ?anyerror = blk: {
-            for (b.pending.items) |c| {
-                if (b.paramText(c.name) == null) break :blk error.NoSuchParameter;
-                b.sketch.setParam(b.ar(), c.name, c.text) catch |e| break :blk e;
-                _ = b.sketch.paramValue(c.name) catch |e| break :blk e;
-            }
+            const v = b.evaluate(next.items) catch |e| break :blk e;
+            b.keep(v);
+            b.applyValues() catch |e| break :blk e;
             const res = b.sketch.solve(b.gpa) catch |e| break :blk e;
             if (!res.solved) break :blk error.NotSolved;
             break :blk null;
         };
         if (err) |e| {
-            // Undone whole: the parameters as they were, solved again.
-            for (b.pending.items, old.items) |c, was| if (was) |t| {
-                b.sketch.setParam(b.ar(), c.name, t) catch {};
-            };
+            // Undone whole: the inputs as they were, solved again.
             b.rejected = e;
+            if (b.evaluate(b.inputs.items)) |v| {
+                b.keep(v);
+                b.applyValues() catch {};
+            } else |_| {}
             _ = b.sketch.solve(b.gpa) catch {};
             b.solved = true;
             return error.Failed;
         }
+        b.inputs.clearRetainingCapacity();
+        b.inputs.appendSlice(b.ar(), next.items) catch |e| return b.failAll(e);
         b.solved = true;
         b.generation += 1;
     }
@@ -250,11 +303,16 @@ pub const Block = struct {
         return b.sketch.physical(a);
     }
 
-    /// A parameter's (or any expression's) value now (changes recorded
-    /// since are applied first).
-    pub fn value(b: *Block, text: []const u8) ?f64 {
+    /// A parameter's or an expression's value now (changes recorded since
+    /// are applied first); null before `end` or if it has none.
+    pub fn value(b: *Block, x: anytype) ?f64 {
         b.sync() catch {};
-        return b.sketch.evalExpr(text) catch null;
+        const v = b.values orelse return null;
+        return switch (@TypeOf(x)) {
+            Param => v.of(x),
+            Expr => v.get(x),
+            else => @compileError("a parameter or an expression"),
+        };
     }
 
     fn record(b: *Block, s: Step) StepId {
@@ -272,26 +330,35 @@ pub const Block = struct {
         return id;
     }
 
-    pub fn rectangle(b: *Block, corner: Pt, width: []const u8, height: []const u8) Rect {
-        return .{ .step = b.record(.{ .rectangle = .{ .corner = corner, .width = width, .height = height } }) };
+    /// Each takes expressions, parameters or plain numbers.
+    pub fn rectangle(b: *Block, corner: Pt, width: anytype, height: anytype) Rect {
+        const w = b.ex.expr(width);
+        const h = b.ex.expr(height);
+        return .{ .step = b.record(.{ .rectangle = .{ .corner = corner, .width = w, .height = h } }) };
     }
 
-    pub fn line(b: *Block, from: Pt, length: []const u8, angle: []const u8) Line {
-        return .{ .step = b.record(.{ .line = .{ .from = from, .length = length, .angle = angle } }) };
+    pub fn line(b: *Block, from: Pt, length: anytype, angle_deg: anytype) Line {
+        const l = b.ex.expr(length);
+        const g = b.ex.expr(angle_deg);
+        return .{ .step = b.record(.{ .line = .{ .from = from, .length = l, .angle = g } }) };
     }
 
-    pub fn circle(b: *Block, centre: Pt, radius: []const u8) Circle {
-        return .{ .step = b.record(.{ .circle = .{ .centre = centre, .radius = radius } }) };
+    pub fn circle(b: *Block, centre: Pt, radius: anytype) Circle {
+        const r = b.ex.expr(radius);
+        return .{ .step = b.record(.{ .circle = .{ .centre = centre, .radius = r } }) };
     }
 
-    /// Makes the sketch from the steps and solves it; error.Failed when a
-    /// step could not be made or the sketch does not solve (`failure`).
-    /// After that, ends a change block: applies the changes recorded since
-    /// (`sync`).
+    /// Makes the sketch from the steps and solves it; error.Failed when the
+    /// expressions do not evaluate, a step could not be made or the sketch
+    /// does not solve (`failure`). After that, ends a change block: applies
+    /// the changes recorded since (`sync`).
     pub fn end(b: *Block) error{Failed}!void {
         if (b.fail != null) return error.Failed;
         if (b.built) return b.sync();
         b.built = true;
+        if (b.ex.failure()) |e| return b.failAll(e);
+        const v = b.evaluate(b.inputs.items) catch |e| return b.failAll(e);
+        b.keep(v);
         for (b.steps.items, 0..) |s, i| {
             const id: StepId = @enumFromInt(i);
             const g = b.make(s) catch |e| {
@@ -317,8 +384,8 @@ pub const Block = struct {
         b.generation += 1;
     }
 
-    fn eval(b: *Block, text: []const u8) !f64 {
-        return b.sketch.evalExpr(text);
+    fn eval(b: *Block, e: Expr) !f64 {
+        return b.values.?.get(e) orelse error.Unassigned;
     }
 
     /// Where point `p` is now (after `end`), or null if it names nothing.
@@ -358,17 +425,20 @@ pub const Block = struct {
         const a = b.ar();
         switch (p) {
             .place => |t| {
-                try b.dim(.{ .distance_x = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[0]);
-                try b.dim(.{ .distance_y = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[1]);
+                try b.dim(.{ .distance_x = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[0], false);
+                try b.dim(.{ .distance_y = .{ .a = .{ .geom = root.origin }, .b = q, .value = 0 } }, t[1], false);
             },
             else => _ = try s.addConstraint(a, .{ .kind = .{ .coincident = .{ q, (try b.point(p)).ref.? } } }),
         }
     }
 
-    /// A driving dimension whose value is expression `text`.
-    fn dim(b: *Block, kind: @FieldType(root.Constraint, "kind"), text: []const u8) !void {
+    /// A driving dimension whose value is expression `e` (degrees when an
+    /// angle), given that value now.
+    fn dim(b: *Block, kind: @FieldType(root.Constraint, "kind"), e: Expr, angle: bool) !void {
         const id = try b.sketch.addConstraint(b.ar(), .{ .kind = kind });
-        try b.sketch.setExpr(b.ar(), id, text);
+        try b.dims.append(b.ar(), .{ .id = id, .e = e, .angle = angle });
+        const x = try b.eval(e);
+        try b.sketch.setValue(id, if (angle) std.math.degreesToRadians(x) else x);
     }
 
     fn make(b: *Block, step: Step) ![4]GeomId {
@@ -389,8 +459,8 @@ pub const Block = struct {
                 _ = try s.addConstraint(a, .{ .kind = .{ .vertical = .{ .geom = sides[1] } } });
                 _ = try s.addConstraint(a, .{ .kind = .{ .vertical = .{ .geom = sides[3] } } });
                 try b.hold(.{ .geom = sides[0], .role = .start }, r.corner);
-                try b.dim(.{ .distance_x = .{ .a = .{ .geom = sides[0], .role = .start }, .b = .{ .geom = sides[0], .role = .end }, .value = w } }, r.width);
-                try b.dim(.{ .distance_y = .{ .a = .{ .geom = sides[1], .role = .start }, .b = .{ .geom = sides[1], .role = .end }, .value = h } }, r.height);
+                try b.dim(.{ .distance_x = .{ .a = .{ .geom = sides[0], .role = .start }, .b = .{ .geom = sides[0], .role = .end }, .value = w } }, r.width, false);
+                try b.dim(.{ .distance_y = .{ .a = .{ .geom = sides[1], .role = .start }, .b = .{ .geom = sides[1], .role = .end }, .value = h } }, r.height, false);
                 return sides;
             },
             .line => |l| {
@@ -400,8 +470,8 @@ pub const Block = struct {
                 const p1: Point = .{ .x = p0.x + len * @cos(ang), .y = p0.y + len * @sin(ang) };
                 const g = try s.addSegment(a, p0, p1, false);
                 try b.hold(.{ .geom = g, .role = .start }, l.from);
-                try b.dim(.{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = len } }, l.length);
-                try b.dim(.{ .angle = .{ .a = root.h_axis, .b = g, .value = ang } }, l.angle);
+                try b.dim(.{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = len } }, l.length, false);
+                try b.dim(.{ .angle = .{ .a = root.h_axis, .b = g, .value = ang } }, l.angle, true);
                 return .{ g, none, none, none };
             },
             .circle => |cs| {
@@ -409,7 +479,7 @@ pub const Block = struct {
                 const r = try b.eval(cs.radius);
                 const g = try s.addCircle(a, c, r, false);
                 try b.hold(.{ .geom = g, .role = .centre }, cs.centre);
-                try b.dim(.{ .radius = .{ .g = g, .value = r } }, cs.radius);
+                try b.dim(.{ .radius = .{ .g = g, .value = r } }, cs.radius, false);
                 return .{ g, none, none, none };
             },
         }
@@ -420,53 +490,72 @@ test "block: a plate, a hole and a lever, driven by parameters" {
     const ga = std.testing.allocator;
     var b: Block = .init(ga);
     defer b.deinit();
-    b.param("w", "60");
-    b.param("a", "30");
-    b.param("h", "w / 2");
-    const plate = b.rectangle(.origin, "w", "h");
-    const hole = b.circle(.xy("w / 2", "h / 2"), "h / 4");
-    const lever = b.line(plate.corner(.top_right), "h", "a");
-    _ = b.circle(lever.end(), "h / 6");
+    const e = &b.ex;
+    const w = e.param("w");
+    const a = e.param("a");
+    const h = e.param("h");
+    b.set(w, 60);
+    b.set(a, 30);
+    h.assign(e.div(w.value(), 2));
+    const plate = b.rectangle(.origin, w, h);
+    const hole = b.circle(.xy(e.div(w.value(), 2), e.div(h.value(), 2)), e.div(h.value(), 4));
+    const lever = b.line(plate.corner(.top_right), h, a);
+    _ = b.circle(lever.end(), e.div(h.value(), 6));
     try b.end();
-    var tip = try b.sketch.point(.{ .geom = b.made.items[@intFromEnum(lever.step)][0], .role = .end });
+    var tip = b.where(lever.end()).?;
     try std.testing.expectApproxEqAbs(60 + 30 * @cos(std.math.pi / 6.0), tip.x, 1e-9);
     try std.testing.expectApproxEqAbs(30 + 30 * @sin(std.math.pi / 6.0), tip.y, 1e-9);
     // A change block: nothing moves until the sketch is read.
     const gen = b.generation;
-    b.set("w", "100");
-    b.set("a", "-20");
+    b.set(w, 100);
+    b.set(a, -20);
     try std.testing.expectEqual(gen, b.generation);
     tip = b.where(lever.end()).?;
     try std.testing.expectEqual(gen + 1, b.generation);
     try std.testing.expectApproxEqAbs(100 + 50 * @cos(std.math.degreesToRadians(-20.0)), tip.x, 1e-9);
     try std.testing.expectApproxEqAbs(50 + 50 * @sin(std.math.degreesToRadians(-20.0)), tip.y, 1e-9);
+    try std.testing.expectApproxEqAbs(@as(f64, 50), b.value(h).?, 1e-12);
     const c = b.where(hole.centre()).?;
     try std.testing.expectApproxEqAbs(@as(f64, 50), c.x, 1e-9);
     var arena: std.heap.ArenaAllocator = .init(ga);
     defer arena.deinit();
     try std.testing.expectEqual(@as(usize, 0), (try b.sketch.analyse(ga, arena.allocator())).dof);
     // Setting what it already is solves nothing; a change it cannot take
-    // is undone whole.
-    b.set("w", "100");
+    // (a negative width) is undone whole.
+    b.set(w, 100);
     _ = b.where(lever.end());
     try std.testing.expectEqual(gen + 1, b.generation);
-    b.set("w", "70");
-    b.set("a", "nonsense");
+    b.set(w, -70);
+    b.set(a, 10);
     try std.testing.expectError(error.Failed, b.end());
-    try std.testing.expectEqual(error.UnknownName, b.rejected.?);
-    try std.testing.expectApproxEqAbs(@as(f64, 100), b.value("w").?, 1e-12);
+    try std.testing.expectEqual(error.Negative, b.rejected.?);
+    try std.testing.expectApproxEqAbs(@as(f64, 100), b.value(w).?, 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 50), b.where(hole.centre()).?.x, 1e-9);
+    tip = b.where(lever.end()).?;
+    try std.testing.expectApproxEqAbs(50 + 50 * @sin(std.math.degreesToRadians(-20.0)), tip.y, 1e-9);
 }
 
 test "block: a failure names its step and line" {
     var b: Block = .init(std.testing.allocator);
     defer b.deinit();
-    b.param("w", "60");
-    _ = b.rectangle(.origin, "w", "w / 2");
-    _ = b.at(@src()).circle(.xy("w", "nowhere"), "3");
+    const e = &b.ex;
+    const w = e.param("w");
+    b.set(w, 60);
+    _ = b.rectangle(.origin, w, e.div(w.value(), 2));
+    _ = b.at(@src()).circle(.xy(w.value(), e.num(0)), e.neg(w.value()));
     try std.testing.expectError(error.Failed, b.end());
     const f = b.failure().?;
     try std.testing.expectEqual(@as(u32, 1), @intFromEnum(f.step.?));
     try std.testing.expect(f.src != null);
-    try std.testing.expectEqual(error.UnknownName, f.err);
+    try std.testing.expectEqual(error.Negative, f.err);
+}
+
+test "block: an input never given fails the parameters" {
+    var b: Block = .init(std.testing.allocator);
+    defer b.deinit();
+    const r = b.param("r");
+    _ = b.circle(.origin, r);
+    try std.testing.expectError(error.Failed, b.end());
+    try std.testing.expectEqual(@as(?StepId, null), b.failure().?.step);
+    try std.testing.expectEqual(error.Unassigned, b.failure().?.err);
 }

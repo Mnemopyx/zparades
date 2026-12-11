@@ -71,6 +71,9 @@ pub const block = @import("block.zig");
 pub const Block = block.Block;
 /// Typed units (mm and degrees as base), every unit STEP carries.
 pub const units = @import("units.zig");
+/// Native expressions (no formula strings): a builder of an expression
+/// graph over named parameters, evaluated in dependency order.
+pub const expression = @import("expression.zig");
 /// Remote calls (MCP, extensions): wrappers generated from `block.api`,
 /// handles, domains checked per interface and client.
 pub const rpc = @import("rpc.zig");
@@ -387,4 +390,5 @@ test {
     _ = units;
     _ = rpc;
     _ = @import("tests.zig");
+    _ = expression;
 }

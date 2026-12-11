@@ -4,11 +4,12 @@
 //! each returning a reference the next can use, no `try` until `end`. Each
 //! step adds the constraints that make it what it says (coincident corners,
 //! level and upright sides, distances, an angle, radii), and every
-//! dimension is an expression over two parameters:
+//! dimension is a native expression (built with the block's expression
+//! builder, no formula strings) over two input parameters:
 //!
 //!     w   the plate's width (mm)          Left / Right, or w=<mm> to start
 //!     a   the lever's angle (degrees)     Up / Down, a drag of the lever's tip, or a=<deg>
-//!     h = w / 2                           the plate's height and the lever's length
+//!     h, assigned w / 2                   the plate's height and the lever's length
 //!
 //! The hole sits at the plate's middle with radius h / 4; the lever starts
 //! at the plate's top-right corner, h long, at a to the horizontal, with a
@@ -33,34 +34,45 @@ const c = @import("sdl");
 
 const Point = zp.Point;
 
-/// The sketch, written as a block, and what the window needs of it.
+/// The sketch, written as a block, and what the window needs of it. Made
+/// in place (`init`): the block's parameters point at its expressions.
 const Model = struct {
     b: sk.Block,
     lever: sk.block.Line,
+    /// The inputs (named parameters; the values come with `set`).
+    width: sk.block.Param,
+    angle: sk.block.Param,
     /// Degrees of freedom left, as of `seen`, the block's generation.
     dof: usize = 0,
     seen: u64 = std.math.maxInt(u64),
 
-    fn init(gpa: std.mem.Allocator, w0: f64, a0: f64) !Model {
-        var m: Model = .{ .b = .init(gpa), .lever = undefined };
+    fn init(m: *Model, gpa: std.mem.Allocator, w0: f64, a0: f64) !void {
+        m.* = .{ .b = .init(gpa), .lever = undefined, .width = undefined, .angle = undefined };
         const b = &m.b;
+        const e = &b.ex;
 
-        // The parameters: every dimension below is an expression over them.
+        // The parameters: w and a are inputs, h is assigned from w. Every
+        // dimension below is an expression over them, built, not parsed.
+        const w = e.param("w");
+        const a = e.param("a");
+        const h = e.param("h");
+        m.width = w;
+        m.angle = a;
         m.drive(w0, a0);
-        b.param("h", "w / 2");
+        h.assign(e.div(w.value(), 2));
 
         // A plate, a hole at its middle, and a lever from its top-right
         // corner with a boss at its tip.
-        const plate = b.rectangle(.origin, "w", "h");
-        _ = b.circle(.xy("w / 2", "h / 2"), "h / 4");
-        m.lever = b.line(plate.corner(.top_right), "h", "a");
-        _ = b.circle(m.lever.end(), "h / 6");
+        const plate = b.rectangle(.origin, w, h);
+        _ = b.circle(.xy(e.div(w.value(), 2), e.div(h.value(), 2)), e.div(h.value(), 4));
+        m.lever = b.line(plate.corner(.top_right), h, a);
+        _ = b.circle(m.lever.end(), e.div(h.value(), 6));
 
-        b.end() catch |e| {
+        b.end() catch |err| {
             if (b.failure()) |f| std.debug.print("the sketch failed: {f}\n", .{f});
-            return e;
+            b.deinit();
+            return err;
         };
-        return m;
     }
 
     fn deinit(m: *Model) void {
@@ -69,21 +81,19 @@ const Model = struct {
 
     /// The parameters as the sketch has them (any change recorded since is
     /// applied, and the sketch solved, when they are read).
-    fn w(m: *Model) f64 {
-        return m.b.value("w") orelse 0;
+    fn widthNow(m: *Model) f64 {
+        return m.b.value(m.width) orelse 0;
     }
-    fn a(m: *Model) f64 {
-        return m.b.value("a") orelse 0;
+    fn angleNow(m: *Model) f64 {
+        return m.b.value(m.angle) orelse 0;
     }
 
-    /// Records a change of the parameters; nothing is solved here. Whatever
+    /// Records a change of the inputs; nothing is solved here. Whatever
     /// draws or reads the sketch next applies it (a change the sketch cannot
     /// take is undone by the block, the last good values kept).
     fn drive(m: *Model, w_: f64, a_: f64) void {
-        var bw: [32]u8 = undefined;
-        var ba: [32]u8 = undefined;
-        m.b.set("w", std.fmt.bufPrint(&bw, "{d}", .{std.math.clamp(w_, 10, 400)}) catch unreachable);
-        m.b.set("a", std.fmt.bufPrint(&ba, "{d}", .{@mod(a_ + 180, 360) - 180}) catch unreachable);
+        m.b.set(m.width, std.math.clamp(w_, 10, 400));
+        m.b.set(m.angle, @mod(a_ + 180, 360) - 180);
     }
 
     /// Degrees of freedom left, analysed again when the sketch has moved.
@@ -234,8 +244,8 @@ const Display = struct {
         const segs = try d.gpa.dupe(zp.Segment, try m.b.physical(scratch.allocator()));
         const snap: Snapshot = .{
             .segs = segs,
-            .w = m.w(),
-            .a = m.a(),
+            .w = m.widthNow(),
+            .a = m.angleNow(),
             .corner = m.corner(),
             .dof = m.freedom(d.gpa),
             .rejected = m.b.rejected,
@@ -460,7 +470,8 @@ pub fn main(init: std.process.Init) !void {
     }
 
     // The example: this thread, from start to end. Its model first.
-    var m = try Model.init(gpa, w0, a0);
+    var m: Model = undefined;
+    try m.init(gpa, w0, a0);
     defer m.deinit();
 
     // The handoff: the display starts on a thread of its own.
