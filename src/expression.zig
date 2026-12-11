@@ -19,9 +19,11 @@
 //!     defer v.deinit(gpa);
 //!     v.of(d)                                 // 67.08…
 //!
-//! Evaluation orders the assignments by what they read (whatever order
-//! they were recorded in), refuses a cycle, and runs each node's eval
-//! function once, children first. A parameter no assignment gives a value
+//! Evaluation compiles the graph to a flat bytecode (`Program`), ordered
+//! by what each instruction reads (assignments in whatever order they were
+//! recorded), a cycle refused, and runs it in one labeled-switch loop. A
+//! compiled program keeps per input the instructions that depend on it, so
+//! after `set` its `run` recomputes only those. A parameter no assignment gives a value
 //! is an input: its value comes with `evaluate`, or evaluation fails
 //! (`error.Unassigned`). Angles are degrees (`sin`, `cos`, `tan` take them;
 //! `asin`, `acos`, `atan`, `atan2` give them); lengths are the caller's unit.
@@ -250,96 +252,332 @@ pub const Builder = struct {
         return b.assignmentOf(p.id) == null;
     }
 
-    /// Evaluates the graph: the inputs given their values, every
-    /// assignment run once, in the order of what it reads, then every
-    /// expression built (each node once, what it reads first). The values are
-    /// allocated from `a` (`Values.deinit`).
-    pub fn evaluate(b: *const Builder, a: Allocator, inputs: []const struct { Param, f64 }) Error!Values {
-        if (b.err) |e| return e;
-        var v: Values = .{
-            .params = try a.alloc(?f64, b.names.items.len),
-            .nodes = try a.alloc(?f64, b.nodes.items.len),
-        };
-        errdefer v.deinit(a);
-        @memset(v.params, null);
-        @memset(v.nodes, null);
-        for (inputs) |in| {
-            if (b.assignmentOf(in[0].id) != null) return error.Reassigned;
-            v.params[@intFromEnum(in[0].id)] = in[1];
-        }
-        // Each assignment once: a parameter's value is asked for, its
-        // assignment run first (depth first; on the path: a cycle).
-        const state = try a.alloc(State, b.names.items.len);
-        defer a.free(state);
-        @memset(state, .todo);
-        var ev: Eval = .{ .b = b, .v = &v, .state = state };
-        for (b.assignments.items) |as| _ = try ev.param(as.param);
-        // Then every other node, so each expression built has its value.
-        for (0..b.nodes.items.len) |i| _ = try ev.node(@enumFromInt(i));
-        return v;
+    /// Compiles the graph (`Program.compile`) and runs it once for
+    /// `inputs`. The program is allocated from `a` (`Program.deinit`).
+    pub fn evaluate(b: *const Builder, a: Allocator, inputs: []const struct { Param, f64 }) Error!Program {
+        var p = try Program.compile(b, a, inputs);
+        errdefer p.deinit(a);
+        try p.runAll();
+        return p;
     }
 };
 
-/// The values of an evaluation: per parameter and per node.
-pub const Values = struct {
-    params: []?f64,
-    nodes: []?f64,
+/// One instruction: `slots[dst] = op(slots[x], slots[y])` (`y` unused by a
+/// unary op). Instructions are stored in an order where every slot is
+/// written before it is read.
+pub const Inst = struct { op: Op, dst: u32, x: u32, y: u32 };
 
-    pub fn deinit(v: *Values, a: Allocator) void {
-        a.free(v.params);
-        a.free(v.nodes);
+/// The bytecode's operations: the unary ones, then the binary ones.
+pub const Op = blk: {
+    const u = std.meta.fieldNames(Unary);
+    const bi = std.meta.fieldNames(Binary);
+    var names: [u.len + bi.len][]const u8 = undefined;
+    var values: [u.len + bi.len]u8 = undefined;
+    for (u, 0..) |f, i| names[i] = f;
+    for (bi, 0..) |f, i| names[u.len + i] = f;
+    for (&values, 0..) |*v, i| v.* = i;
+    break :blk @Enum(u8, .exhaustive, &names, &values);
+};
+
+const n_unary = std.meta.fieldNames(Unary).len;
+
+fn opOf(n: Node) Op {
+    return switch (n) {
+        .unary => |u| @enumFromInt(@intFromEnum(u.op)),
+        .binary => |o| @enumFromInt(n_unary + @as(usize, @intFromEnum(o.op))),
+        else => unreachable,
+    };
+}
+
+/// A builder's graph compiled (the owner, 2026-12-11): a flat bytecode,
+/// ordered so each instruction's operands are computed before it, run by
+/// one labeled-switch loop (`continue :dispatch`: each operation's handler
+/// jumps straight to the next one's). Each node has a slot; a number's
+/// slot is filled when compiled, a parameter read shares the slot of what
+/// gives the parameter its value (its assignment's expression, or the
+/// input's own slot), so assignments cost nothing at run time.
+///
+/// Dependency analysis is done once, when compiled: per input, the
+/// instructions that read it, directly or through others. `set` marks an
+/// input changed; `run` recomputes only the instructions that depend on the
+/// inputs changed since, in program order. Every builder source format
+/// (the builder's calls, and later text or a saved program) is lowered to
+/// the same graph and so to this bytecode.
+pub const Program = struct {
+    code: []Inst,
+    /// The values: one slot per node, then one per parameter (an input's).
+    slots: []f64,
+    /// Per node, its slot (a parameter read: the parameter's).
+    node_slot: []u32,
+    /// Per parameter, its slot (null: never resolved).
+    param_slot: []?u32,
+    /// Per parameter, whether it is an input.
+    input: []bool,
+    /// Per input parameter, the instructions depending on it (sorted),
+    /// as ranges into `dep_list`.
+    dep_start: []u32,
+    dep_list: []u32,
+    /// Inputs changed since the last run.
+    changed: std.DynamicBitSetUnmanaged,
+    /// Scratch: the instructions to run.
+    dirty: std.DynamicBitSetUnmanaged,
+    todo: []u32,
+    /// The instructions the last run executed (for measurement and tests).
+    last_ran: usize = 0,
+
+    pub fn deinit(p: *Program, a: Allocator) void {
+        a.free(p.code);
+        a.free(p.slots);
+        a.free(p.node_slot);
+        a.free(p.param_slot);
+        a.free(p.input);
+        a.free(p.dep_start);
+        a.free(p.dep_list);
+        p.changed.deinit(a);
+        p.dirty.deinit(a);
+        a.free(p.todo);
     }
 
-    /// A parameter's value (null: neither assigned nor given).
-    pub fn of(v: Values, p: Param) ?f64 {
-        const i = @intFromEnum(p.id);
-        return if (i < v.params.len) v.params[i] else null;
+    /// Lowers `b`'s graph: every node reached (each expression built gets
+    /// its value), ordered by what it reads; assignments resolved by
+    /// sharing slots, a cycle refused. `inputs` gives the inputs their
+    /// first values; one that is read and not given is error.Unassigned.
+    pub fn compile(b: *const Builder, a: Allocator, inputs: []const struct { Param, f64 }) Error!Program {
+        if (b.err) |e| return e;
+        const nn = b.nodes.items.len;
+        const np = b.names.items.len;
+        var code: std.ArrayList(Inst) = .empty;
+        errdefer code.deinit(a);
+        const slots = try a.alloc(f64, nn + np);
+        errdefer a.free(slots);
+        @memset(slots, 0);
+        const node_slot = try a.alloc(u32, nn);
+        errdefer a.free(node_slot);
+        const param_slot = try a.alloc(?u32, np);
+        errdefer a.free(param_slot);
+        @memset(param_slot, null);
+        const input = try a.alloc(bool, np);
+        errdefer a.free(input);
+        for (input, 0..) |*in, i| in.* = b.assignmentOf(@enumFromInt(i)) == null;
+        var given = try std.DynamicBitSetUnmanaged.initEmpty(a, np);
+        defer given.deinit(a);
+        for (inputs) |in| {
+            const i = @intFromEnum(in[0].id);
+            if (!input[i]) return error.Reassigned;
+            slots[nn + i] = in[1];
+            given.set(i);
+        }
+        // Depth first from every node: children (and the assignments of
+        // the parameters read) first, so the code is in dependency order.
+        const done = try a.alloc(bool, nn);
+        defer a.free(done);
+        @memset(done, false);
+        const state = try a.alloc(State, np);
+        defer a.free(state);
+        @memset(state, .todo);
+        var lw: Lower = .{ .b = b, .a = a, .code = &code, .slots = slots, .node_slot = node_slot, .param_slot = param_slot, .input = input, .given = &given, .done = done, .state = state };
+        for (b.assignments.items) |as| _ = try lw.param(as.param);
+        for (0..nn) |i| _ = try lw.node(@enumFromInt(i));
+
+        // Dependency analysis: who reads each slot, then per input every
+        // instruction reached from its slot.
+        const insts = code.items;
+        var readers: std.ArrayList(std.ArrayList(u32)) = .empty;
+        defer {
+            for (readers.items) |*r| r.deinit(a);
+            readers.deinit(a);
+        }
+        try readers.appendNTimes(a, .empty, slots.len);
+        for (insts, 0..) |in, k| {
+            try readers.items[in.x].append(a, @intCast(k));
+            if (@intFromEnum(in.op) >= n_unary and in.y != in.x)
+                try readers.items[in.y].append(a, @intCast(k));
+        }
+        var dep_start = try a.alloc(u32, np + 1);
+        errdefer a.free(dep_start);
+        var dep_list: std.ArrayList(u32) = .empty;
+        errdefer dep_list.deinit(a);
+        var seen = try std.DynamicBitSetUnmanaged.initEmpty(a, insts.len);
+        defer seen.deinit(a);
+        var stack: std.ArrayList(u32) = .empty;
+        defer stack.deinit(a);
+        for (0..np) |i| {
+            dep_start[i] = @intCast(dep_list.items.len);
+            if (!input[i]) continue;
+            seen.unsetAll();
+            stack.clearRetainingCapacity();
+            for (readers.items[nn + i].items) |k| try stack.append(a, k);
+            const from = dep_list.items.len;
+            while (stack.pop()) |k| {
+                if (seen.isSet(k)) continue;
+                seen.set(k);
+                try dep_list.append(a, k);
+                for (readers.items[insts[k].dst].items) |r| try stack.append(a, r);
+            }
+            std.mem.sort(u32, dep_list.items[from..], {}, std.sort.asc(u32));
+        }
+        dep_start[np] = @intCast(dep_list.items.len);
+
+        var changed = try std.DynamicBitSetUnmanaged.initEmpty(a, np);
+        errdefer changed.deinit(a);
+        var dirty = try std.DynamicBitSetUnmanaged.initEmpty(a, insts.len);
+        errdefer dirty.deinit(a);
+        const todo = try a.alloc(u32, insts.len);
+        errdefer a.free(todo);
+        const code_s = try code.toOwnedSlice(a);
+        errdefer a.free(code_s);
+        return .{
+            .code = code_s,
+            .slots = slots,
+            .node_slot = node_slot,
+            .param_slot = param_slot,
+            .input = input,
+            .dep_start = dep_start,
+            .dep_list = try dep_list.toOwnedSlice(a),
+            .changed = changed,
+            .dirty = dirty,
+            .todo = todo,
+        };
     }
 
-    /// An expression's value.
-    pub fn get(v: Values, e: Expr) ?f64 {
+    /// Gives input `p` value `v`, to take effect at the next `run` (only
+    /// what depends on it is recomputed). error.Reassigned if `p` is
+    /// assigned, not an input.
+    pub fn set(p: *Program, param: Param, v: f64) error{Reassigned}!void {
+        const i = @intFromEnum(param.id);
+        if (i >= p.input.len or !p.input[i]) return error.Reassigned;
+        const s = p.param_slot[i] orelse @as(u32, @intCast(p.node_slot.len + i));
+        if (p.slots[s] == v) return;
+        p.slots[s] = v;
+        p.changed.set(i);
+    }
+
+    /// Recomputes the instructions that depend on the inputs changed since
+    /// the last run, in program order.
+    pub fn run(p: *Program) Error!void {
+        var n: usize = 0;
+        var it = p.changed.iterator(.{});
+        if (it.next()) |first| {
+            p.dirty.unsetAll();
+            var i: ?usize = first;
+            while (i) |k| : (i = it.next()) {
+                for (p.dep_list[p.dep_start[k]..p.dep_start[k + 1]]) |d| p.dirty.set(d);
+            }
+            var d = p.dirty.iterator(.{});
+            while (d.next()) |k| : (n += 1) p.todo[n] = @intCast(k);
+        }
+        p.changed.unsetAll();
+        p.last_ran = n;
+        return p.exec(p.todo[0..n]);
+    }
+
+    /// Runs every instruction.
+    pub fn runAll(p: *Program) Error!void {
+        for (p.todo, 0..) |*t, k| t.* = @intCast(k);
+        p.changed.unsetAll();
+        p.last_ran = p.code.len;
+        return p.exec(p.todo);
+    }
+
+    /// The dispatch loop: one handler per operation (`inline else`), each
+    /// ending in a jump straight to the next instruction's handler.
+    fn exec(p: *Program, list: []const u32) Error!void {
+        if (list.len == 0) return;
+        const s = p.slots;
+        const code = p.code;
+        var pc: usize = 0;
+        var in = code[list[0]];
+        const nu = n_unary;
+        dispatch: switch (in.op) {
+            inline else => |op| {
+                const k = @intFromEnum(op);
+                const r = if (k < nu)
+                    try @call(.always_inline, unary, .{ @as(Unary, @enumFromInt(k)), s[in.x] })
+                else
+                    try @call(.always_inline, binary, .{ @as(Binary, @enumFromInt(k - nu)), s[in.x], s[in.y] });
+                if (!std.math.isFinite(r)) return error.Domain;
+                s[in.dst] = r;
+                pc += 1;
+                if (pc == list.len) return;
+                in = code[list[pc]];
+                continue :dispatch in.op;
+            },
+        }
+    }
+
+    /// A parameter's value (null: never read nor given).
+    pub fn of(p: Program, param: Param) ?f64 {
+        const i = @intFromEnum(param.id);
+        if (i >= p.param_slot.len) return null;
+        return p.slots[p.param_slot[i] orelse return null];
+    }
+
+    /// An expression's value (null: built after the program was compiled).
+    pub fn get(p: Program, e: Expr) ?f64 {
         const i = @intFromEnum(e.id);
-        return if (i < v.nodes.len) v.nodes[i] else null;
+        return if (i < p.node_slot.len) p.slots[p.node_slot[i]] else null;
     }
 };
 
 const State = enum(u2) { todo, running, done };
 
-const Eval = struct {
+/// The lowering: nodes into instructions, children first.
+const Lower = struct {
     b: *const Builder,
-    v: *Values,
+    a: Allocator,
+    code: *std.ArrayList(Inst),
+    slots: []f64,
+    node_slot: []u32,
+    param_slot: []?u32,
+    input: []bool,
+    given: *std.DynamicBitSetUnmanaged,
+    done: []bool,
     state: []State,
 
-    fn param(ev: *Eval, p: ParamId) Error!f64 {
+    /// The slot holding parameter `p`'s value.
+    fn param(lw: *Lower, p: ParamId) Error!u32 {
         const i = @intFromEnum(p);
-        if (ev.v.params[i]) |x| if (ev.state[i] != .running) return x;
-        const at = ev.b.assignmentOf(p) orelse return error.Unassigned;
-        switch (ev.state[i]) {
+        switch (lw.state[i]) {
             .running => return error.Cycle,
-            .done => return ev.v.params[i].?,
+            .done => return lw.param_slot[i].?,
             .todo => {},
         }
-        ev.state[i] = .running;
-        const x = try ev.node(at);
-        ev.v.params[i] = x;
-        ev.state[i] = .done;
-        return x;
+        lw.state[i] = .running;
+        const s: u32 = if (lw.input[i]) blk: {
+            if (!lw.given.isSet(i)) return error.Unassigned;
+            break :blk @intCast(lw.node_slot.len + i);
+        } else try lw.node(lw.b.assignmentOf(p).?);
+        lw.param_slot[i] = s;
+        lw.state[i] = .done;
+        return s;
     }
 
-    /// A node's value: its children first, then its own eval function; each
-    /// node computed once per evaluation.
-    fn node(ev: *Eval, id: NodeId) Error!f64 {
+    /// The slot holding node `id`'s value, its instruction emitted.
+    fn node(lw: *Lower, id: NodeId) Error!u32 {
         const i = @intFromEnum(id);
-        if (ev.v.nodes[i]) |x| return x;
-        const x = switch (ev.b.nodes.items[i]) {
-            .num => |n| n,
-            .param => |p| try ev.param(p),
-            .unary => |u| try unary(u.op, try ev.node(u.x)),
-            .binary => |o| try binary(o.op, try ev.node(o.x), try ev.node(o.y)),
+        if (lw.done[i]) return lw.node_slot[i];
+        const n = lw.b.nodes.items[i];
+        const s: u32 = switch (n) {
+            .num => |x| blk: {
+                lw.slots[i] = x;
+                break :blk @intCast(i);
+            },
+            .param => |p| try lw.param(p),
+            .unary => |u| blk: {
+                const x = try lw.node(u.x);
+                try lw.code.append(lw.a, .{ .op = opOf(n), .dst = @intCast(i), .x = x, .y = x });
+                break :blk @intCast(i);
+            },
+            .binary => |o| blk: {
+                const x = try lw.node(o.x);
+                const y = try lw.node(o.y);
+                try lw.code.append(lw.a, .{ .op = opOf(n), .dst = @intCast(i), .x = x, .y = y });
+                break :blk @intCast(i);
+            },
         };
-        if (!std.math.isFinite(x)) return error.Domain;
-        ev.v.nodes[i] = x;
-        return x;
+        lw.node_slot[i] = s;
+        lw.done[i] = true;
+        return s;
     }
 };
 
@@ -426,4 +664,41 @@ test "expressions: what evaluation refuses" {
     // Assigned twice: kept, and returned by evaluate.
     s.assign(1);
     try std.testing.expectEqual(error.Reassigned, c.failure().?);
+}
+
+test "expressions: a change recomputes only what depends on it" {
+    const ga = std.testing.allocator;
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    const w = b.param("w");
+    const a = b.param("a");
+    const h = b.param("h");
+    const x = b.param("x");
+    const y = b.param("y");
+    h.assign(b.div(w.value(), 2)); // 1 instruction, on w
+    x.assign(b.mul(h.value(), b.cos(a.value()))); // 2, on w and a
+    y.assign(b.mul(h.value(), b.sin(a.value()))); // 2, on w and a
+    const area = b.mul(w.value(), h.value()); // 1, on w
+    var p = try Program.compile(&b, ga, &.{ .{ w, 60 }, .{ a, 0 } });
+    defer p.deinit(ga);
+    try p.runAll();
+    try std.testing.expectEqual(@as(usize, 6), p.code.len);
+    try std.testing.expectEqual(@as(f64, 30), p.of(x).?);
+    try std.testing.expectEqual(@as(f64, 1800), p.get(area).?);
+    // a changed: its four instructions only.
+    try p.set(a, 90);
+    try p.run();
+    try std.testing.expectEqual(@as(usize, 4), p.last_ran);
+    try std.testing.expectApproxEqAbs(@as(f64, 30), p.of(y).?, 1e-12);
+    try std.testing.expectApproxEqAbs(@as(f64, 0), p.of(x).?, 1e-12);
+    // Set to what it is: nothing runs.
+    try p.set(a, 90);
+    try p.run();
+    try std.testing.expectEqual(@as(usize, 0), p.last_ran);
+    // w changed: all but the cosine and sine of a.
+    try p.set(w, 100);
+    try p.run();
+    try std.testing.expectEqual(@as(usize, 4), p.last_ran);
+    try std.testing.expectEqual(@as(f64, 5000), p.get(area).?);
+    try std.testing.expectError(error.Reassigned, p.set(h, 1));
 }

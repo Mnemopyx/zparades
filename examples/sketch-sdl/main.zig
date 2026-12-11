@@ -184,6 +184,9 @@ const Snapshot = struct {
     a: f64 = 0,
     corner: Point = .{ .x = 0, .y = 0 },
     dof: usize = 0,
+    /// Instructions the last change recomputed, of the program's.
+    ran: usize = 0,
+    code: usize = 0,
     rejected: ?anyerror = null,
     generation: u64 = 0,
 };
@@ -248,6 +251,8 @@ const Display = struct {
             .a = m.angleNow(),
             .corner = m.corner(),
             .dof = m.freedom(d.gpa),
+            .ran = m.b.program.?.last_ran,
+            .code = m.b.program.?.code.len,
             .rejected = m.b.rejected,
             .generation = m.b.generation,
         };
@@ -410,7 +415,7 @@ const Display = struct {
             text(ren.?, @floatCast(20 * density), @floatCast(48 * density), ts, "Left/Right: w   Up/Down or drag: a   Shift: finer   R: reset", .{});
             if (snap.rejected == null) {
                 _ = c.SDL_SetRenderDrawColor(ren, 40, 130, 60, 255);
-                text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left", .{snap.dof});
+                text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left; {d}/{d} ops recomputed", .{ snap.dof, snap.ran, snap.code });
             } else {
                 _ = c.SDL_SetRenderDrawColor(ren, 180, 40, 40, 255);
                 text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "change undone: {s}", .{@errorName(snap.rejected.?)});

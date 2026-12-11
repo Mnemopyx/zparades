@@ -29,7 +29,8 @@
 //! Changing inputs is a block too (the owner, 2026-12-10): after `end`,
 //! `set` records a change and nothing else. Whatever reads the sketch
 //! (`physical`, `where`, `value`, `sync`) first applies the changes recorded
-//! since, together: the expressions evaluated again, every dimension given
+//! since, together: the expressions recomputed (only the instructions that
+//! depend on a changed input: `expression.Program`), every dimension given
 //! its new value, the sketch solved once. A change the sketch cannot take is
 //! undone as a whole (`rejected` says why) and the sketch stays as it was.
 //! So a display that draws from the block never solves by hand:
@@ -150,12 +151,13 @@ pub const Block = struct {
     solved: bool = false,
     /// Whether `end` has made the sketch (after it, `set` records changes).
     built: bool = false,
-    /// The inputs' values the sketch is solved for.
+    /// The inputs' first values (given before `end`).
     inputs: std.ArrayList(Input) = .empty,
     /// Input changes recorded since the sketch was last solved.
     pending: std.ArrayList(Input) = .empty,
-    /// The last evaluation (the values the sketch is solved for).
-    values: ?expression.Values = null,
+    /// The expressions compiled (at `end`): the values the sketch is solved
+    /// for. A change recomputes only what depends on the inputs it changed.
+    program: ?expression.Program = null,
     /// Why the last change block was undone (null: it was taken).
     rejected: ?anyerror = null,
     /// Counts the solves that changed the sketch: a display redraws when it moves.
@@ -174,7 +176,7 @@ pub const Block = struct {
     }
 
     pub fn deinit(b: *Block) void {
-        if (b.values) |*v| v.deinit(b.gpa);
+        if (b.program) |*p| p.deinit(b.gpa);
         b.ex.deinit();
         b.arena.deinit();
     }
@@ -215,25 +217,11 @@ pub const Block = struct {
         list.append(b.ar(), .{ .p = p.id, .v = v }) catch |e| b.fails(null, null, e);
     }
 
-    /// Evaluates the block's expressions for `inputs` (each a value the
-    /// caller owns; the last evaluation is replaced).
-    fn evaluate(b: *Block, inputs: []const Input) !expression.Values {
-        var given: std.ArrayList(struct { Param, f64 }) = .empty;
-        defer given.deinit(b.gpa);
-        for (inputs) |in| try given.append(b.gpa, .{ b.ex.paramOf(in.p), in.v });
-        return b.ex.evaluate(b.gpa, given.items);
-    }
-
-    fn keep(b: *Block, v: expression.Values) void {
-        if (b.values) |*old| old.deinit(b.gpa);
-        b.values = v;
-    }
-
     /// Gives every driving dimension its expression's value.
     fn applyValues(b: *Block) !void {
-        const v = b.values.?;
+        const p = &b.program.?;
         for (b.dims.items) |d| {
-            const x = v.get(d.e) orelse return error.Unassigned;
+            const x = p.get(d.e) orelse return error.Unassigned;
             try b.sketch.setValue(d.id, if (d.angle) std.math.degreesToRadians(x) else x);
         }
     }
@@ -247,46 +235,31 @@ pub const Block = struct {
         if (b.fail != null) return error.Failed;
         if (!b.built or b.pending.items.len == 0) return;
         defer b.pending.clearRetainingCapacity();
-        // The inputs as they would be after the change.
-        var next: std.ArrayList(Input) = .empty;
-        defer next.deinit(b.gpa);
-        next.appendSlice(b.gpa, b.inputs.items) catch |e| return b.failAll(e);
-        var changed = false;
-        for (b.pending.items) |c| {
-            for (next.items) |*in| {
-                if (in.p == c.p) {
-                    if (in.v != c.v) changed = true;
-                    in.v = c.v;
-                    break;
-                }
-            } else {
-                changed = true;
-                next.append(b.gpa, c) catch |e| return b.failAll(e);
-            }
-        }
-        if (!changed) return;
+        const p = &b.program.?;
+        // The inputs' values before the change, to undo it.
+        var old: std.ArrayList(f64) = .empty;
+        defer old.deinit(b.gpa);
+        for (b.pending.items) |c| old.append(b.gpa, p.of(b.ex.paramOf(c.p)) orelse 0) catch |e| return b.failAll(e);
         b.rejected = null;
         const err: ?anyerror = blk: {
-            const v = b.evaluate(next.items) catch |e| break :blk e;
-            b.keep(v);
+            for (b.pending.items) |c| p.set(b.ex.paramOf(c.p), c.v) catch |e| break :blk e;
+            if (p.changed.count() == 0) return;
+            p.run() catch |e| break :blk e;
             b.applyValues() catch |e| break :blk e;
             const res = b.sketch.solve(b.gpa) catch |e| break :blk e;
             if (!res.solved) break :blk error.NotSolved;
             break :blk null;
         };
         if (err) |e| {
-            // Undone whole: the inputs as they were, solved again.
+            // Undone whole: the inputs as they were, recomputed, solved again.
             b.rejected = e;
-            if (b.evaluate(b.inputs.items)) |v| {
-                b.keep(v);
-                b.applyValues() catch {};
-            } else |_| {}
+            for (b.pending.items, old.items) |c, v| p.set(b.ex.paramOf(c.p), v) catch {};
+            p.run() catch {};
+            b.applyValues() catch {};
             _ = b.sketch.solve(b.gpa) catch {};
             b.solved = true;
             return error.Failed;
         }
-        b.inputs.clearRetainingCapacity();
-        b.inputs.appendSlice(b.ar(), next.items) catch |e| return b.failAll(e);
         b.solved = true;
         b.generation += 1;
     }
@@ -307,10 +280,10 @@ pub const Block = struct {
     /// are applied first); null before `end` or if it has none.
     pub fn value(b: *Block, x: anytype) ?f64 {
         b.sync() catch {};
-        const v = b.values orelse return null;
+        const p = b.program orelse return null;
         return switch (@TypeOf(x)) {
-            Param => v.of(x),
-            Expr => v.get(x),
+            Param => p.of(x),
+            Expr => p.get(x),
             else => @compileError("a parameter or an expression"),
         };
     }
@@ -357,8 +330,10 @@ pub const Block = struct {
         if (b.built) return b.sync();
         b.built = true;
         if (b.ex.failure()) |e| return b.failAll(e);
-        const v = b.evaluate(b.inputs.items) catch |e| return b.failAll(e);
-        b.keep(v);
+        var given: std.ArrayList(struct { Param, f64 }) = .empty;
+        defer given.deinit(b.gpa);
+        for (b.inputs.items) |in| given.append(b.gpa, .{ b.ex.paramOf(in.p), in.v }) catch |e| return b.failAll(e);
+        b.program = b.ex.evaluate(b.gpa, given.items) catch |e| return b.failAll(e);
         for (b.steps.items, 0..) |s, i| {
             const id: StepId = @enumFromInt(i);
             const g = b.make(s) catch |e| {
@@ -385,7 +360,7 @@ pub const Block = struct {
     }
 
     fn eval(b: *Block, e: Expr) !f64 {
-        return b.values.?.get(e) orelse error.Unassigned;
+        return b.program.?.get(e) orelse error.Unassigned;
     }
 
     /// Where point `p` is now (after `end`), or null if it names nothing.
