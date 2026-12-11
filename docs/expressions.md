@@ -54,6 +54,35 @@ Built, as approved:
   - `lenient` (sheets): `any` is allowed, a plain number takes a unit where one is needed, and text "3" coerces to 3 and true to 1.
 - **Slots** are `{ n: f64, tag, aux }`. `aux` holds a text's index or an error's kind.
 
+## Comparisons, IF, ranges, quickening, clearing (built 2026-12-11)
+
+- **Comparisons and logic.**
+  - `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and_`, `or_` and `not` give booleans.
+  - Text compares with text, ignoring case.
+  - Numbers compare with numbers of the same unit; a plain number goes with any unit when lenient.
+  - Kinds that differ are unequal, and ordering them gives `#VALUE!`.
+  - Strict refuses a length compared with an angle.
+- **IF (`cond(c, a, b)`).** It is one `select` opcode that copies the chosen branch's slot, so text and booleans pass through.
+  - Strict needs a boolean condition and branches of one type.
+  - Lenient takes a number as a truth, and branches of different kinds give `any`.
+  - Both branches are kept computed, which is eager; lazy branches are to come.
+- **Ranges (`sum`, `product`, `minOf`, `maxOf`, `average`, `count`).**
+  - These are n-ary reductions over a list of expressions. A sheet's `A1:A4` is the list of its cells' values.
+  - Each is one opcode reading its operand slots from an argument list.
+  - Text and booleans in a range are skipped, as a spreadsheet does, and the first error value is passed on.
+  - Units must agree, or the result is `#VALUE!` at run time (refused at build time when strict). `average` of nothing is `#DIV/0!`.
+  - A range still has one reader edge per cell; range-shaped dependency edges come with the sheet front end.
+- **Quickening.**
+  - A generic opcode whose operands turn out plain (numbers, lengths, angles, booleans) rewrites itself in place, during the run, into the typed opcode for those tags (`quickened` counts these).
+  - Each typed opcode checks the tags it was made for. If a cell becomes text, the op rewrites itself back to generic and computes generically (`deopts`).
+  - A comparison or logic op is quickened only when both operands are of one kind.
+- **Clearing stale instructions.**
+  - When an edit replaces or drops a formula, or a formula is refused, its nodes are looked at highest first. Each one nothing reads any more is cleared: taken out of the reader lists so it never runs again.
+  - A cleared node used again by a later formula is lowered again.
+  - `keep(e)` protects an expression the caller reads that an edited formula also used.
+  - When cleared instructions are more than half the code, it is compacted (renumbered).
+  - A formula edited 40 times keeps the program the size of one.
+
 ## Measured
 
 Instructions run after each kind of edit:
@@ -67,9 +96,7 @@ Instructions run after each kind of edit:
 
 ## Next steps
 
-- **More types:** ranges and arrays (sheets), points and vectors (geometry), text-producing operations (concatenation), comparisons and `IF`, and more units (`units.zig`: areas, compound units).
-- **Functions with many arguments** (`SUM`, `IF`, lookups), and ranges as dependency edges to many cells, without one edge per cell.
-- **Compaction.** An edited formula leaves its old nodes behind, still readers of their inputs. Reference counts drop unreachable instructions from the reader lists, and slots are reused.
+- **More types:** arrays (sheets), points and vectors (geometry), text-producing operations (concatenation), lazy IF branches, lookups, range-shaped dependency edges, and more units (`units.zig`: areas, compound units).
 - **Fused operations** made at comptime (a parameter read plus add, multiply by a constant), and `@Vector` lanes to evaluate many parameter sets at once (sweeps, end-stop searches).
 - **Errors** should say which instruction, and so which node and which source span, went out of domain.
 - **Moving it to its own repository** when the owner decides. Nothing in it depends on zparades.

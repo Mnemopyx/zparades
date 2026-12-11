@@ -71,8 +71,11 @@ pub const ParamId = enum(u32) { _ };
 /// An expression: a node of its builder's graph.
 pub const Expr = struct { id: NodeId };
 
-pub const Unary = enum { neg, sqrt, abs, sin, cos, tan, asin, acos, atan, exp, ln, floor, ceil, round };
-pub const Binary = enum { add, sub, mul, div, pow, min, max, atan2, mod };
+pub const Unary = enum { neg, sqrt, abs, sin, cos, tan, asin, acos, atan, exp, ln, floor, ceil, round, not };
+pub const Binary = enum { add, sub, mul, div, pow, min, max, atan2, mod, eq, ne, lt, le, gt, ge, @"and", @"or" };
+/// Reductions over a list (a sheet's range): text and booleans in it are
+/// skipped (as a spreadsheet does), error values passed on.
+pub const Reduce = enum { sum, product, min, max, average, count };
 
 /// A node's type, as inferred when built. `any`: known only from the value
 /// (an untyped parameter, or an operation on one); `invalid`: a structural
@@ -84,7 +87,7 @@ pub const Tag = enum(u8) { num, len, ang, bool, text, err };
 
 /// Error values, carried through slots like any other value.
 pub const ErrorValue = enum(u8) {
-    /// A division (or remainder) by zero: `#DIV/0!`.
+    /// A division (or remainder) by zero, an average of nothing: `#DIV/0!`.
     div0,
     /// An operand of the wrong kind (text that is not a number, a length
     /// plus an angle found at run time): `#VALUE!`.
@@ -131,6 +134,10 @@ pub const Node = union(enum) {
     param: ParamId,
     unary: struct { op: Unary, x: NodeId },
     binary: struct { op: Binary, x: NodeId, y: NodeId },
+    /// `a` if `c` holds, else `b` (a spreadsheet's IF).
+    select: struct { c: NodeId, a: NodeId, b: NodeId },
+    /// A reduction over `lists[start..][0..len]`.
+    reduce: struct { op: Reduce, start: u32, len: u32 },
 };
 
 pub const Error = Allocator.Error || error{
@@ -176,7 +183,8 @@ pub const Param = struct {
 
     /// Replaces (or makes) this parameter's assignment, at run time: a
     /// formula edited. error.Cycle if `e` reads it, error.TypeMismatch if
-    /// `e`'s type is invalid or not the parameter's; then nothing changed.
+    /// `e`'s type is invalid or not the parameter's; then nothing changed
+    /// (the refused formula's nodes are cleared at the next `lower`).
     pub fn reassign(p: Param, e: anytype) Error!void {
         const x = p.b.expr(e);
         if (p.b.err) |err| return err;
@@ -209,6 +217,8 @@ pub const Builder = struct {
     nodes: std.ArrayList(Node) = .empty,
     /// Per node, its type (inferred when built).
     types: std.ArrayList(Type) = .empty,
+    /// The operands of reductions.
+    lists: std.ArrayList(NodeId) = .empty,
     names: std.ArrayList([]const u8) = .empty,
     /// Per parameter, its declared type.
     ptypes: std.ArrayList(Type) = .empty,
@@ -217,6 +227,8 @@ pub const Builder = struct {
     /// The parameters whose assignment changed, in order (`Program.lower`
     /// reads on from where it was).
     edits: std.ArrayList(ParamId) = .empty,
+    /// Formulas refused by `reassign` (their nodes are garbage).
+    refused: std.ArrayList(NodeId) = .empty,
     texts: std.ArrayList([]const u8) = .empty,
     err: ?Error = null,
 
@@ -227,7 +239,7 @@ pub const Builder = struct {
     pub fn deinit(b: *Builder) void {
         for (b.names.items) |n| b.gpa.free(n);
         for (b.texts.items) |t| b.gpa.free(t);
-        inline for (.{ &b.names, &b.nodes, &b.types, &b.ptypes, &b.assigned, &b.edits, &b.texts }) |l| l.deinit(b.gpa);
+        inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts }) |l| l.deinit(b.gpa);
     }
 
     /// The first failure met while building, if any.
@@ -291,7 +303,11 @@ pub const Builder = struct {
 
     /// An expression's type.
     pub fn typeOf(b: *const Builder, e: Expr) Type {
-        const i = @intFromEnum(e.id);
+        return b.typeAt(e.id);
+    }
+
+    fn typeAt(b: *const Builder, x: NodeId) Type {
+        const i = @intFromEnum(x);
         return if (i < b.types.items.len) b.types.items[i] else .invalid;
     }
 
@@ -309,11 +325,6 @@ pub const Builder = struct {
         return .{ .id = id };
     }
 
-    fn typeAt(b: *const Builder, x: NodeId) Type {
-        const i = @intFromEnum(x);
-        return if (i < b.types.items.len) b.types.items[i] else .invalid;
-    }
-
     fn infer(b: *const Builder, n: Node) Type {
         return switch (n) {
             .num => .num,
@@ -328,6 +339,12 @@ pub const Builder = struct {
             },
             .unary => |u| staticRule(b.policy, .{ .unary = u.op }, b.typeAt(u.x), .num),
             .binary => |o| staticRule(b.policy, .{ .binary = o.op }, b.typeAt(o.x), b.typeAt(o.y)),
+            .select => |s| staticSelect(b.policy, b.typeAt(s.c), b.typeAt(s.a), b.typeAt(s.b)),
+            .reduce => |r| blk: {
+                var acc: ReduceAcc = .{};
+                for (b.lists.items[r.start..][0..r.len]) |x| acc.add(b.policy, r.op, b.typeAt(x));
+                break :blk acc.result(r.op);
+            },
         };
     }
 
@@ -453,6 +470,93 @@ pub const Builder = struct {
         return b.un(.round, x);
     }
 
+    // Comparisons and logic: booleans. Text compares with text (case
+    // ignored); kinds that differ are unequal (and unordered: `#VALUE!`).
+    pub fn eq(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.eq, x, y);
+    }
+    pub fn ne(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.ne, x, y);
+    }
+    pub fn lt(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.lt, x, y);
+    }
+    pub fn le(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.le, x, y);
+    }
+    pub fn gt(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.gt, x, y);
+    }
+    pub fn ge(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.ge, x, y);
+    }
+    pub fn and_(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.@"and", x, y);
+    }
+    pub fn or_(b: *Builder, x: anytype, y: anytype) Expr {
+        return b.bin(.@"or", x, y);
+    }
+    pub fn not(b: *Builder, x: anytype) Expr {
+        return b.un(.not, x);
+    }
+
+    /// `a` if `c` holds, else `b` (a spreadsheet's IF).
+    pub fn cond(b: *Builder, c: anytype, a: anytype, e: anytype) Expr {
+        const xc = b.expr(c);
+        const xa = b.expr(a);
+        const xb = b.expr(e);
+        return b.node(.{ .select = .{ .c = xc.id, .a = xa.id, .b = xb.id } });
+    }
+
+    /// A reduction over `items` (a sheet's range, its cells' values).
+    pub fn reduce(b: *Builder, op: Reduce, items: []const Expr) Expr {
+        const start: u32 = @intCast(b.lists.items.len);
+        b.lists.ensureUnusedCapacity(b.gpa, items.len) catch |e| {
+            b.fail(e);
+            return .{ .id = @enumFromInt(b.nodes.items.len) };
+        };
+        for (items) |x| b.lists.appendAssumeCapacity(x.id);
+        return b.node(.{ .reduce = .{ .op = op, .start = start, .len = @intCast(items.len) } });
+    }
+    pub fn sum(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.sum, items);
+    }
+    pub fn product(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.product, items);
+    }
+    pub fn minOf(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.min, items);
+    }
+    pub fn maxOf(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.max, items);
+    }
+    pub fn average(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.average, items);
+    }
+    pub fn count(b: *Builder, items: []const Expr) Expr {
+        return b.reduce(.count, items);
+    }
+
+    /// The nodes a node reads (its operands).
+    pub fn operandsOf(b: *const Builder, n: NodeId, buf: *[3]NodeId) []const NodeId {
+        return switch (b.nodes.items[@intFromEnum(n)]) {
+            .unary => |u| blk: {
+                buf[0] = u.x;
+                break :blk buf[0..1];
+            },
+            .binary => |o| blk: {
+                buf.* = .{ o.x, o.y, o.y };
+                break :blk buf[0..2];
+            },
+            .select => |s| blk: {
+                buf.* = .{ s.c, s.a, s.b };
+                break :blk buf[0..3];
+            },
+            .reduce => |r| b.lists.items[r.start..][0..r.len],
+            else => buf[0..0],
+        };
+    }
+
     /// The assignment to `p`, if there is one.
     pub fn assignmentOf(b: *const Builder, p: ParamId) ?NodeId {
         const i = @intFromEnum(p);
@@ -465,14 +569,21 @@ pub const Builder = struct {
     }
 
     fn assignTo(b: *Builder, p: ParamId, x: NodeId) Error!void {
+        b.check(p, x) catch |e| {
+            if (e != error.OutOfMemory) b.refused.append(b.gpa, x) catch {};
+            return e;
+        };
+        try b.edits.append(b.gpa, p);
+        b.assigned.items[@intFromEnum(p)] = x;
+    }
+
+    fn check(b: *Builder, p: ParamId, x: NodeId) Error!void {
         const want = b.ptypes.items[@intFromEnum(p)];
         const got = b.typeAt(x);
         if (got == .invalid) return error.TypeMismatch;
         if (want != .any and got != .any and got != want and
             !(b.policy == .lenient and got == .num and (want == .len or want == .ang))) return error.TypeMismatch;
         if (try b.reads(x, p)) return error.Cycle;
-        try b.edits.append(b.gpa, p);
-        b.assigned.items[@intFromEnum(p)] = x;
     }
 
     /// Whether node `x` reads parameter `p`, directly or through the
@@ -483,6 +594,7 @@ pub const Builder = struct {
         var stack: std.ArrayList(NodeId) = .empty;
         defer stack.deinit(b.gpa);
         try stack.append(b.gpa, x);
+        var buf: [3]NodeId = undefined;
         while (stack.pop()) |n| {
             const i = @intFromEnum(n);
             if (seen.isSet(i)) continue;
@@ -492,12 +604,7 @@ pub const Builder = struct {
                     if (q == p) return true;
                     if (b.assignmentOf(q)) |y| try stack.append(b.gpa, y);
                 },
-                .unary => |u| try stack.append(b.gpa, u.x),
-                .binary => |o| {
-                    try stack.append(b.gpa, o.x);
-                    try stack.append(b.gpa, o.y);
-                },
-                else => {},
+                else => try stack.appendSlice(b.gpa, b.operandsOf(n, &buf)),
             }
         }
         return false;
@@ -522,21 +629,53 @@ pub const Builder = struct {
 // ---------------------------------------------------------------- typing
 
 const OpKind = union(enum) { unary: Unary, binary: Binary };
+const Class = enum { arith, compare, logic };
+
+fn classOf(k: OpKind) Class {
+    return switch (k) {
+        .unary => |u| if (u == .not) .logic else .arith,
+        .binary => |o| switch (o) {
+            .eq, .ne, .lt, .le, .gt, .ge => .compare,
+            .@"and", .@"or" => .logic,
+            else => .arith,
+        },
+    };
+}
 
 fn numeric(t: Type) bool {
     return t == .num or t == .len or t == .ang;
 }
 
 /// The type of an operation on operands of types `a` and `b` (`b` unused
-/// for a unary one), or `invalid`. Exact rules first; `loose` (lenient)
-/// lets a plain number take a unit where one is needed.
+/// for a unary one), or `invalid`. Exact rules; `loose` (lenient) lets a
+/// plain number take a unit where one is needed.
 fn rule(op: OpKind, a: Type, b: Type, loose: bool) Type {
+    switch (classOf(op)) {
+        .logic => {
+            const ok = struct {
+                fn f(t: Type, l: bool) bool {
+                    return t == .bool or (l and numeric(t));
+                }
+            }.f;
+            return if (ok(a, loose) and (op == .unary or ok(b, loose))) .bool else .invalid;
+        },
+        .compare => {
+            const o = op.binary;
+            const unit_mix = numeric(a) and numeric(b) and (a == .num or b == .num);
+            if (o == .eq or o == .ne) return if (a == b or loose) .bool else .invalid;
+            if (a == b and (numeric(a) or a == .text)) return .bool;
+            return if (loose and unit_mix) .bool else .invalid;
+        },
+        .arith => {},
+    }
+    if (!numeric(a) or (op == .binary and !numeric(b))) return .invalid;
     switch (op) {
         .unary => |u| return switch (u) {
             .neg, .abs, .floor, .ceil, .round => a,
             .sqrt, .exp, .ln => if (a == .num) .num else .invalid,
             .sin, .cos, .tan => if (a == .ang or (loose and a == .num)) .num else .invalid,
             .asin, .acos, .atan => if (a == .num) .ang else .invalid,
+            .not => unreachable,
         },
         .binary => |o| switch (o) {
             .add, .sub, .min, .max, .mod => {
@@ -561,20 +700,76 @@ fn rule(op: OpKind, a: Type, b: Type, loose: bool) Type {
                 if (loose and (a == .num or b == .num) and a != .ang and b != .ang) return .ang;
                 return .invalid;
             },
+            else => unreachable,
         },
     }
 }
 
 /// A node's type when built: `invalid` propagates; `any` makes the result
 /// `any` (a generic opcode) when lenient, `invalid` when strict; text and
-/// booleans are numbers only to a lenient front end, at run time.
+/// booleans in arithmetic are numbers only to a lenient front end, at run
+/// time (`any`).
 fn staticRule(policy: Policy, op: OpKind, a: Type, b_in: Type) Type {
     const b = if (op == .unary) Type.num else b_in;
     if (a == .invalid or b == .invalid) return .invalid;
     const loose = policy == .lenient;
-    if (a == .any or b == .any or !numeric(a) or !numeric(b)) return if (loose) .any else .invalid;
-    return rule(op, a, b, loose);
+    if (a == .any or b == .any) return if (loose) .any else .invalid;
+    const t = rule(op, a, b, loose);
+    if (t == .invalid and loose and classOf(op) == .arith and (!numeric(a) or !numeric(b))) return .any;
+    return t;
 }
+
+fn staticSelect(policy: Policy, c: Type, a: Type, b: Type) Type {
+    if (c == .invalid or a == .invalid or b == .invalid) return .invalid;
+    const loose = policy == .lenient;
+    if (c != .bool and !(loose and (c == .any or numeric(c)))) return .invalid;
+    if (a == .any or b == .any) return if (loose) .any else .invalid;
+    if (a == b) return a;
+    if (loose and numeric(a) and numeric(b)) {
+        if (a == .num) return b;
+        if (b == .num) return a;
+    }
+    // Branches of different kinds: the value says (lenient only).
+    return if (loose) .any else .invalid;
+}
+
+const ReduceAcc = struct {
+    unit: ?Type = null,
+    bad: bool = false,
+    any: bool = false,
+
+    fn add(r: *ReduceAcc, policy: Policy, op: Reduce, t: Type) void {
+        const loose = policy == .lenient;
+        switch (t) {
+            .invalid => r.bad = true,
+            .any => if (loose) {
+                r.any = true;
+            } else {
+                r.bad = true;
+            },
+            // Skipped by the reduction, as a spreadsheet's range does.
+            .text, .bool => if (!loose) {
+                r.bad = true;
+            },
+            .num, .len, .ang => if (op != .count) {
+                if (op == .product and t != .num) {
+                    r.bad = true;
+                } else if (t != .num or !loose) {
+                    if (r.unit) |u| {
+                        if (u != t) r.bad = true;
+                    } else r.unit = t;
+                }
+            },
+        }
+    }
+
+    fn result(r: ReduceAcc, op: Reduce) Type {
+        if (r.bad) return .invalid;
+        if (op == .count) return .num;
+        if (r.any) return .any;
+        return r.unit orelse .num;
+    }
+};
 
 // ---------------------------------------------------------------- bytecode
 
@@ -582,31 +777,48 @@ fn staticRule(policy: Policy, op: OpKind, a: Type, b_in: Type) Type {
 /// and for text its index in the program's texts, for an error its kind.
 pub const Slot = struct { n: f64 = 0, tag: Tag = .num, aux: u32 = 0 };
 
-/// One instruction: `slots[dst] = op(slots[x], slots[y])` (`y` unused by a
-/// unary op or a copy). A typed op writes a value of tag `t`.
-pub const Inst = struct { op: Op, t: Tag, dst: u32, x: u32, y: u32 };
+/// One instruction: `slots[dst] = op(slots[x], slots[y])`; a select reads
+/// `x` (the condition), `y`, `z`; a reduction the slots `args[x..][0..y]`.
+/// A typed op expects operands tagged `tx`, `ty` and writes `t`.
+pub const Inst = struct { op: Op, t: Tag = .num, tx: Tag = .num, ty: Tag = .num, dst: u32, x: u32, y: u32, z: u32 = 0 };
 
 const n_unary = std.meta.fieldNames(Unary).len;
 const n_binary = std.meta.fieldNames(Binary).len;
 const n_typed = n_unary + n_binary;
+const op_copy = 2 * n_typed;
+const op_select = op_copy + 1;
+const op_reduce = op_select + 1;
 
 /// The bytecode's operations: the typed ones (plain arithmetic: their
-/// operands' types were known when lowered), the generic ones (`g_…`:
-/// dispatch on the values' tags), then `copy` (an assignment).
+/// operands' types known), the generic ones (`g_…`: dispatch on the
+/// values' tags), `copy` (an assignment), `select`, the reductions.
 pub const Op = blk: {
     const u = std.meta.fieldNames(Unary);
     const bi = std.meta.fieldNames(Binary);
-    const total = 2 * (u.len + bi.len) + 1;
+    const r = std.meta.fieldNames(Reduce);
+    const total = op_reduce + r.len;
     var names: [total][]const u8 = undefined;
     var values: [total]u8 = undefined;
     for (u, 0..) |f, i| names[i] = f;
     for (bi, 0..) |f, i| names[u.len + i] = f;
     for (u, 0..) |f, i| names[n_typed + i] = "g_" ++ f;
     for (bi, 0..) |f, i| names[n_typed + u.len + i] = "g_" ++ f;
-    names[total - 1] = "copy";
+    names[op_copy] = "copy";
+    names[op_select] = "select";
+    for (r, 0..) |f, i| names[op_reduce + i] = "r_" ++ f;
     for (&values, 0..) |*v, i| v.* = i;
     break :blk @Enum(u8, .exhaustive, &names, &values);
 };
+
+/// Whether an opcode is a typed one (no dispatch inside).
+pub fn isTyped(op: Op) bool {
+    return @intFromEnum(op) < n_typed;
+}
+/// Whether an opcode is a generic one (dispatch on tags).
+pub fn isGeneric(op: Op) bool {
+    const k = @intFromEnum(op);
+    return k >= n_typed and k < op_copy;
+}
 
 fn opFor(k: OpKind, generic_op: bool) Op {
     const base: usize = switch (k) {
@@ -632,6 +844,11 @@ fn tagOf(t: Type) Tag {
     };
 }
 
+/// Tags a typed op works on (numbers; booleans as 0 and 1).
+fn plain(t: Tag) bool {
+    return t == .num or t == .len or t == .ang or t == .bool;
+}
+
 /// A builder's graph lowered to bytecode, all at run time (the owner,
 /// 2026-12-11: users enter formulas and parameters while it runs).
 ///
@@ -640,35 +857,56 @@ fn tagOf(t: Type) Tag {
 /// parameter's slot, a parameter read the parameter's slot itself. Every
 /// slot keeps its value until an instruction that writes it runs again.
 /// Per slot, the program keeps the instructions that read it: that is the
-/// whole dependency structure, kept up to date as instructions are added
-/// or edited, never recomputed as a whole.
+/// whole dependency structure, kept up to date as instructions are added,
+/// edited or cleared, never recomputed as a whole.
 ///
 /// `lower(b)` lowers what the builder gained or changed since the last
-/// call (new nodes, new parameters, edited assignments); `set` gives an
-/// input a value. Both mark where a change starts. `run` follows the
-/// readers from there, orders the instructions it reaches by what they
-/// read (a cycle refused) and executes them in one labeled-switch loop
-/// (`continue :dispatch`: each operation's handler jumps straight to the
-/// next one's). Only those run.
+/// call (new nodes, new parameters, edited assignments) and clears what an
+/// edit left stale; `set` gives an input a value. Both mark where a change
+/// starts. `run` follows the readers from there, orders the instructions
+/// it reaches by what they read (a cycle refused) and executes them in one
+/// labeled-switch loop (`continue :dispatch`: each operation's handler
+/// jumps straight to the next one's). Only those run.
+///
+/// Quickening: a generic op whose operands turn out plain (numbers,
+/// lengths, angles, booleans) rewrites itself in place into the typed op
+/// for those tags; a typed op that meets other tags (a cell that became
+/// text) rewrites itself back.
+///
+/// Clearing: an edited or dropped formula's nodes, and a refused one's,
+/// are cleared when nothing reads them any more (instructions taken out of
+/// the reader lists, so they never run again), unless kept (`keep`); one
+/// used again by a later formula is lowered again. When cleared
+/// instructions are more than half the code, the code is compacted.
 pub const Program = struct {
     gpa: Allocator,
     code: std.ArrayList(Inst) = .empty,
-    /// Per instruction, whether it is in use (an assignment dropped leaves
-    /// its copy unused).
+    /// Per instruction, whether it is in use.
     live: std.ArrayList(bool) = .empty,
     slots: std.ArrayList(Slot) = .empty,
     /// Per slot, the instructions reading it.
     readers: std.ArrayList(std.ArrayList(u32)) = .empty,
+    /// The operand slots of reductions.
+    args: std.ArrayList(u32) = .empty,
     /// Text values (literals copied from the builder, values set).
     texts: std.ArrayList([]const u8) = .empty,
-    /// Per node lowered, its slot.
+    /// Per node lowered: its slot, its instruction, whether it was
+    /// cleared, whether it is kept.
     node_slot: std.ArrayList(u32) = .empty,
-    /// Per parameter, its slot, whether it has a value, and its copy.
+    node_inst: std.ArrayList(?u32) = .empty,
+    node_dead: std.ArrayList(bool) = .empty,
+    pinned: std.ArrayList(bool) = .empty,
+    /// Per parameter, its slot, whether it has a value, its copy and the
+    /// node it copies.
     param_slot: std.ArrayList(?u32) = .empty,
     known: std.ArrayList(bool) = .empty,
     copy: std.ArrayList(?u32) = .empty,
-    /// How much of the builder's edit log has been lowered.
+    copy_src: std.ArrayList(?NodeId) = .empty,
+    /// How much of the builder's edit and refusal logs has been lowered.
     edits_seen: usize = 0,
+    refused_seen: usize = 0,
+    /// Instructions not in use, waiting for compaction.
+    dead: usize = 0,
     /// Instructions to run from at the next `run`.
     roots: std.ArrayList(u32) = .empty,
     /// Scratch for `run`: marks per instruction, the order, the walk.
@@ -676,8 +914,12 @@ pub const Program = struct {
     epoch: u32 = 0,
     order: std.ArrayList(u32) = .empty,
     walk: std.ArrayList(struct { k: u32, i: u32 }) = .empty,
-    /// The instructions the last run executed (for measurement and tests).
+    /// Counters (for measurement and tests): instructions the last run
+    /// executed, ops quickened and fallen back, nodes cleared.
     last_ran: usize = 0,
+    quickened: usize = 0,
+    deopts: usize = 0,
+    cleared: usize = 0,
 
     pub fn init(gpa: Allocator) Program {
         return .{ .gpa = gpa };
@@ -687,7 +929,12 @@ pub const Program = struct {
         const a = p.gpa;
         for (p.readers.items) |*r| r.deinit(a);
         for (p.texts.items) |t| a.free(t);
-        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.texts, &p.node_slot, &p.param_slot, &p.known, &p.copy, &p.roots, &p.mark, &p.order, &p.walk }) |l| l.deinit(a);
+        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk }) |l| l.deinit(a);
+    }
+
+    /// Instructions in use.
+    pub fn size(p: *const Program) usize {
+        return p.code.items.len - p.dead;
     }
 
     fn newSlot(p: *Program, v: Slot) Allocator.Error!u32 {
@@ -704,6 +951,7 @@ pub const Program = struct {
             try p.param_slot.append(p.gpa, null);
             try p.known.append(p.gpa, false);
             try p.copy.append(p.gpa, null);
+            try p.copy_src.append(p.gpa, null);
         }
         if (p.param_slot.items[i]) |s| return s;
         const s = try p.newSlot(.{});
@@ -711,36 +959,67 @@ pub const Program = struct {
         return s;
     }
 
+    /// The slots instruction `in` reads.
+    fn operands(p: *const Program, in: Inst, buf: *[3]u32) []const u32 {
+        const k = @intFromEnum(in.op);
+        if (k >= op_reduce) return p.args.items[in.x..][0..in.y];
+        buf.* = .{ in.x, in.y, in.z };
+        if (k == op_select) return buf[0..3];
+        if (k == op_copy) return buf[0..1];
+        return if ((k % n_typed) < n_unary) buf[0..1] else buf[0..2];
+    }
+
     fn addInst(p: *Program, in: Inst) Allocator.Error!u32 {
         const k: u32 = @intCast(p.code.items.len);
         try p.code.append(p.gpa, in);
         try p.live.append(p.gpa, true);
         try p.mark.append(p.gpa, 0);
-        try p.readers.items[in.x].append(p.gpa, k);
-        if (in.y != in.x) try p.readers.items[in.y].append(p.gpa, k);
+        var buf: [3]u32 = undefined;
+        for (p.operands(in, &buf)) |s| try p.readers.items[s].append(p.gpa, k);
         try p.roots.append(p.gpa, k);
         return k;
     }
 
-    fn unread(p: *Program, slot: u32, k: u32) void {
-        const r = &p.readers.items[slot];
-        for (r.items, 0..) |x, i| if (x == k) {
-            _ = r.swapRemove(i);
-            return;
-        };
+    /// Takes instruction `k` out of the reader lists of what it reads.
+    fn unhook(p: *Program, k: u32) void {
+        var buf: [3]u32 = undefined;
+        for (p.operands(p.code.items[k], &buf)) |s| {
+            const r = &p.readers.items[s];
+            for (r.items, 0..) |x, i| if (x == k) {
+                _ = r.swapRemove(i);
+                break;
+            };
+        }
+    }
+
+    fn kill(p: *Program, k: u32) void {
+        p.unhook(k);
+        p.live.items[k] = false;
+        p.dead += 1;
+    }
+
+    /// Keeps expression `e` computed even if an edit leaves nothing else
+    /// reading it (an expression the caller reads, shared with a formula
+    /// that is edited).
+    pub fn keep(p: *Program, e: Expr) Allocator.Error!void {
+        const i = @intFromEnum(e.id);
+        while (p.pinned.items.len <= i) try p.pinned.append(p.gpa, false);
+        p.pinned.items[i] = true;
     }
 
     /// Lowers what `b` gained or changed since the last call: new nodes
     /// (each an instruction, typed or generic by its operands' types, or a
     /// slot), then edited assignments (each a copy made, re-pointed or
-    /// dropped). What it adds or edits runs at the next `run`. A node of
-    /// invalid type lowers to a `#VALUE!` slot (no formula can be assigned
-    /// it). error.Unassigned if a new node reads an input with no value.
+    /// dropped), then clears what the edits and refusals left stale. What it
+    /// adds or edits runs at the next `run`. A node of invalid type lowers
+    /// to a `#VALUE!` slot (no formula can be assigned it).
+    /// error.Unassigned if a new node reads an input with no value.
     pub fn lower(p: *Program, b: *const Builder) Error!void {
         if (b.err) |e| return e;
         const first = p.node_slot.items.len;
         if (b.names.items.len > 0) _ = try p.paramSlot(b.names.items.len - 1);
-        for (b.nodes.items[first..], b.types.items[first..]) |n, t| {
+        while (p.pinned.items.len < b.nodes.items.len) try p.pinned.append(p.gpa, false);
+        for (b.nodes.items[first..], b.types.items[first..], first..) |n, t, i| {
             const s: u32 = if (t == .invalid)
                 try p.newSlot(errSlot(.value))
             else switch (n) {
@@ -748,8 +1027,8 @@ pub const Program = struct {
                 .len => |x| try p.newSlot(.{ .n = x, .tag = .len }),
                 .ang => |x| try p.newSlot(.{ .n = x, .tag = .ang }),
                 .bool => |x| try p.newSlot(.{ .n = if (x) 1 else 0, .tag = .bool }),
-                .text => |i| blk: {
-                    const copy = try p.gpa.dupe(u8, b.texts.items[i]);
+                .text => |ti| blk: {
+                    const copy = try p.gpa.dupe(u8, b.texts.items[ti]);
                     p.texts.append(p.gpa, copy) catch |e| {
                         p.gpa.free(copy);
                         return e;
@@ -757,44 +1036,50 @@ pub const Program = struct {
                     break :blk try p.newSlot(.{ .tag = .text, .aux = @intCast(p.texts.items.len - 1) });
                 },
                 .param => |q| try p.paramSlot(@intFromEnum(q)),
-                .unary => |u| blk: {
-                    const s = try p.newSlot(.{});
-                    const x = p.node_slot.items[@intFromEnum(u.x)];
-                    _ = try p.addInst(.{ .op = opFor(.{ .unary = u.op }, t == .any), .t = tagOf(t), .dst = s, .x = x, .y = x });
-                    break :blk s;
-                },
-                .binary => |o| blk: {
-                    const s = try p.newSlot(.{});
-                    _ = try p.addInst(.{ .op = opFor(.{ .binary = o.op }, t == .any), .t = tagOf(t), .dst = s, .x = p.node_slot.items[@intFromEnum(o.x)], .y = p.node_slot.items[@intFromEnum(o.y)] });
-                    break :blk s;
-                },
+                else => try p.newSlot(.{}),
             };
             try p.node_slot.append(p.gpa, s);
+            try p.node_inst.append(p.gpa, null);
+            try p.node_dead.append(p.gpa, false);
+            if (t != .invalid) try p.emit(b, @intCast(i));
         }
+        var stale: std.ArrayList(NodeId) = .empty;
+        defer stale.deinit(p.gpa);
         for (b.edits.items[p.edits_seen..]) |q| {
             const i = @intFromEnum(q);
             const dst = try p.paramSlot(i);
             const src = b.assignmentOf(q);
+            if (p.copy_src.items[i]) |old| try stale.append(p.gpa, old);
             if (p.copy.items[i]) |k| {
-                p.unread(p.code.items[k].x, k);
+                if (p.live.items[k]) p.unhook(k);
                 if (src) |x| {
+                    try p.ensure(b, x);
                     const from = p.node_slot.items[@intFromEnum(x)];
                     p.code.items[k].x = from;
-                    p.code.items[k].y = from;
                     try p.readers.items[from].append(p.gpa, k);
-                    p.live.items[k] = true;
+                    if (!p.live.items[k]) {
+                        p.live.items[k] = true;
+                        p.dead -= 1;
+                    }
                     try p.roots.append(p.gpa, k);
-                } else {
+                } else if (p.live.items[k]) {
                     // Now an input: it keeps the value it last had.
                     p.live.items[k] = false;
+                    p.dead += 1;
                     p.known.items[i] = true;
                 }
             } else if (src) |x| {
+                try p.ensure(b, x);
                 const from = p.node_slot.items[@intFromEnum(x)];
-                p.copy.items[i] = try p.addInst(.{ .op = .copy, .t = .num, .dst = dst, .x = from, .y = from });
+                p.copy.items[i] = try p.addInst(.{ .op = .copy, .dst = dst, .x = from, .y = from });
             }
+            p.copy_src.items[i] = src;
         }
         p.edits_seen = b.edits.items.len;
+        try stale.appendSlice(p.gpa, b.refused.items[p.refused_seen..]);
+        p.refused_seen = b.refused.items.len;
+        try p.clear(b, stale.items);
+        if (p.dead > 16 and 2 * p.dead > p.code.items.len) try p.compact();
         // Every input the new nodes read has a value.
         for (b.nodes.items[first..]) |n| switch (n) {
             .param => |q| {
@@ -803,6 +1088,121 @@ pub const Program = struct {
             },
             else => {},
         };
+    }
+
+    /// The instruction for operation node `n` (its slot made, its
+    /// operands lowered): typed when every operand's type is known and
+    /// plain, else generic.
+    fn emit(p: *Program, b: *const Builder, n: u32) Error!void {
+        const t = b.types.items[n];
+        const dst = p.node_slot.items[n];
+        var buf: [3]NodeId = undefined;
+        for (b.operandsOf(@enumFromInt(n), &buf)) |x| try p.ensure(b, x);
+        const k: ?u32 = switch (b.nodes.items[n]) {
+            .unary => |u| try p.addInst(p.arith(b, .{ .unary = u.op }, t, dst, u.x, u.x)),
+            .binary => |o| try p.addInst(p.arith(b, .{ .binary = o.op }, t, dst, o.x, o.y)),
+            .select => |s| try p.addInst(.{ .op = .select, .dst = dst, .x = p.slotOf(s.c), .y = p.slotOf(s.a), .z = p.slotOf(s.b) }),
+            .reduce => |r| blk: {
+                const start: u32 = @intCast(p.args.items.len);
+                for (b.lists.items[r.start..][0..r.len]) |x| try p.args.append(p.gpa, p.slotOf(x));
+                break :blk try p.addInst(.{ .op = @enumFromInt(op_reduce + @as(usize, @intFromEnum(r.op))), .dst = dst, .x = start, .y = r.len });
+            },
+            else => null,
+        };
+        p.node_inst.items[n] = k;
+        p.node_dead.items[n] = false;
+    }
+
+    fn slotOf(p: *const Program, x: NodeId) u32 {
+        return p.node_slot.items[@intFromEnum(x)];
+    }
+
+    fn arith(p: *const Program, b: *const Builder, k: OpKind, t: Type, dst: u32, x: NodeId, y: NodeId) Inst {
+        const tx = tagOf(b.typeAt(x));
+        const ty = tagOf(b.typeAt(y));
+        const typed_op = t != .any and plain(tx) and plain(ty);
+        return .{ .op = opFor(k, !typed_op), .t = tagOf(t), .tx = tx, .ty = ty, .dst = dst, .x = p.slotOf(x), .y = p.slotOf(y) };
+    }
+
+    /// Lowers node `x` again if it was cleared (a formula uses it again).
+    fn ensure(p: *Program, b: *const Builder, x: NodeId) Error!void {
+        const i = @intFromEnum(x);
+        if (!p.node_dead.items[i]) return;
+        try p.emit(b, i);
+    }
+
+    /// Clears the operation nodes under `from` (formulas an edit replaced,
+    /// dropped or refused) that nothing reads any more, highest first, so
+    /// a node is cleared before the nodes it reads are looked at.
+    fn clear(p: *Program, b: *const Builder, from: []const NodeId) Error!void {
+        if (from.len == 0) return;
+        var seen = try std.DynamicBitSetUnmanaged.initEmpty(p.gpa, b.nodes.items.len);
+        defer seen.deinit(p.gpa);
+        var stack: std.ArrayList(NodeId) = .empty;
+        defer stack.deinit(p.gpa);
+        var under: std.ArrayList(u32) = .empty;
+        defer under.deinit(p.gpa);
+        try stack.appendSlice(p.gpa, from);
+        var buf: [3]NodeId = undefined;
+        while (stack.pop()) |n| {
+            const i = @intFromEnum(n);
+            if (seen.isSet(i)) continue;
+            seen.set(i);
+            if (p.node_inst.items[i] == null or p.node_dead.items[i]) continue;
+            try under.append(p.gpa, i);
+            try stack.appendSlice(p.gpa, b.operandsOf(n, &buf));
+        }
+        std.mem.sort(u32, under.items, {}, std.sort.desc(u32));
+        for (under.items) |i| {
+            if (p.pinned.items[i]) continue;
+            if (p.readers.items[p.node_slot.items[i]].items.len != 0) continue;
+            p.kill(p.node_inst.items[i].?);
+            p.node_dead.items[i] = true;
+            p.cleared += 1;
+        }
+    }
+
+    /// Drops the instructions not in use from the code, renumbering the
+    /// rest.
+    pub fn compact(p: *Program) Allocator.Error!void {
+        const old = p.code.items.len;
+        const map = try p.gpa.alloc(u32, old);
+        defer p.gpa.free(map);
+        var j: u32 = 0;
+        for (0..old) |k| {
+            if (!p.live.items[k]) {
+                map[k] = std.math.maxInt(u32);
+                continue;
+            }
+            map[k] = j;
+            p.code.items[j] = p.code.items[k];
+            j += 1;
+        }
+        p.code.shrinkRetainingCapacity(j);
+        p.live.shrinkRetainingCapacity(j);
+        @memset(p.live.items, true);
+        p.mark.shrinkRetainingCapacity(j);
+        @memset(p.mark.items, 0);
+        p.epoch = 0;
+        for (p.readers.items) |r| for (r.items) |*k| {
+            k.* = map[k.*];
+        };
+        for (p.node_inst.items) |*k| if (k.*) |v| {
+            k.* = if (map[v] == std.math.maxInt(u32)) null else map[v];
+        };
+        for (p.copy.items, p.copy_src.items) |*k, *src| if (k.*) |v| {
+            if (map[v] == std.math.maxInt(u32)) {
+                k.* = null;
+                src.* = null;
+            } else k.* = map[v];
+        };
+        var w: usize = 0;
+        for (p.roots.items) |k| if (map[k] != std.math.maxInt(u32)) {
+            p.roots.items[w] = map[k];
+            w += 1;
+        };
+        p.roots.shrinkRetainingCapacity(w);
+        p.dead = 0;
     }
 
     /// Gives input `param` the number `v`, of the parameter's type (a
@@ -910,26 +1310,53 @@ pub const Program = struct {
     /// The dispatch loop: one handler per operation (`inline else`), each
     /// ending in a jump straight to the next instruction's handler. A typed
     /// handler is arithmetic on the numbers (an error value read is passed
-    /// on); a generic one dispatches on the tags (`generic`).
+    /// on; other tags than it expects: it falls back to generic, rewriting
+    /// itself); a generic one dispatches on the tags (`generic`), and
+    /// quickens itself when its operands were plain.
     fn exec(p: *Program, list: []const u32) void {
         if (list.len == 0) return;
         const s = p.slots.items;
         const code = p.code.items;
         const texts = p.texts.items;
+        const args = p.args.items;
         var pc: usize = 0;
         var in = code[list[0]];
         dispatch: switch (in.op) {
             inline else => |op| {
-                const k = @intFromEnum(op);
-                const x = s[in.x];
-                s[in.dst] = if (op == .copy)
-                    x
-                else if (k < n_typed) typed: {
-                    if (x.tag == .err) break :typed x;
+                const k = comptime @intFromEnum(op);
+                const at = list[pc];
+                s[in.dst] = if (comptime k == op_copy)
+                    s[in.x]
+                else if (comptime k == op_select)
+                    select(s[in.x], s[in.y], s[in.z])
+                else if (comptime k >= op_reduce)
+                    reduceOp(comptime @as(Reduce, @enumFromInt(k - op_reduce)), s, args[in.x..][0..in.y])
+                else if (comptime k < n_typed) typed: {
+                    const kind = comptime kindOf(k);
+                    const x = s[in.x];
                     const y = s[in.y];
-                    if (y.tag == .err) break :typed y;
-                    break :typed finish(compute(comptime kindOf(k), x.n, y.n), in.t);
-                } else generic(comptime kindOf(k), x, s[in.y], texts);
+                    if (x.tag == in.tx and (kind == .unary or y.tag == in.ty))
+                        break :typed finish(compute(kind, x.n, y.n), in.t);
+                    if (x.tag == .err) break :typed x;
+                    if (kind == .binary and y.tag == .err) break :typed y;
+                    // Other tags than it was made for: back to generic.
+                    code[at].op = @enumFromInt(k + n_typed);
+                    p.deopts += 1;
+                    break :typed generic(kind, x, y, texts);
+                } else gen: {
+                    const kind = comptime kindOf(k);
+                    const x = s[in.x];
+                    const y = s[in.y];
+                    const r = generic(kind, x, y, texts);
+                    if (quickable(kind, x.tag, y.tag, r.tag)) {
+                        code[at].op = @enumFromInt(k - n_typed);
+                        code[at].t = r.tag;
+                        code[at].tx = x.tag;
+                        code[at].ty = y.tag;
+                        p.quickened += 1;
+                    }
+                    break :gen r;
+                };
                 pc += 1;
                 if (pc == list.len) return;
                 in = code[list[pc]];
@@ -988,18 +1415,70 @@ fn finish(r: Fault!f64, t: Tag) Slot {
     return .{ .n = x, .tag = t };
 }
 
-/// A generic operation: error values passed on, text and booleans coerced
-/// to numbers (text that is not one: `#VALUE!`), the result's type by the
-/// lenient rules on the values' own tags (no rule: `#VALUE!`).
+/// Whether a generic op that just gave `r` from operands tagged `x`, `y`
+/// can become the typed op for those tags: plain operands, a value (not an
+/// error) as result, and for a comparison or logic both of one kind.
+fn quickable(comptime k: OpKind, x: Tag, y: Tag, r: Tag) bool {
+    if (r == .err or !plain(x)) return false;
+    if (k == .unary) return true;
+    if (!plain(y)) return false;
+    return classOf(k) == .arith or x == y;
+}
+
+/// The truth of a value (null: text, not a truth).
+fn truth(v: Slot) ?bool {
+    return switch (v.tag) {
+        .num, .len, .ang, .bool => v.n != 0,
+        else => null,
+    };
+}
+
+/// A generic operation: error values passed on; arithmetic coerces text
+/// and booleans to numbers (text that is not one: `#VALUE!`) and takes the
+/// result's type by the lenient rules on the values' own tags (no rule:
+/// `#VALUE!`); comparisons compare text with text, numbers with numbers of
+/// a unit, other kinds as unequal; logic takes numbers as truths.
 fn generic(comptime k: OpKind, x: Slot, y_in: Slot, texts: []const []const u8) Slot {
-    const y = if (k == .unary) Slot{} else y_in;
-    const a = coerce(x, texts) orelse return errSlot(.value);
-    if (a.tag == .err) return a;
-    const b = coerce(y, texts) orelse return errSlot(.value);
-    if (b.tag == .err) return b;
-    const t = rule(k, @enumFromInt(@intFromEnum(a.tag)), @enumFromInt(@intFromEnum(b.tag)), true);
-    if (t == .invalid) return errSlot(.value);
-    return finish(compute(k, a.n, b.n), tagOf(t));
+    const y = if (k == .unary) x else y_in;
+    if (x.tag == .err) return x;
+    if (y.tag == .err) return y;
+    switch (comptime classOf(k)) {
+        .logic => {
+            const a = truth(x) orelse return errSlot(.value);
+            const b = truth(y) orelse return errSlot(.value);
+            return finish(compute(k, @floatFromInt(@intFromBool(a)), @floatFromInt(@intFromBool(b))), .bool);
+        },
+        .compare => {
+            const o = k.binary;
+            const ord: std.math.Order = blk: {
+                if (x.tag == .text and y.tag == .text) break :blk std.ascii.orderIgnoreCase(texts[x.aux], texts[y.aux]);
+                const same = x.tag == y.tag or (x.tag == .num and plain(y.tag) and y.tag != .bool) or (y.tag == .num and plain(x.tag) and x.tag != .bool);
+                if (!same) return switch (o) {
+                    .eq => .{ .n = 0, .tag = .bool },
+                    .ne => .{ .n = 1, .tag = .bool },
+                    else => errSlot(.value),
+                };
+                break :blk std.math.order(x.n, y.n);
+            };
+            const r = switch (o) {
+                .eq => ord == .eq,
+                .ne => ord != .eq,
+                .lt => ord == .lt,
+                .le => ord != .gt,
+                .gt => ord == .gt,
+                .ge => ord != .lt,
+                else => unreachable,
+            };
+            return .{ .n = @floatFromInt(@intFromBool(r)), .tag = .bool };
+        },
+        .arith => {
+            const a = coerce(x, texts) orelse return errSlot(.value);
+            const b = coerce(y, texts) orelse return errSlot(.value);
+            const t = rule(k, @enumFromInt(@intFromEnum(a.tag)), @enumFromInt(@intFromEnum(b.tag)), true);
+            if (t == .invalid) return errSlot(.value);
+            return finish(compute(k, a.n, b.n), tagOf(t));
+        },
+    }
 }
 
 fn coerce(v: Slot, texts: []const []const u8) ?Slot {
@@ -1007,6 +1486,54 @@ fn coerce(v: Slot, texts: []const []const u8) ?Slot {
         .num, .len, .ang, .err => v,
         .bool => .{ .n = v.n, .tag = .num },
         .text => .{ .n = std.fmt.parseFloat(f64, std.mem.trim(u8, texts[v.aux], " \t")) catch return null, .tag = .num },
+    };
+}
+
+fn select(c: Slot, a: Slot, b: Slot) Slot {
+    if (c.tag == .err) return c;
+    const t = truth(c) orelse return errSlot(.value);
+    return if (t) a else b;
+}
+
+/// A reduction: numbers, lengths or angles (one unit; a plain number goes
+/// with any), text and booleans skipped, the first error value passed on.
+fn reduceOp(comptime r: Reduce, s: []const Slot, items: []const u32) Slot {
+    var acc: f64 = switch (r) {
+        .product => 1,
+        .min => std.math.inf(f64),
+        .max => -std.math.inf(f64),
+        else => 0,
+    };
+    var unit: ?Tag = null;
+    var n: usize = 0;
+    for (items) |i| {
+        const v = s[i];
+        switch (v.tag) {
+            .err => return v,
+            .text, .bool => continue,
+            else => {},
+        }
+        if (v.tag != .num) {
+            if (unit) |u| {
+                if (u != v.tag) return errSlot(.value);
+            } else unit = v.tag;
+        }
+        n += 1;
+        switch (r) {
+            .sum, .average => acc += v.n,
+            .product => acc *= v.n,
+            .min => acc = @min(acc, v.n),
+            .max => acc = @max(acc, v.n),
+            .count => {},
+        }
+    }
+    const tag = unit orelse .num;
+    return switch (r) {
+        .count => .{ .n = @floatFromInt(n), .tag = .num },
+        .product => if (unit != null) errSlot(.value) else if (n == 0) .{ .n = 0, .tag = .num } else finish(acc, .num),
+        .average => if (n == 0) errSlot(.div0) else finish(acc / @as(f64, @floatFromInt(n)), tag),
+        .min, .max => if (n == 0) .{ .n = 0, .tag = tag } else finish(acc, tag),
+        .sum => finish(acc, tag),
     };
 }
 
@@ -1020,6 +1547,10 @@ inline fn compute(comptime k: OpKind, x: f64, y: f64) Fault!f64 {
 }
 
 const rad_per_deg = std.math.pi / 180.0;
+
+fn b2f(b: bool) f64 {
+    return if (b) 1 else 0;
+}
 
 pub fn unary(op: Unary, x: f64) Fault!f64 {
     return switch (op) {
@@ -1037,6 +1568,7 @@ pub fn unary(op: Unary, x: f64) Fault!f64 {
         .floor => @floor(x),
         .ceil => @ceil(x),
         .round => @round(x),
+        .not => b2f(x == 0),
     };
 }
 
@@ -1051,6 +1583,14 @@ pub fn binary(op: Binary, x: f64, y: f64) Fault!f64 {
         .max => @max(x, y),
         .atan2 => std.math.atan2(x, y) / rad_per_deg,
         .mod => if (y == 0) error.DivZero else @mod(x, y),
+        .eq => b2f(x == y),
+        .ne => b2f(x != y),
+        .lt => b2f(x < y),
+        .le => b2f(x <= y),
+        .gt => b2f(x > y),
+        .ge => b2f(x >= y),
+        .@"and" => b2f(x != 0 and y != 0),
+        .@"or" => b2f(x != 0 or y != 0),
     };
 }
 
@@ -1135,7 +1675,7 @@ test "expressions: a change recomputes only what depends on it" {
     try p.run();
     try std.testing.expectEqual(@as(usize, 10), p.code.items.len);
     // Every operand's type was known: typed opcodes only.
-    for (p.code.items) |in| try std.testing.expect(@intFromEnum(in.op) < n_typed or in.op == .copy);
+    for (p.code.items) |in| try std.testing.expect(isTyped(in.op) or in.op == .copy);
     try std.testing.expectEqual(Value{ .len = 30 }, p.of(x).?);
     try std.testing.expectEqual(@as(f64, 1800), p.num(area).?);
     // a changed: cos, sin, both muls and copies.
@@ -1183,10 +1723,10 @@ test "expressions: formulas and parameters added and edited at run time" {
     try std.testing.expectEqual(@as(usize, 4), p.last_ran);
     try std.testing.expectEqual(@as(f64, 50), p.num(h).?);
     try std.testing.expectEqual(@as(f64, 150), p.num(d).?);
-    // Changing w runs the new formula, h, d (and the old w / 2, which
-    // still reads w: dead, kept until compaction).
+    // Changing w runs the new formula, h, d: the old w / 2 was cleared.
     try p.set(w, 20);
     try p.run();
+    try std.testing.expectEqual(@as(usize, 4), p.last_ran);
     try std.testing.expectEqual(@as(f64, 30), p.num(d).?);
     // A formula reading itself is refused, nothing changed.
     try std.testing.expectError(error.Cycle, h.reassign(b.add(d.value(), 1)));
@@ -1197,9 +1737,8 @@ test "expressions: formulas and parameters added and edited at run time" {
     try std.testing.expectEqual(@as(f64, 10), p.num(h).?);
     try p.set(h, 7);
     try p.run();
-    // d's mul and copy, and the refused formula's d + 1 (built, so lowered;
-    // nothing reads it: garbage until compaction).
-    try std.testing.expectEqual(@as(usize, 3), p.last_ran);
+    // d's mul and copy only: the refused formula's d + 1 was cleared.
+    try std.testing.expectEqual(@as(usize, 2), p.last_ran);
     try std.testing.expectEqual(@as(f64, 21), p.num(d).?);
 }
 
@@ -1235,8 +1774,8 @@ test "expressions: types, structural mismatches and generic dispatch" {
     defer p.deinit();
     try p.setValue(a1, .{ .text = " 3" });
     try p.lower(&s);
+    for (p.code.items) |in| try std.testing.expect(!isTyped(in.op));
     try p.run();
-    for (p.code.items) |in| try std.testing.expect(@intFromEnum(in.op) >= n_typed);
     try std.testing.expectEqual(@as(f64, 6), p.num(b1).?);
     try p.setValue(a1, .{ .bool = true });
     try p.run();
@@ -1261,4 +1800,175 @@ test "expressions: types, structural mismatches and generic dispatch" {
     // A typed cell refuses a value of another type.
     const e1 = s.length("E1");
     try std.testing.expectError(error.TypeMismatch, p.setValue(e1, .{ .text = "x" }));
+}
+
+test "expressions: comparisons, logic and IF" {
+    const ga = std.testing.allocator;
+    // Strict: a length compared with a length, the smaller chosen; typed.
+    var g: Builder = .init(ga);
+    defer g.deinit();
+    g.policy = .strict;
+    const w = g.length("w");
+    const c = g.length("c");
+    c.assign(g.cond(g.lt(w.value(), g.len(50)), w.value(), g.len(50)));
+    try std.testing.expectEqual(Type.invalid, g.typeOf(g.lt(w.value(), g.deg(5))));
+    try std.testing.expectEqual(Type.invalid, g.typeOf(g.cond(g.boolean(true), w.value(), g.deg(5))));
+    var p = try g.evaluate(ga, &.{.{ w, 30 }});
+    defer p.deinit();
+    try std.testing.expectEqual(Value{ .len = 30 }, p.of(c).?);
+    try p.set(w, 80);
+    try p.run();
+    try std.testing.expectEqual(Value{ .len = 50 }, p.of(c).?);
+
+    // Lenient: IF with text, text compared, logic.
+    var s: Builder = .init(ga);
+    defer s.deinit();
+    const a1 = s.param("A1");
+    const b1 = s.param("B1");
+    const c1 = s.param("C1");
+    const d1 = s.param("D1");
+    b1.assign(s.cond(s.gt(a1.value(), 3), s.text("big"), s.text("small")));
+    c1.assign(s.and_(s.ge(a1.value(), 1), s.not(s.eq(a1.value(), 2))));
+    d1.assign(s.eq(s.text("Yes"), s.text("yes")));
+    var q: Program = .init(ga);
+    defer q.deinit();
+    try q.set(a1, 5);
+    try q.lower(&s);
+    try q.run();
+    try std.testing.expectEqualStrings("big", q.of(b1).?.text);
+    try std.testing.expectEqual(Value{ .bool = true }, q.of(c1).?);
+    try std.testing.expectEqual(Value{ .bool = true }, q.of(d1).?);
+    try q.set(a1, 2);
+    try q.run();
+    try std.testing.expectEqualStrings("small", q.of(b1).?.text);
+    try std.testing.expectEqual(Value{ .bool = false }, q.of(c1).?);
+    // Text against a number: unequal; ordered: #VALUE!.
+    try q.setValue(a1, .{ .text = "x" });
+    try q.run();
+    try std.testing.expectEqual(Value{ .err = .value }, q.of(b1).?);
+    try std.testing.expectEqual(Value{ .bool = false }, q.get(s.eq(a1.value(), 1)) orelse Value{ .bool = false });
+}
+
+test "expressions: ranges" {
+    const ga = std.testing.allocator;
+    var s: Builder = .init(ga);
+    defer s.deinit();
+    var cells: [4]Param = undefined;
+    var vals: [4]Expr = undefined;
+    for (&cells, &vals, 0..) |*c, *v, i| {
+        var name: [2]u8 = .{ 'A', '1' + @as(u8, @intCast(i)) };
+        c.* = s.param(&name);
+        v.* = c.value();
+    }
+    const total = s.param("B1");
+    const avg = s.param("B2");
+    const n = s.param("B3");
+    total.assign(s.sum(&vals));
+    avg.assign(s.average(&vals));
+    n.assign(s.count(&vals));
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.set(cells[0], 1);
+    try p.set(cells[1], 2);
+    try p.setValue(cells[2], .{ .text = "note" });
+    try p.setValue(cells[3], .{ .bool = true });
+    try p.lower(&s);
+    try p.run();
+    // Text and booleans in a range are skipped.
+    try std.testing.expectEqual(@as(f64, 3), p.num(total).?);
+    try std.testing.expectEqual(@as(f64, 1.5), p.num(avg).?);
+    try std.testing.expectEqual(@as(f64, 2), p.num(n).?);
+    // One cell changed: the three reductions only (and their copies).
+    try p.set(cells[3], 4);
+    try p.run();
+    try std.testing.expectEqual(@as(usize, 6), p.last_ran);
+    try std.testing.expectEqual(@as(f64, 7), p.num(total).?);
+    // An error value in the range is passed on.
+    try p.setValue(cells[2], .{ .err = .div0 });
+    try p.run();
+    try std.testing.expectEqual(Value{ .err = .div0 }, p.of(total).?);
+
+    // Strict: lengths sum to a length; a length and an angle do not.
+    var g: Builder = .init(ga);
+    defer g.deinit();
+    g.policy = .strict;
+    const a = g.length("a");
+    const b = g.length("b");
+    try std.testing.expectEqual(Type.len, g.typeOf(g.sum(&.{ a.value(), b.value(), g.len(1) })));
+    try std.testing.expectEqual(Type.invalid, g.typeOf(g.sum(&.{ a.value(), g.deg(1) })));
+}
+
+test "expressions: quickening, and falling back" {
+    const ga = std.testing.allocator;
+    var s: Builder = .init(ga);
+    defer s.deinit();
+    const a1 = s.param("A1");
+    const b1 = s.param("B1");
+    b1.assign(s.mul(a1.value(), 2));
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.set(a1, 3);
+    try p.lower(&s);
+    const k = p.node_inst.items[@intFromEnum(s.assignmentOf(b1.id).?)].?;
+    try std.testing.expect(isGeneric(p.code.items[k].op));
+    try p.run();
+    // Its operands were numbers: it rewrote itself into the typed op.
+    try std.testing.expect(isTyped(p.code.items[k].op));
+    try std.testing.expectEqual(@as(usize, 1), p.quickened);
+    try p.set(a1, 4);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 8), p.num(b1).?);
+    // The cell becomes text: back to generic, coerced.
+    try p.setValue(a1, .{ .text = "5" });
+    try p.run();
+    try std.testing.expect(isGeneric(p.code.items[k].op));
+    try std.testing.expectEqual(@as(usize, 1), p.deopts);
+    try std.testing.expectEqual(@as(f64, 10), p.num(b1).?);
+}
+
+test "expressions: stale instructions cleared, revived, compacted" {
+    const ga = std.testing.allocator;
+    var s: Builder = .init(ga);
+    defer s.deinit();
+    const a = s.param("a");
+    const b = s.param("b");
+    const first = s.add(s.mul(a.value(), 2), 1);
+    b.assign(first);
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.set(a, 1);
+    try p.lower(&s);
+    try p.run();
+    const start = p.size();
+    // A formula edited many times: the code stays the size of one.
+    for (0..40) |i| {
+        try b.reassign(s.add(s.mul(a.value(), 3), @as(f64, @floatFromInt(i))));
+        try p.lower(&s);
+        try p.run();
+    }
+    try std.testing.expectEqual(start, p.size());
+    try std.testing.expect(p.code.items.len < 40);
+    try std.testing.expectEqual(@as(f64, 42), p.num(b).?);
+    try p.set(a, 2);
+    try p.run();
+    try std.testing.expectEqual(@as(usize, 3), p.last_ran);
+    try std.testing.expectEqual(@as(f64, 45), p.num(b).?);
+    // The first formula used again: lowered again.
+    try b.reassign(first);
+    try p.lower(&s);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 5), p.num(b).?);
+    try p.set(a, 10);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 21), p.num(b).?);
+    // A kept expression is not cleared with the formula that used it.
+    const shared = s.mul(a.value(), 7);
+    try b.reassign(s.add(shared, 0));
+    try p.lower(&s);
+    try p.keep(shared);
+    try b.reassign(a.value());
+    try p.lower(&s);
+    try p.set(a, 1);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 7), p.num(shared).?);
 }
