@@ -6,7 +6,7 @@
 //! first failure with the step and, when given (`b.at(@src())`), the source
 //! line that recorded it.
 //!
-//! Every number is a native expression (`zparades.expression`, the owner
+//! Every number is a native expression (zliveval (`zparades.zliveval`), the owner
 //! 2026-12-11: no formula strings) built with the block's expression
 //! builder `b.ex`: parameters are named representations, `p.value()` reads
 //! one when evaluated, `p.assign(e)` gives one a value, and the builder's
@@ -30,7 +30,7 @@
 //! `set` records a change and nothing else. Whatever reads the sketch
 //! (`physical`, `where`, `value`, `sync`) first applies the changes recorded
 //! since, together: the expressions recomputed (only the instructions that
-//! depend on a changed input: `expression.Program`), every dimension given
+//! depend on a changed input: `zliveval.Program`), every dimension given
 //! its new value, the sketch solved once. A change the sketch cannot take is
 //! undone as a whole (`rejected` says why) and the sketch stays as it was.
 //! So a display that draws from the block never solves by hand:
@@ -56,9 +56,9 @@ const Sketch = root.Sketch;
 const GeomId = root.GeomId;
 const Point = geom.Point;
 
-pub const expression = topo.expression;
-pub const Expr = expression.Expr;
-pub const Param = expression.Param;
+pub const zliveval = topo.zliveval;
+pub const Expr = zliveval.Expr;
+pub const Param = zliveval.Param;
 
 /// A step's place in its block's program.
 pub const StepId = enum(u32) { _ };
@@ -132,7 +132,7 @@ pub const Failure = struct {
 
 /// A value a dimension can take: a number; an error value is the change's
 /// (or the step's) failure.
-fn number(v: expression.Value) !f64 {
+fn number(v: zliveval.Value) !f64 {
     return switch (v) {
         .err => |e| switch (e) {
             .div0 => error.DivisionByZero,
@@ -149,7 +149,7 @@ pub const Block = struct {
     /// The block's expressions: parameters, assignments, every number its
     /// steps take. A block must stay where it was made once a parameter is
     /// named (parameters point at it).
-    ex: expression.Builder,
+    ex: zliveval.Builder,
     /// The sketch the steps make (empty until `end`).
     sketch: Sketch,
     steps: std.ArrayList(Step) = .empty,
@@ -170,13 +170,13 @@ pub const Block = struct {
     pending: std.ArrayList(Input) = .empty,
     /// The expressions lowered (at `end`): the values the sketch is solved
     /// for. A change recomputes only what depends on the inputs it changed.
-    program: ?expression.Program = null,
+    program: ?zliveval.Program = null,
     /// Why the last change block was undone (null: it was taken).
     rejected: ?anyerror = null,
     /// Counts the solves that changed the sketch: a display redraws when it moves.
     generation: u64 = 0,
 
-    const Input = struct { p: expression.ParamId, v: f64 };
+    const Input = struct { p: zliveval.ParamId, v: f64 };
     const Dim = struct { id: root.ConstraintId, e: Expr, angle: bool };
 
     pub fn init(gpa: Allocator) Block {
@@ -436,7 +436,7 @@ pub const Block = struct {
     /// The types a step's expressions must have: lengths, and an angle for
     /// a line's direction (a structural mismatch fails the step).
     fn check(b: *Block, step: Step) !void {
-        const T = expression.Type;
+        const T = zliveval.Type;
         const want = struct {
             fn pt(bb: *Block, p: Pt) !void {
                 if (p == .place) for (p.place) |e| try one(bb, e, .len);

@@ -1,5 +1,5 @@
-//! zparades' native expressions (the owner, 2026-12-11): no formula
-//! strings. A `Builder` constructs an expression graph; nothing is computed
+//! zliveval: live values, live evaluation (named by the owner,
+//! 2026-12-11). Native runtime expressions for Zig: no formula strings. A `Builder` constructs an expression graph; nothing is computed
 //! while it is built.
 //!
 //! A parameter is a representation of a named value, not a live one:
@@ -59,8 +59,8 @@
 //! Building never fails: an allocation failure is kept and returned by
 //! `evaluate` (and `failure`), so no statement needs a `try`. The graph is
 //! plain data (nodes by index, parameters by name), so a program can be
-//! saved and replayed as it is. This file depends on `std` only: runtime
-//! expression evaluation is to become a library of its own.
+//! saved and replayed as it is. It depends on `std` only: zliveval is
+//! to become a library of its own (zparades re-exports it as `zliveval`).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -1594,7 +1594,7 @@ pub fn binary(op: Binary, x: f64, y: f64) Fault!f64 {
     };
 }
 
-test "expressions: parameters, assignments in any order, inputs" {
+test "zliveval: parameters, assignments in any order, inputs" {
     const ga = std.testing.allocator;
     var b: Builder = .init(ga);
     defer b.deinit();
@@ -1620,7 +1620,7 @@ test "expressions: parameters, assignments in any order, inputs" {
     try std.testing.expectApproxEqAbs(std.math.atan2(@as(f64, 0.5), 1) / rad_per_deg, v2.num(a).?, 1e-12);
 }
 
-test "expressions: what evaluation refuses, and error values" {
+test "zliveval: what evaluation refuses, and error values" {
     const ga = std.testing.allocator;
     var b: Builder = .init(ga);
     defer b.deinit();
@@ -1651,7 +1651,7 @@ test "expressions: what evaluation refuses, and error values" {
     try std.testing.expectEqual(error.Reassigned, c.failure().?);
 }
 
-test "expressions: a change recomputes only what depends on it" {
+test "zliveval: a change recomputes only what depends on it" {
     const ga = std.testing.allocator;
     var b: Builder = .init(ga);
     defer b.deinit();
@@ -1695,7 +1695,7 @@ test "expressions: a change recomputes only what depends on it" {
     try std.testing.expectError(error.Reassigned, p.set(h, 1));
 }
 
-test "expressions: formulas and parameters added and edited at run time" {
+test "zliveval: formulas and parameters added and edited at run time" {
     const ga = std.testing.allocator;
     var b: Builder = .init(ga);
     defer b.deinit();
@@ -1742,7 +1742,7 @@ test "expressions: formulas and parameters added and edited at run time" {
     try std.testing.expectEqual(@as(f64, 21), p.num(d).?);
 }
 
-test "expressions: types, structural mismatches and generic dispatch" {
+test "zliveval: types, structural mismatches and generic dispatch" {
     const ga = std.testing.allocator;
     // Strict (geometry): a length plus an angle is refused where it is
     // assigned, nothing changed; so is an untyped parameter.
@@ -1802,7 +1802,7 @@ test "expressions: types, structural mismatches and generic dispatch" {
     try std.testing.expectError(error.TypeMismatch, p.setValue(e1, .{ .text = "x" }));
 }
 
-test "expressions: comparisons, logic and IF" {
+test "zliveval: comparisons, logic and IF" {
     const ga = std.testing.allocator;
     // Strict: a length compared with a length, the smaller chosen; typed.
     var g: Builder = .init(ga);
@@ -1849,7 +1849,7 @@ test "expressions: comparisons, logic and IF" {
     try std.testing.expectEqual(Value{ .bool = false }, q.get(s.eq(a1.value(), 1)) orelse Value{ .bool = false });
 }
 
-test "expressions: ranges" {
+test "zliveval: ranges" {
     const ga = std.testing.allocator;
     var s: Builder = .init(ga);
     defer s.deinit();
@@ -1898,7 +1898,7 @@ test "expressions: ranges" {
     try std.testing.expectEqual(Type.invalid, g.typeOf(g.sum(&.{ a.value(), g.deg(1) })));
 }
 
-test "expressions: quickening, and falling back" {
+test "zliveval: quickening, and falling back" {
     const ga = std.testing.allocator;
     var s: Builder = .init(ga);
     defer s.deinit();
@@ -1926,7 +1926,7 @@ test "expressions: quickening, and falling back" {
     try std.testing.expectEqual(@as(f64, 10), p.num(b1).?);
 }
 
-test "expressions: stale instructions cleared, revived, compacted" {
+test "zliveval: stale instructions cleared, revived, compacted" {
     const ga = std.testing.allocator;
     var s: Builder = .init(ga);
     defer s.deinit();

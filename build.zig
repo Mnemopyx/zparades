@@ -31,12 +31,13 @@ pub fn build(b: *std.Build) void {
     const test_filter = b.option([]const u8, "test-filter", "Run only the tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
 
-    const topo = module(b, target, optimize);
+    const live = zlivevalModule(b, target, optimize);
+    const topo = module(b, target, optimize, live);
     const constraint = constraintModule(b, target, optimize, topo);
     const sketch = sketchModule(b, target, optimize, topo, constraint);
 
-    const test_step = b.step("test", "Run the library tests (zparades, constraint, sketch)");
-    for ([_]*std.Build.Module{ topo, constraint, sketch }) |mod|
+    const test_step = b.step("test", "Run the library tests (zliveval, zparades, constraint, sketch)");
+    for ([_]*std.Build.Module{ live, topo, constraint, sketch }) |mod|
         test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
 
     bindStep(b);
@@ -66,13 +67,26 @@ pub fn build(b: *std.Build) void {
     }
 }
 
+/// zliveval (the owner, 2026-12-11: live values and live evaluation):
+/// runtime expressions, lowered to bytecode, re-evaluated by dependency.
+/// It needs nothing but Zig's standard library, to become a library of
+/// its own.
+pub fn zlivevalModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+    return b.addModule("zliveval", .{
+        .root_source_file = here(b, "zliveval/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+}
+
 /// The topology module itself: it needs nothing but Zig's standard
-/// library (its curves are its own, `curve.zig`).
-pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode) *std.Build.Module {
+/// library and zliveval (its curves are its own, `curve.zig`).
+pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, live: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades", .{
         .root_source_file = here(b, "root.zig"),
         .target = target,
         .optimize = optimize,
+        .imports = &.{.{ .name = "zliveval", .module = live }},
     });
 }
 

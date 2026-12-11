@@ -1,4 +1,6 @@
-# Expressions: one graph, one bytecode, many source formats, all at run time
+# zliveval: live values, live evaluation
+
+The name was chosen by the owner on 2026-12-11. It covers both live values and live evaluation. One graph and one bytecode take many source formats, all at run time.
 
 Decided by the owner on 2026-12-11. zparades' expressions have no formula strings at their core. Each source format lowers to one expression graph. The graph lowers to a flat bytecode, and a labeled-switch loop runs it.
 
@@ -10,7 +12,7 @@ Everything happens at run time. Users enter new formulas and new parameters, and
 - **Graven, for geometric parameterization**, through zparades.
 - **Graven, for sheet formulas.** Cells are parameters and formulas are assignments. Recalculation is dependent re-evaluation: an edit recomputes only the cells that read the edited cell, directly or through others.
 
-**Its own library later (the owner, 2026-12-11).** Runtime expression evaluation for Zig will probably become a library of its own, used by zparades and by Graven. `src/expression.zig` therefore depends on `std` only, with nothing from zparades or geometry, so it can move out as it is.
+**Its own library later (the owner, 2026-12-11).** Runtime expression evaluation for Zig will probably become a library of its own, used by zparades and by Graven. `src/zliveval/` (module `zliveval`, re-exported by zparades as `zparades.zliveval`) therefore depends on `std` only, with nothing from zparades or geometry, so it can move out as it is.
 
 ## Layers
 

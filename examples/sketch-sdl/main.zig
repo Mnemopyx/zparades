@@ -4,7 +4,7 @@
 //! each returning a reference the next can use, no `try` until `end`. Each
 //! step adds the constraints that make it what it says (coincident corners,
 //! level and upright sides, distances, an angle, radii), and every
-//! dimension is a native expression (built with the block's expression
+//! dimension is a zliveval expression (built with the block's expression
 //! builder, no formula strings) over two input parameters:
 //!
 //!     w   the plate's width (mm)          Left / Right, or w=<mm> to start

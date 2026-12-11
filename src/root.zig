@@ -73,7 +73,8 @@ pub const Block = block.Block;
 pub const units = @import("units.zig");
 /// Native expressions (no formula strings): a builder of an expression
 /// graph over named parameters, evaluated in dependency order.
-pub const expression = @import("expression.zig");
+/// Runtime expressions (zliveval: live values, live evaluation).
+pub const zliveval = @import("zliveval");
 /// Remote calls (MCP, extensions): wrappers generated from `block.api`,
 /// handles, domains checked per interface and client.
 pub const rpc = @import("rpc.zig");
@@ -390,5 +391,4 @@ test {
     _ = units;
     _ = rpc;
     _ = @import("tests.zig");
-    _ = expression;
 }
