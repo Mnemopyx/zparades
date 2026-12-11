@@ -155,7 +155,7 @@ pub const Block = struct {
     inputs: std.ArrayList(Input) = .empty,
     /// Input changes recorded since the sketch was last solved.
     pending: std.ArrayList(Input) = .empty,
-    /// The expressions compiled (at `end`): the values the sketch is solved
+    /// The expressions lowered (at `end`): the values the sketch is solved
     /// for. A change recomputes only what depends on the inputs it changed.
     program: ?expression.Program = null,
     /// Why the last change block was undone (null: it was taken).
@@ -176,7 +176,7 @@ pub const Block = struct {
     }
 
     pub fn deinit(b: *Block) void {
-        if (b.program) |*p| p.deinit(b.gpa);
+        if (b.program) |*p| p.deinit();
         b.ex.deinit();
         b.arena.deinit();
     }
@@ -242,9 +242,16 @@ pub const Block = struct {
         for (b.pending.items) |c| old.append(b.gpa, p.of(b.ex.paramOf(c.p)) orelse 0) catch |e| return b.failAll(e);
         b.rejected = null;
         const err: ?anyerror = blk: {
-            for (b.pending.items) |c| p.set(b.ex.paramOf(c.p), c.v) catch |e| break :blk e;
-            if (p.changed.count() == 0) return;
-            p.run() catch |e| break :blk e;
+            var changed = false;
+            for (b.pending.items, old.items) |c, was| {
+                if (c.v != was) changed = true;
+                p.set(b.ex.paramOf(c.p), c.v) catch |e| break :blk e;
+            }
+            if (!changed) return;
+            // Only what reads the changed inputs runs (it may be nothing:
+            // an input a dimension takes as it is).
+            p.last_ran = 0;
+            if (p.pending()) p.run() catch |e| break :blk e;
             b.applyValues() catch |e| break :blk e;
             const res = b.sketch.solve(b.gpa) catch |e| break :blk e;
             if (!res.solved) break :blk error.NotSolved;
@@ -508,6 +515,12 @@ test "block: a plate, a hole and a lever, driven by parameters" {
     try std.testing.expectApproxEqAbs(@as(f64, 50), b.where(hole.centre()).?.x, 1e-9);
     tip = b.where(lever.end()).?;
     try std.testing.expectApproxEqAbs(50 + 50 * @sin(std.math.degreesToRadians(-20.0)), tip.y, 1e-9);
+    // The angle alone: no expression reads it (nothing recomputed), its
+    // dimension still takes it.
+    b.set(a, 0);
+    tip = b.where(lever.end()).?;
+    try std.testing.expectEqual(@as(usize, 0), b.program.?.last_ran);
+    try std.testing.expectApproxEqAbs(@as(f64, 50), tip.y, 1e-9);
 }
 
 test "block: a failure names its step and line" {

@@ -252,7 +252,7 @@ const Display = struct {
             .corner = m.corner(),
             .dof = m.freedom(d.gpa),
             .ran = m.b.program.?.last_ran,
-            .code = m.b.program.?.code.len,
+            .code = m.b.program.?.code.items.len,
             .rejected = m.b.rejected,
             .generation = m.b.generation,
         };
