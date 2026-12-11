@@ -29,7 +29,7 @@ else
 
 Pass `.occt = "<prefix>"` among the dependency's options for an OCCT install. To work on zparades and a package using it at once, build that package with `zig build --fork=<path to zparades>`.
 
-An example: `examples/sketch-sdl` is a parametric sketch written as a block (`zparades_sketch.Block`: steps recorded, lazy references, one `try b.end()`; a plate with a hole and a lever, held by constraints, its dimensions expressions over a width `w` and an angle `a`) drawn in an SDL3 window, where the arrow keys and a drag of the lever change the parameters and the sketch is solved again. SDL3 is the example's dependency only (its own `build.zig.zon`): `cd examples/sketch-sdl && zig build run` (`-- w=80 a=45` to start elsewhere).
+An example: `examples/sketch-sdl` is a parametric sketch written as a block (`zparades_sketch.Block`: steps recorded, lazy references, one `try b.end()`; a plate with a hole and a lever, held by constraints, its dimensions expressions over a width `w` and an angle `a`) drawn in an SDL3 window, where the arrow keys and a drag of the lever change the parameters; the example keeps its own thread and hands the display one of its own, which it can shut down. SDL3 is the example's dependency only (its own `build.zig.zon`): `cd examples/sketch-sdl && zig build run` (`-- w=80 a=45` to start elsewhere).
 
 Ideas recorded but not planned: [docs/potential-directions.md](docs/potential-directions.md) (mechanisms: joints, exact end stops, contact forces).
 
