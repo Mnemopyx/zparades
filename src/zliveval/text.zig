@@ -13,6 +13,8 @@
 //!                   round not (one argument); atan2 pow mod (two); min max
 //!                   (two, or a range: any number); if (three); and or (two
 //!                   or more); sum product average count (any number)
+//!     ranges        from:to as a function's argument, where the caller
+//!                   resolves ranges (`Names.range`): SUM(t.a.x:t.d.x)
 //!
 //! Function names are case-insensitive. Angles are degrees. A name is the
 //! caller's to resolve (`Names.find`: an expression, usually a
@@ -36,6 +38,11 @@ pub const Error = live.Error || error{
 pub const Names = struct {
     ctx: *anyopaque,
     find: *const fn (ctx: *anyopaque, b: *Builder, name: []const u8) Error!?Expr,
+    /// A range `from:to` in a function's arguments (`SUM(a.x:a.z)`): the
+    /// expressions it covers, in order (the slice the caller's, read at
+    /// once), or null for no such range (error.UnknownName). Without one,
+    /// ranges are a syntax error.
+    range: ?*const fn (ctx: *anyopaque, b: *Builder, from: []const u8, to: []const u8) Error!?[]const Expr = null,
 };
 
 /// Parses `source` into `b`'s graph. On error.Syntax, `at` (if given) is
@@ -203,12 +210,41 @@ const Parser = struct {
         return p.b.text(buf.items);
     }
 
+    /// A range argument `name:name` (then the next is ',' ';' or ')'), its
+    /// items; else null, nothing read.
+    fn rangeArg(p: *Parser) Error!?[]const Expr {
+        const range = p.names.range orelse return null;
+        const start = p.i;
+        p.space();
+        const a = p.word() orelse {
+            p.i = start;
+            return null;
+        };
+        p.space();
+        if (!p.eat(":")) {
+            p.i = start;
+            return null;
+        }
+        p.space();
+        const z = p.word() orelse return error.Syntax;
+        return (try range(p.names.ctx, p.b, a, z)) orelse error.UnknownName;
+    }
+
+    fn word(p: *Parser) ?[]const u8 {
+        if (p.i >= p.s.len or !(std.ascii.isAlphabetic(p.s[p.i]) or p.s[p.i] == '_')) return null;
+        const start = p.i;
+        while (p.i < p.s.len and nameChar(p.s, p.i)) p.i += 1;
+        return p.s[start..p.i];
+    }
+
     fn call(p: *Parser, name: []const u8) Error!Expr {
         var args: std.ArrayList(Expr) = .empty;
         defer args.deinit(p.b.gpa);
         if (!p.eat(")")) {
             while (true) {
-                try args.append(p.b.gpa, try p.compare());
+                if (try p.rangeArg()) |items| {
+                    try args.appendSlice(p.b.gpa, items);
+                } else try args.append(p.b.gpa, try p.compare());
                 if (p.eat(")")) break;
                 if (!p.eat(",") and !p.eat(";")) return error.Syntax;
             }
@@ -296,4 +332,34 @@ test "zliveval: formula text" {
     try std.testing.expectEqual(@as(usize, 3), at);
     try std.testing.expectError(error.UnknownName, parse(&b, "h + 1", names, null));
     try std.testing.expectError(error.UnknownName, parse(&b, "frob(1)", names, null));
+}
+
+test "zliveval: ranges in formula text" {
+    const ga = std.testing.allocator;
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    const Ctx = struct {
+        items: [3]Expr = undefined,
+        fn find(_: *anyopaque, bb: *Builder, n: []const u8) Error!?Expr {
+            if (std.mem.eql(u8, n, "k")) return bb.num(10);
+            return null;
+        }
+        fn range(ctx: *anyopaque, bb: *Builder, from: []const u8, to: []const u8) Error!?[]const Expr {
+            const c: *@This() = @ptrCast(@alignCast(ctx));
+            if (!std.mem.eql(u8, from, "a") or !std.mem.eql(u8, to, "c")) return null;
+            for (&c.items, 0..) |*e, i| e.* = bb.num(@floatFromInt(i + 1));
+            return &c.items;
+        }
+    };
+    var ctx: Ctx = .{};
+    const names: Names = .{ .ctx = &ctx, .find = Ctx.find, .range = Ctx.range };
+    const e1 = try parse(&b, "=SUM(a:c) + k", names, null);
+    const e2 = try parse(&b, "max(a : c; 2)", names, null);
+    const e3 = try parse(&b, "count(a:c)", names, null);
+    var p = try b.evaluate(ga, &.{});
+    defer p.deinit();
+    try std.testing.expectEqual(@as(f64, 16), p.get(e1).?.num);
+    try std.testing.expectEqual(@as(f64, 3), p.get(e2).?.num);
+    try std.testing.expectEqual(@as(f64, 3), p.get(e3).?.num);
+    try std.testing.expectError(error.UnknownName, parse(&b, "sum(a:z)", names, null));
 }
