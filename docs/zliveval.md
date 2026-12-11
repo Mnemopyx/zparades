@@ -18,8 +18,8 @@ Everything happens at run time. Users enter new formulas and new parameters, and
 
 1. **Source formats.** Each one lowers to the same graph and nothing else:
    - the Zig builder: `e.param("w")`, `w.value()`, `h.assign(e.div(w.value(), 2))`, `e.sqrt(…)` (built);
-   - Excel-style formula syntax for sheets (`=A1*2`, `SUM(B1:B4)`, `IF(…)`), to come;
-   - other syntaxes, to come. Graven's sketch text expressions (`constraint/expr.zig`) would move here;
+   - formula text (`zliveval.text`, built 2026-12-11): spreadsheet-like, with an optional leading `=`, numbers, "text", names (dotted ones too), + - * / ^, comparisons, TRUE and FALSE, and functions including IF, AND, OR, NOT, SUM, AVERAGE, COUNT, PRODUCT, MIN, MAX, ATAN2, POW and MOD. zparades' sketch expressions and parameters (`constraint/expr.zig`, `Sketch.evalExpr`, `applyExpressions`) now parse with it and evaluate in zliveval, with one program per sketch for all its parameters and dimensions. Ranges written as `A1:B4` come with Graven's sheet formulas;
+   - other syntaxes, to come;
    - a saved program, where the graph is plain data (nodes by index, parameters by name), to come.
 2. **Graph (`Builder`).** It is append-only.
    - Nodes are numbers, parameter reads and operations. A parameter is a named representation, never a live value.

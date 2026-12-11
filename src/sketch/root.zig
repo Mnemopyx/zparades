@@ -730,23 +730,19 @@ pub const Sketch = struct {
         return error.NoSuchParameter;
     }
 
-    fn lookup(ctx: *const anyopaque, name: []const u8, depth: u8) expr.Error!?f64 {
-        const s: *const Sketch = @ptrCast(@alignCast(ctx));
-        if (depth > 32) return error.Cycle;
-        for (s.params.items) |p| if (std.mem.eql(u8, p.name, name)) {
-            return try expr.eval(p.expr, .{ .ctx = s, .get = lookup, .depth = depth + 1 });
-        };
-        return s.outsideValue(name);
-    }
-
     /// The value of expression `text` with this sketch's parameters.
     pub fn evalExpr(s: *const Sketch, text: []const u8) expr.Error!f64 {
-        return expr.eval(text, .{ .ctx = s, .get = lookup });
+        var buf: [16 * 1024]u8 = undefined;
+        var bfa: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);
+        var l: Live = .init(s, bfa.allocator());
+        defer l.deinit();
+        return l.eval(text);
     }
 
     /// A parameter's value.
     pub fn paramValue(s: *const Sketch, name: []const u8) expr.Error!f64 {
-        return (try lookup(s, name, 0)) orelse error.UnknownName;
+        for (s.params.items) |p| if (std.mem.eql(u8, p.name, name)) return s.evalExpr(name);
+        return s.outsideValue(name) orelse error.UnknownName;
     }
 
     /// What is wrong with constraint `id`'s expression, if it has one.
@@ -787,9 +783,15 @@ pub const Sketch = struct {
     /// Sets each driving dimension with an expression to its value (angles
     /// from degrees).
     pub fn applyExpressions(s: *Sketch) void {
+        // One zliveval program for them all: each parameter lowered once,
+        // each expression evaluated with the values already computed.
+        var buf: [16 * 1024]u8 = undefined;
+        var bfa: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);
+        var l: Live = .init(s, bfa.allocator());
+        defer l.deinit();
         for (s.constraints.items) |*c| {
             if (c.expr.len == 0 or !c.driving) continue;
-            const v = s.evalExpr(c.expr) catch continue;
+            const v = l.eval(c.expr) catch continue;
             if (v < 0 and c.kind != .angle and c.kind != .joint_angle) continue;
             switch (c.kind) {
                 inline .angle, .joint_angle => |*an| an.value = v * std.math.pi / 180,
@@ -1265,3 +1267,60 @@ pub fn ellipseParam(c: Point, u: Point, v: Point, q: Point) f64 {
     const y = (d.x * v.x + d.y * v.y) / (v.x * v.x + v.y * v.y);
     return std.math.atan2(y, x);
 }
+
+/// A sketch's parameters and expressions as one zliveval program
+/// (2026-12-11): each parameter a zliveval parameter whose assignment is
+/// its text, parsed once (`zliveval.text`) when first named; a name from
+/// outside the sketch (a sheet cell) a number; expressions evaluated by the
+/// program, which computes each node once and, as more text is evaluated,
+/// lowers and runs only what is new.
+const Live = struct {
+    s: *const Sketch,
+    a: Allocator,
+    b: live.Builder,
+    p: live.Program,
+    /// Per sketch parameter: not yet named, being parsed, or parsed.
+    state: [64]enum(u2) { todo, parsing, done } = @splat(.todo),
+    failed: ?expr.Error = null,
+
+    const live = @import("zparades").zliveval;
+
+    fn init(s: *const Sketch, a: Allocator) Live {
+        return .{ .s = s, .a = a, .b = .init(a), .p = .init(a) };
+    }
+
+    fn deinit(l: *Live) void {
+        l.p.deinit();
+        l.b.deinit();
+    }
+
+    fn find(ctx: *anyopaque, b: *live.Builder, name: []const u8) live.text.Error!?live.Expr {
+        const l: *Live = @ptrCast(@alignCast(ctx));
+        for (l.s.params.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
+            const param = b.param(name);
+            const st = if (i < l.state.len) l.state[i] else .done;
+            if (st == .todo and i < l.state.len) {
+                l.state[i] = .parsing;
+                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find }, null);
+                try param.reassign(e);
+                l.state[i] = .done;
+            } else if (i >= l.state.len and b.isInput(param)) {
+                // Past the table (very many parameters): parsed each time named.
+                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find }, null);
+                try param.reassign(e);
+            }
+            return param.value();
+        };
+        if (l.s.outsideValue(name)) |v| return b.num(v);
+        return null;
+    }
+
+    fn eval(l: *Live, text: []const u8) expr.Error!f64 {
+        const e = live.text.parse(&l.b, text, .{ .ctx = l, .find = find }, null) catch |err| return expr.mapError(err);
+        l.p.lower(&l.b) catch |err| return expr.mapError(err);
+        l.p.run() catch |err| return expr.mapError(err);
+        const v = try expr.number(l.p.get(e) orelse return error.Domain);
+        if (!std.math.isFinite(v)) return error.Domain;
+        return v;
+    }
+};

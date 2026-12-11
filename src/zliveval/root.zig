@@ -1972,3 +1972,10 @@ test "zliveval: stale instructions cleared, revived, compacted" {
     try p.run();
     try std.testing.expectEqual(@as(f64, 7), p.num(shared).?);
 }
+
+/// Formula text, a source format lowered into the graph (`text.parse`).
+pub const text = @import("text.zig");
+
+test {
+    _ = text;
+}
