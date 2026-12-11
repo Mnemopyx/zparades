@@ -53,9 +53,9 @@ const Model = struct {
 
         // The parameters: w and a are inputs, h is assigned from w. Every
         // dimension below is an expression over them, built, not parsed.
-        const w = e.param("w");
-        const a = e.param("a");
-        const h = e.param("h");
+        const w = e.length("w");
+        const a = e.angle("a");
+        const h = e.length("h");
         m.width = w;
         m.angle = a;
         m.drive(w0, a0);

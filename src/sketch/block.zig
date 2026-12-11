@@ -16,13 +16,13 @@
 //!     var b: Block = .init(gpa);          // in place: parameters point at b.ex
 //!     defer b.deinit();
 //!     const e = &b.ex;
-//!     const w = e.param("w");
-//!     const h = e.param("h");
+//!     const w = e.length("w");          // typed: the block is strict
+//!     const h = e.length("h");
 //!     b.set(w, 60);
 //!     h.assign(e.div(w.value(), 2));
 //!     const plate = b.rectangle(.origin, w.value(), h.value());
 //!     _ = b.circle(.xy(e.div(w.value(), 2), e.div(h.value(), 2)), e.div(h.value(), 4));
-//!     const lever = b.line(plate.corner(.top_right), h.value(), 30);
+//!     const lever = b.line(plate.corner(.top_right), h.value(), e.deg(30));
 //!     _ = b.circle(lever.end(), e.div(h.value(), 6));
 //!     try b.end();                         // error.Failed: b.failure() says where
 //!
@@ -130,6 +130,19 @@ pub const Failure = struct {
     }
 };
 
+/// A value a dimension can take: a number; an error value is the change's
+/// (or the step's) failure.
+fn number(v: expression.Value) !f64 {
+    return switch (v) {
+        .err => |e| switch (e) {
+            .div0 => error.DivisionByZero,
+            .value => error.WrongValue,
+            .num => error.NotFinite,
+        },
+        else => v.number() orelse error.TypeMismatch,
+    };
+}
+
 pub const Block = struct {
     gpa: Allocator,
     arena: std.heap.ArenaAllocator,
@@ -168,6 +181,8 @@ pub const Block = struct {
 
     pub fn init(gpa: Allocator) Block {
         var b: Block = .{ .gpa = gpa, .arena = .init(gpa), .ex = .init(gpa), .sketch = undefined };
+        // Geometry is strict: types pinned when built (lengths, angles).
+        b.ex.policy = .strict;
         b.sketch = Sketch.init(b.arena.allocator()) catch |e| blk: {
             b.fail = .{ .step = null, .src = null, .err = e };
             break :blk undefined;
@@ -200,11 +215,6 @@ pub const Block = struct {
         if (b.fail == null) b.fail = .{ .step = step, .src = src, .err = e };
     }
 
-    /// The block's parameter `name` (the same as `b.ex.param(name)`).
-    pub fn param(b: *Block, name: []const u8) Param {
-        return b.ex.param(name);
-    }
-
     /// Gives input `p` value `v`. Before `end`, the value the sketch is
     /// first made with; after it, a change recorded, applied (with the
     /// others recorded since) when the sketch is next read.
@@ -221,7 +231,7 @@ pub const Block = struct {
     fn applyValues(b: *Block) !void {
         const p = &b.program.?;
         for (b.dims.items) |d| {
-            const x = p.get(d.e) orelse return error.Unassigned;
+            const x = try number(p.get(d.e) orelse return error.Unassigned);
             try b.sketch.setValue(d.id, if (d.angle) std.math.degreesToRadians(x) else x);
         }
     }
@@ -239,7 +249,7 @@ pub const Block = struct {
         // The inputs' values before the change, to undo it.
         var old: std.ArrayList(f64) = .empty;
         defer old.deinit(b.gpa);
-        for (b.pending.items) |c| old.append(b.gpa, p.of(b.ex.paramOf(c.p)) orelse 0) catch |e| return b.failAll(e);
+        for (b.pending.items) |c| old.append(b.gpa, p.num(b.ex.paramOf(c.p)) orelse 0) catch |e| return b.failAll(e);
         b.rejected = null;
         const err: ?anyerror = blk: {
             var changed = false;
@@ -289,8 +299,8 @@ pub const Block = struct {
         b.sync() catch {};
         const p = b.program orelse return null;
         return switch (@TypeOf(x)) {
-            Param => p.of(x),
-            Expr => p.get(x),
+            Param => p.num(x),
+            Expr => p.num(x),
             else => @compileError("a parameter or an expression"),
         };
     }
@@ -367,7 +377,7 @@ pub const Block = struct {
     }
 
     fn eval(b: *Block, e: Expr) !f64 {
-        return b.program.?.get(e) orelse error.Unassigned;
+        return number(b.program.?.get(e) orelse return error.Unassigned);
     }
 
     /// Where point `p` is now (after `end`), or null if it names nothing.
@@ -423,7 +433,38 @@ pub const Block = struct {
         try b.sketch.setValue(id, if (angle) std.math.degreesToRadians(x) else x);
     }
 
+    /// The types a step's expressions must have: lengths, and an angle for
+    /// a line's direction (a structural mismatch fails the step).
+    fn check(b: *Block, step: Step) !void {
+        const T = expression.Type;
+        const want = struct {
+            fn pt(bb: *Block, p: Pt) !void {
+                if (p == .place) for (p.place) |e| try one(bb, e, .len);
+            }
+            fn one(bb: *Block, e: Expr, t: T) !void {
+                if (bb.ex.typeOf(e) != t) return error.TypeMismatch;
+            }
+        };
+        switch (step) {
+            .rectangle => |r| {
+                try want.pt(b, r.corner);
+                try want.one(b, r.width, .len);
+                try want.one(b, r.height, .len);
+            },
+            .line => |l| {
+                try want.pt(b, l.from);
+                try want.one(b, l.length, .len);
+                try want.one(b, l.angle, .ang);
+            },
+            .circle => |c| {
+                try want.pt(b, c.centre);
+                try want.one(b, c.radius, .len);
+            },
+        }
+    }
+
     fn make(b: *Block, step: Step) ![4]GeomId {
+        try b.check(step);
         const s = &b.sketch;
         const a = b.ar();
         const none: GeomId = root.origin;
@@ -473,9 +514,9 @@ test "block: a plate, a hole and a lever, driven by parameters" {
     var b: Block = .init(ga);
     defer b.deinit();
     const e = &b.ex;
-    const w = e.param("w");
-    const a = e.param("a");
-    const h = e.param("h");
+    const w = e.length("w");
+    const a = e.angle("a");
+    const h = e.length("h");
     b.set(w, 60);
     b.set(a, 30);
     h.assign(e.div(w.value(), 2));
@@ -527,10 +568,10 @@ test "block: a failure names its step and line" {
     var b: Block = .init(std.testing.allocator);
     defer b.deinit();
     const e = &b.ex;
-    const w = e.param("w");
+    const w = e.length("w");
     b.set(w, 60);
     _ = b.rectangle(.origin, w, e.div(w.value(), 2));
-    _ = b.at(@src()).circle(.xy(w.value(), e.num(0)), e.neg(w.value()));
+    _ = b.at(@src()).circle(.xy(w.value(), e.len(0)), e.neg(w.value()));
     try std.testing.expectError(error.Failed, b.end());
     const f = b.failure().?;
     try std.testing.expectEqual(@as(u32, 1), @intFromEnum(f.step.?));
@@ -541,9 +582,22 @@ test "block: a failure names its step and line" {
 test "block: an input never given fails the parameters" {
     var b: Block = .init(std.testing.allocator);
     defer b.deinit();
-    const r = b.param("r");
+    const r = b.ex.length("r");
     _ = b.circle(.origin, r);
     try std.testing.expectError(error.Failed, b.end());
     try std.testing.expectEqual(@as(?StepId, null), b.failure().?.step);
     try std.testing.expectEqual(error.Unassigned, b.failure().?.err);
+}
+
+test "block: a length where an angle is needed fails its step" {
+    var b: Block = .init(std.testing.allocator);
+    defer b.deinit();
+    const e = &b.ex;
+    const w = e.length("w");
+    b.set(w, 60);
+    _ = b.line(.origin, w, e.deg(30));
+    _ = b.at(@src()).line(.origin, w, w);
+    try std.testing.expectError(error.Failed, b.end());
+    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(b.failure().?.step.?));
+    try std.testing.expectEqual(error.TypeMismatch, b.failure().?.err);
 }

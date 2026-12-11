@@ -38,6 +38,22 @@ Everything happens at run time. Users enter new formulas and new parameters, and
    - The cost is proportional to what changed, not to the program's size.
    - A failure, such as an operation outside its domain, leaves everything reached marked to run again.
 
+## Types (the owner, 2026-12-11)
+
+Built, as approved:
+
+- **Inferred while building.** Every node gets a type when it is built: number, length, angle, boolean, text, `any` (known only from the value, such as an untyped parameter or a sheet cell), or `invalid`. Parameters can be typed (`b.length("w")`, `b.angle("a")`, `b.number("n")`) or untyped (`b.param("A1")`). Literals are `b.len(5)`, `b.deg(30)`, `b.text("3")` and `b.boolean(true)`.
+- **Structural mismatches are refused at the edit, like a cycle.** These are mismatches no value could fix: a length plus an angle, a length where an angle is needed, or a formula whose type is not its parameter's. The node's type is `invalid`, `reassign` returns `error.TypeMismatch`, and nothing changes (building code's `assign` keeps it as the builder's failure). A sketch block refuses a length where a line's angle is needed and names the step.
+- **Problems that depend on the value become error values.** Division by zero, text that is not a number, the square root of a negative, and a length meeting an angle at run time all become `#DIV/0!`, `#VALUE!` or `#NUM!`. These are carried through the slots and passed on by whatever reads them. They never fail a run, and they recover when the input does. A sketch block treats an error value reaching a dimension as a rejected change.
+- **Typed opcodes when the types are known at lowering, generic ones otherwise.**
+  - A typed opcode is plain `f64` arithmetic with its result tag fixed. Its only check is passing on an error value read from an operand.
+  - A generic opcode (`g_add` …) dispatches on the values' tags at run time: it passes errors on, coerces text and booleans to numbers, and applies the lenient type rules.
+  - Quickening is to come: rewriting a generic opcode in place once its slots' types settle.
+- **Each front end sets the policy.**
+  - `strict` (geometry; sketch blocks use it): `any` is refused and units are exact.
+  - `lenient` (sheets): `any` is allowed, a plain number takes a unit where one is needed, and text "3" coerces to 3 and true to 1.
+- **Slots** are `{ n: f64, tag, aux }`. `aux` holds a text's index or an error's kind.
+
 ## Measured
 
 Instructions run after each kind of edit:
@@ -51,7 +67,7 @@ Instructions run after each kind of edit:
 
 ## Next steps
 
-- **Types beyond `f64` (the owner, 2026-12-11).** Sheets need text, booleans, errors as values (`#DIV/0!`, `#REF!`), ranges and arrays, and geometry wants units, points and vectors. Slots become typed: either a tagged `Value`, or typed slot arrays with operations chosen by type when lowered. Errors become values that flow on rather than stopping a run.
+- **More types:** ranges and arrays (sheets), points and vectors (geometry), text-producing operations (concatenation), comparisons and `IF`, and more units (`units.zig`: areas, compound units).
 - **Functions with many arguments** (`SUM`, `IF`, lookups), and ranges as dependency edges to many cells, without one edge per cell.
 - **Compaction.** An edited formula leaves its old nodes behind, still readers of their inputs. Reference counts drop unreachable instructions from the reader lists, and slots are reused.
 - **Fused operations** made at comptime (a parameter read plus add, multiply by a constant), and `@Vector` lanes to evaluate many parameter sets at once (sweeps, end-stop searches).
