@@ -310,19 +310,19 @@ pub const Param = struct {
     /// Drops this parameter's assignment: it becomes an input, keeping the
     /// value it last had.
     pub fn unassign(p: Param) Error!void {
-        const i = @intFromEnum(p.id);
+        const i = @backingInt(p.id);
         if (i >= p.b.assigned.items.len or p.b.assigned.items[i] == null) return;
         try p.b.edits.append(p.b.gpa, p.id);
         p.b.assigned.items[i] = null;
     }
 
     pub fn name(p: Param) []const u8 {
-        return p.b.names.items[@intFromEnum(p.id)];
+        return p.b.names.items[@backingInt(p.id)];
     }
 
     /// The parameter's declared type (`any`: untyped).
     pub fn typ(p: Param) Type {
-        const i = @intFromEnum(p.id);
+        const i = @backingInt(p.id);
         return if (i < p.b.ptypes.items.len) p.b.ptypes.items[i] else .invalid;
     }
 };
@@ -394,9 +394,9 @@ pub const Builder = struct {
             if (t != .any and b.ptypes.items[i] != t) {
                 if (b.ptypes.items[i] == .any) b.ptypes.items[i] = t else b.fail(error.TypeMismatch);
             }
-            return .{ .b = b, .id = @enumFromInt(i) };
+            return .{ .b = b, .id = @fromBackingInt(@intCast(i)) };
         };
-        const id: ParamId = @enumFromInt(b.names.items.len);
+        const id: ParamId = @fromBackingInt(@intCast(b.names.items.len));
         const copy = b.gpa.dupe(u8, name) catch |e| {
             b.fail(e);
             return .{ .b = b, .id = id };
@@ -420,11 +420,11 @@ pub const Builder = struct {
         const t: Type = if (b.provider) |pv| pv.typeOf(r) else .any;
         b.ref_params.ensureUnusedCapacity(b.gpa, 1) catch |e| {
             b.fail(e);
-            return .{ .b = b, .id = @enumFromInt(b.names.items.len) };
+            return .{ .b = b, .id = @fromBackingInt(@intCast(b.names.items.len)) };
         };
         const p = b.typed("", t);
         if (b.err != null) return p;
-        b.refs.items[@intFromEnum(p.id)] = r;
+        b.refs.items[@backingInt(p.id)] = r;
         b.ref_params.putAssumeCapacity(r, p.id);
         return p;
     }
@@ -444,7 +444,7 @@ pub const Builder = struct {
             try b.paramOf(pt).reassign(b.paramOf(pf).value());
             b.moves.appendAssumeCapacity(pt);
         }
-        b.refs.items[@intFromEnum(pf)] = to;
+        b.refs.items[@backingInt(pf)] = to;
         _ = b.ref_params.remove(from);
         b.ref_params.putAssumeCapacity(to, pf);
         b.moves.appendAssumeCapacity(pf);
@@ -477,7 +477,7 @@ pub const Builder = struct {
 
     /// The reference a parameter stands for (null: a named one).
     pub fn refOf(b: *const Builder, p: ParamId) ?Ref {
-        const i = @intFromEnum(p);
+        const i = @backingInt(p);
         return if (i < b.refs.items.len) b.refs.items[i] else null;
     }
 
@@ -485,7 +485,7 @@ pub const Builder = struct {
     /// found at run time (1-based; a one-column or one-row range takes
     /// one number). Out of the range: `#REF!`.
     pub fn index(b: *Builder, rng: Expr, row: anytype, col: anytype) Expr {
-        const base = switch (b.nodes.items[@intFromEnum(rng.id)]) {
+        const base = switch (b.nodes.items[@backingInt(rng.id)]) {
             .range => |r| r,
             .param => |q| b.refOf(q),
             else => null,
@@ -499,7 +499,7 @@ pub const Builder = struct {
     /// `OFFSET(anchor, rows, cols)`: the cell that far from `anchor` (a
     /// reference read) by position when it runs.
     pub fn offset(b: *Builder, anchor: Expr, rows: anytype, cols: anytype) Expr {
-        const base = switch (b.nodes.items[@intFromEnum(anchor.id)]) {
+        const base = switch (b.nodes.items[@backingInt(anchor.id)]) {
             .param => |q| b.refOf(q),
             else => null,
         };
@@ -545,12 +545,12 @@ pub const Builder = struct {
     }
 
     fn typeAt(b: *const Builder, x: NodeId) Type {
-        const i = @intFromEnum(x);
+        const i = @backingInt(x);
         return if (i < b.types.items.len) b.types.items[i] else .invalid;
     }
 
     fn node(b: *Builder, n: Node) Expr {
-        const id: NodeId = @enumFromInt(b.nodes.items.len);
+        const id: NodeId = @fromBackingInt(@intCast(b.nodes.items.len));
         b.types.ensureUnusedCapacity(b.gpa, 1) catch |e| {
             b.fail(e);
             return .{ .id = id };
@@ -571,7 +571,7 @@ pub const Builder = struct {
             .bool => .bool,
             .text => .text,
             .param => |p| blk: {
-                const i = @intFromEnum(p);
+                const i = @backingInt(p);
                 const t = if (i < b.ptypes.items.len) b.ptypes.items[i] else .invalid;
                 break :blk if (t == .any and b.policy == .strict) .invalid else t;
             },
@@ -619,12 +619,12 @@ pub const Builder = struct {
         const i: u32 = @intCast(b.texts.items.len);
         const copy = b.gpa.dupe(u8, s) catch |e| {
             b.fail(e);
-            return .{ .id = @enumFromInt(b.nodes.items.len) };
+            return .{ .id = @fromBackingInt(@intCast(b.nodes.items.len)) };
         };
         b.texts.append(b.gpa, copy) catch |e| {
             b.gpa.free(copy);
             b.fail(e);
-            return .{ .id = @enumFromInt(b.nodes.items.len) };
+            return .{ .id = @fromBackingInt(@intCast(b.nodes.items.len)) };
         };
         return b.node(.{ .text = i });
     }
@@ -753,7 +753,7 @@ pub const Builder = struct {
         const start: u32 = @intCast(b.lists.items.len);
         b.lists.ensureUnusedCapacity(b.gpa, items.len) catch |e| {
             b.fail(e);
-            return .{ .id = @enumFromInt(b.nodes.items.len) };
+            return .{ .id = @fromBackingInt(@intCast(b.nodes.items.len)) };
         };
         for (items) |x| b.lists.appendAssumeCapacity(x.id);
         return b.node(.{ .reduce = .{ .op = op, .start = start, .len = @intCast(items.len) } });
@@ -779,7 +779,7 @@ pub const Builder = struct {
 
     /// The nodes a node reads (its operands).
     pub fn operandsOf(b: *const Builder, n: NodeId, buf: *[3]NodeId) []const NodeId {
-        return switch (b.nodes.items[@intFromEnum(n)]) {
+        return switch (b.nodes.items[@backingInt(n)]) {
             .unary => |u| blk: {
                 buf[0] = u.x;
                 break :blk buf[0..1];
@@ -803,7 +803,7 @@ pub const Builder = struct {
 
     /// The assignment to `p`, if there is one.
     pub fn assignmentOf(b: *const Builder, p: ParamId) ?NodeId {
-        const i = @intFromEnum(p);
+        const i = @backingInt(p);
         return if (i < b.assigned.items.len) b.assigned.items[i] else null;
     }
 
@@ -818,11 +818,11 @@ pub const Builder = struct {
             return e;
         };
         try b.edits.append(b.gpa, p);
-        b.assigned.items[@intFromEnum(p)] = x;
+        b.assigned.items[@backingInt(p)] = x;
     }
 
     fn check(b: *Builder, p: ParamId, x: NodeId) Error!void {
-        const want = b.ptypes.items[@intFromEnum(p)];
+        const want = b.ptypes.items[@backingInt(p)];
         const got = b.typeAt(x);
         if (got == .invalid) return error.TypeMismatch;
         if (want != .any and got != .any and got != want and
@@ -840,7 +840,7 @@ pub const Builder = struct {
         try stack.append(b.gpa, x);
         var buf: [3]NodeId = undefined;
         while (stack.pop()) |n| {
-            const i = @intFromEnum(n);
+            const i = @backingInt(n);
             if (seen.isSet(i)) continue;
             seen.set(i);
             switch (b.nodes.items[i]) {
@@ -882,7 +882,7 @@ pub const Builder = struct {
         for (b.assigned.items) |a| if (a) |x| try stack.append(gpa, x);
         var buf: [3]NodeId = undefined;
         while (stack.pop()) |x| {
-            const i = @intFromEnum(x);
+            const i = @backingInt(x);
             if (keep.isSet(i)) continue;
             keep.set(i);
             try stack.appendSlice(gpa, b.operandsOf(x, &buf));
@@ -894,70 +894,63 @@ pub const Builder = struct {
             map[i] = kept;
             kept += 1;
         };
-        const W = struct {
-            o: *std.ArrayList(u8),
-            g: Allocator,
-            fn int(w: @This(), comptime T: type, v: T) Allocator.Error!void {
-                var bytes: [@sizeOf(T)]u8 = undefined;
-                std.mem.writeInt(T, &bytes, v, .little);
-                try w.o.appendSlice(w.g, &bytes);
-            }
-            fn str(w: @This(), t: []const u8) Allocator.Error!void {
-                try w.int(u32, @intCast(t.len));
-                try w.o.appendSlice(w.g, t);
-            }
-        };
-        const w: W = .{ .o = out, .g = gpa };
+        const w: Writer = .{ .o = out, .g = gpa };
         try out.appendSlice(gpa, &save_magic);
-        try w.int(u8, @intFromEnum(b.policy));
+        try w.int(u8, @backingInt(b.policy));
         try w.int(u32, @intCast(b.names.items.len));
         for (b.names.items, b.ptypes.items, b.refs.items) |name, t, r| {
             if (r) |rr| {
                 try w.int(u8, 1);
-                try w.int(u64, @intFromEnum(rr));
+                try w.int(u64, @backingInt(rr));
             } else {
                 try w.int(u8, 0);
                 try w.str(name);
             }
-            try w.int(u8, @intFromEnum(t));
+            try w.int(u8, @backingInt(t));
         }
         try w.int(u32, kept);
         for (0..n) |i| if (keep.isSet(i)) {
             const nd = b.nodes.items[i];
-            try w.int(u8, @intFromEnum(std.meta.activeTag(nd)));
-            switch (nd) {
-                .num, .len, .ang => |x| try w.int(u64, @bitCast(x)),
-                .bool => |x| try w.int(u8, @intFromBool(x)),
-                .text => |ti| try w.str(b.texts.items[ti]),
-                .param => |q| try w.int(u32, @intFromEnum(q)),
-                .unary => |u| {
-                    try w.int(u8, @intFromEnum(u.op));
-                    try w.int(u32, map[@intFromEnum(u.x)]);
-                },
-                .binary => |o| {
-                    try w.int(u8, @intFromEnum(o.op));
-                    try w.int(u32, map[@intFromEnum(o.x)]);
-                    try w.int(u32, map[@intFromEnum(o.y)]);
-                },
-                .select => |sl| for ([_]NodeId{ sl.c, sl.a, sl.b }) |x| try w.int(u32, map[@intFromEnum(x)]),
-                .reduce => |r| {
-                    try w.int(u8, @intFromEnum(r.op));
-                    try w.int(u32, r.len);
-                    for (b.lists.items[r.start..][0..r.len]) |x| try w.int(u32, map[@intFromEnum(x)]);
-                },
-                .range => |r| try w.int(u64, @intFromEnum(r)),
-                .lookup => |l| {
-                    try w.int(u8, @intFromEnum(l.kind));
-                    try w.int(u8, @intFromBool(l.base != null));
-                    try w.int(u64, if (l.base) |r| @intFromEnum(r) else 0);
-                    try w.int(u32, map[@intFromEnum(l.a)]);
-                    try w.int(u32, map[@intFromEnum(l.c)]);
-                    try w.int(u8, l.n);
-                },
-            }
-            try w.int(u8, @bitCast(b.flagsOf(@enumFromInt(i))));
+            try b.writeNode(w, nd, map, null);
+            try w.int(u8, @bitCast(b.flagsOf(@fromBackingInt(@intCast(i)))));
         };
-        for (b.assigned.items) |a| try w.int(u32, if (a) |x| map[@intFromEnum(x)] + 1 else 0);
+        for (b.assigned.items) |a| try w.int(u32, if (a) |x| map[@backingInt(x)] + 1 else 0);
+    }
+
+    /// One node of a saved program or expression: its tag and operands
+    /// (`map`: node index to its index in what is saved).
+    fn writeNode(b: *const Builder, w: Writer, nd: Node, map: []const u32, pmap: ?[]const u32) Allocator.Error!void {
+        try w.int(u8, @backingInt(std.meta.activeTag(nd)));
+        switch (nd) {
+            .num, .len, .ang => |x| try w.int(u64, @bitCast(x)),
+            .bool => |x| try w.int(u8, @intFromBool(x)),
+            .text => |ti| try w.str(b.texts.items[ti]),
+            .param => |q| try w.int(u32, if (pmap) |m| m[@backingInt(q)] else @backingInt(q)),
+            .unary => |u| {
+                try w.int(u8, @backingInt(u.op));
+                try w.int(u32, map[@backingInt(u.x)]);
+            },
+            .binary => |o| {
+                try w.int(u8, @backingInt(o.op));
+                try w.int(u32, map[@backingInt(o.x)]);
+                try w.int(u32, map[@backingInt(o.y)]);
+            },
+            .select => |sl| for ([_]NodeId{ sl.c, sl.a, sl.b }) |x| try w.int(u32, map[@backingInt(x)]),
+            .reduce => |r| {
+                try w.int(u8, @backingInt(r.op));
+                try w.int(u32, r.len);
+                for (b.lists.items[r.start..][0..r.len]) |x| try w.int(u32, map[@backingInt(x)]);
+            },
+            .range => |r| try w.int(u64, @backingInt(r)),
+            .lookup => |l| {
+                try w.int(u8, @backingInt(l.kind));
+                try w.int(u8, @intFromBool(l.base != null));
+                try w.int(u64, if (l.base) |r| @backingInt(r) else 0);
+                try w.int(u32, map[@backingInt(l.a)]);
+                try w.int(u32, map[@backingInt(l.c)]);
+                try w.int(u8, l.n);
+            },
+        }
     }
 
     pub const LoadError = Error || error{BadProgram};
@@ -979,7 +972,7 @@ pub const Builder = struct {
             const name: []const u8 = switch (kind) {
                 0 => try r.str(),
                 1 => blk: {
-                    rf = @enumFromInt(try r.int(u64));
+                    rf = @fromBackingInt(@intCast(try r.int(u64)));
                     break :blk "";
                 },
                 else => return error.BadProgram,
@@ -994,43 +987,11 @@ pub const Builder = struct {
             try b.ptypes.append(gpa, t);
             try b.assigned.append(gpa, null);
             try b.refs.append(gpa, rf);
-            if (rf) |x| try b.ref_params.put(gpa, x, @enumFromInt(b.names.items.len - 1));
+            if (rf) |x| try b.ref_params.put(gpa, x, @fromBackingInt(@intCast(b.names.items.len - 1)));
         }
         const nn = try r.int(u32);
         for (0..nn) |i| {
-            const tag = std.enums.fromInt(std.meta.Tag(Node), try r.int(u8)) orelse return error.BadProgram;
-            const nd: Node = switch (tag) {
-                .num => .{ .num = @bitCast(try r.int(u64)) },
-                .len => .{ .len = @bitCast(try r.int(u64)) },
-                .ang => .{ .ang = @bitCast(try r.int(u64)) },
-                .bool => .{ .bool = try r.int(u8) != 0 },
-                .text => blk: {
-                    const t = try gpa.dupe(u8, try r.str());
-                    b.texts.append(gpa, t) catch |e| {
-                        gpa.free(t);
-                        return e;
-                    };
-                    break :blk .{ .text = @intCast(b.texts.items.len - 1) };
-                },
-                .param => .{ .param = try r.below(ParamId, np) },
-                .unary => .{ .unary = .{ .op = std.enums.fromInt(Unary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i) } },
-                .binary => .{ .binary = .{ .op = std.enums.fromInt(Binary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i), .y = try r.below(NodeId, i) } },
-                .select => .{ .select = .{ .c = try r.below(NodeId, i), .a = try r.below(NodeId, i), .b = try r.below(NodeId, i) } },
-                .reduce => blk: {
-                    const op = std.enums.fromInt(Reduce, try r.int(u8)) orelse return error.BadProgram;
-                    const count_ = try r.int(u32);
-                    const start: u32 = @intCast(b.lists.items.len);
-                    for (0..count_) |_| try b.lists.append(gpa, try r.below(NodeId, i));
-                    break :blk .{ .reduce = .{ .op = op, .start = start, .len = count_ } };
-                },
-                .range => .{ .range = @enumFromInt(try r.int(u64)) },
-                .lookup => blk: {
-                    const kind = std.enums.fromInt(Lookup, try r.int(u8)) orelse return error.BadProgram;
-                    const has = try r.int(u8) != 0;
-                    const base = try r.int(u64);
-                    break :blk .{ .lookup = .{ .kind = kind, .base = if (has) @enumFromInt(base) else null, .a = try r.below(NodeId, i), .c = try r.below(NodeId, i), .n = try r.int(u8) } };
-                },
-            };
+            const nd = try b.readNode(gpa, &r, i, np, null);
             const e = b.node(nd);
             if (b.err) |err| return err;
             const f: RefFlags = @bitCast(try r.int(u8));
@@ -1040,12 +1001,166 @@ pub const Builder = struct {
             const a = try r.int(u32);
             if (a == 0) continue;
             if (a > nn) return error.BadProgram;
-            b.assigned.items[i] = @enumFromInt(a - 1);
-            try b.edits.append(gpa, @enumFromInt(i));
+            b.assigned.items[i] = @fromBackingInt(@intCast(a - 1));
+            try b.edits.append(gpa, @fromBackingInt(@intCast(i)));
         }
         if (r.i != bytes.len) return error.BadProgram;
         if (b.err) |err| return err;
         return b;
+    }
+
+    /// One node of a saved program or expression (`writeNode`); `i` its
+    /// index there (it reads only nodes before it), `np` how many
+    /// parameters were saved, `pmap` their IDs here (null: the same).
+    fn readNode(b: *Builder, gpa: Allocator, r: *Reader, i: usize, np: usize, pmap: ?[]const ParamId) LoadError!Node {
+        const tag = std.enums.fromInt(std.meta.Tag(Node), try r.int(u8)) orelse return error.BadProgram;
+        return switch (tag) {
+            .num => .{ .num = @bitCast(try r.int(u64)) },
+            .len => .{ .len = @bitCast(try r.int(u64)) },
+            .ang => .{ .ang = @bitCast(try r.int(u64)) },
+            .bool => .{ .bool = try r.int(u8) != 0 },
+            .text => blk: {
+                const t = try gpa.dupe(u8, try r.str());
+                b.texts.append(gpa, t) catch |e| {
+                    gpa.free(t);
+                    return e;
+                };
+                break :blk .{ .text = @intCast(b.texts.items.len - 1) };
+            },
+            .param => .{ .param = if (pmap) |m| m[@backingInt(try r.below(ParamId, np))] else try r.below(ParamId, np) },
+            .unary => .{ .unary = .{ .op = std.enums.fromInt(Unary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i) } },
+            .binary => .{ .binary = .{ .op = std.enums.fromInt(Binary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i), .y = try r.below(NodeId, i) } },
+            .select => .{ .select = .{ .c = try r.below(NodeId, i), .a = try r.below(NodeId, i), .b = try r.below(NodeId, i) } },
+            .reduce => blk: {
+                const op = std.enums.fromInt(Reduce, try r.int(u8)) orelse return error.BadProgram;
+                const count_ = try r.int(u32);
+                const start: u32 = @intCast(b.lists.items.len);
+                for (0..count_) |_| try b.lists.append(gpa, try r.below(NodeId, i));
+                break :blk .{ .reduce = .{ .op = op, .start = start, .len = count_ } };
+            },
+            .range => .{ .range = @fromBackingInt(@intCast(try r.int(u64))) },
+            .lookup => blk: {
+                const kind = std.enums.fromInt(Lookup, try r.int(u8)) orelse return error.BadProgram;
+                const has = try r.int(u8) != 0;
+                const base = try r.int(u64);
+                break :blk .{ .lookup = .{ .kind = kind, .base = if (has) @fromBackingInt(@intCast(base)) else null, .a = try r.below(NodeId, i), .c = try r.below(NodeId, i), .n = try r.int(u8) } };
+            },
+        };
+    }
+
+    /// Expression `e` written to `out` as bytecode on its own (a sheet's
+    /// formula, saved in its cell: Mnemopyx, 2026-12-12): the nodes it
+    /// reaches, the parameters they read (references by their `Ref`,
+    /// others by name) and how each reference was written. `loadExpr`
+    /// reads it into any builder.
+    pub fn saveExpr(b: *const Builder, gpa: Allocator, e: Expr, out: *std.ArrayList(u8)) Allocator.Error!void {
+        const n = @backingInt(e.id) + 1;
+        var keep = try std.DynamicBitSetUnmanaged.initEmpty(gpa, n);
+        defer keep.deinit(gpa);
+        var stack: std.ArrayList(NodeId) = .empty;
+        defer stack.deinit(gpa);
+        try stack.append(gpa, e.id);
+        var buf: [3]NodeId = undefined;
+        while (stack.pop()) |x| {
+            const i = @backingInt(x);
+            if (keep.isSet(i)) continue;
+            keep.set(i);
+            try stack.appendSlice(gpa, b.operandsOf(x, &buf));
+        }
+        const map = try gpa.alloc(u32, n);
+        defer gpa.free(map);
+        const pmap = try gpa.alloc(u32, b.names.items.len);
+        defer gpa.free(pmap);
+        @memset(pmap, std.math.maxInt(u32));
+        var params: std.ArrayList(ParamId) = .empty;
+        defer params.deinit(gpa);
+        var kept: u32 = 0;
+        for (0..n) |i| if (keep.isSet(i)) {
+            map[i] = kept;
+            kept += 1;
+            switch (b.nodes.items[i]) {
+                .param => |q| if (pmap[@backingInt(q)] == std.math.maxInt(u32)) {
+                    pmap[@backingInt(q)] = @intCast(params.items.len);
+                    try params.append(gpa, q);
+                },
+                else => {},
+            }
+        };
+        const w: Writer = .{ .o = out, .g = gpa };
+        try out.appendSlice(gpa, &expr_magic);
+        try w.int(u32, @intCast(params.items.len));
+        for (params.items) |q| {
+            const qi = @backingInt(q);
+            if (b.refs.items[qi]) |rr| {
+                try w.int(u8, 1);
+                try w.int(u64, @backingInt(rr));
+            } else {
+                try w.int(u8, 0);
+                try w.str(b.names.items[qi]);
+            }
+        }
+        try w.int(u32, kept);
+        for (0..n) |i| if (keep.isSet(i)) {
+            try b.writeNode(w, b.nodes.items[i], map, pmap);
+            try w.int(u8, @bitCast(b.flagsOf(@fromBackingInt(@intCast(i)))));
+        };
+    }
+
+    /// An expression saved by `saveExpr`, added to this builder (its
+    /// references become this builder's reference parameters, its named
+    /// parameters this builder's of the same names).
+    pub fn loadExpr(b: *Builder, bytes: []const u8) LoadError!Expr {
+        var r: Reader = .{ .s = bytes };
+        if (!std.mem.eql(u8, try r.take(expr_magic.len), &expr_magic)) return error.BadProgram;
+        const np = try r.int(u32);
+        if (np > bytes.len) return error.BadProgram;
+        const pmap = try b.gpa.alloc(ParamId, np);
+        defer b.gpa.free(pmap);
+        for (pmap) |*q| {
+            const p = switch (try r.int(u8)) {
+                0 => b.param(try r.str()),
+                1 => b.ref(@fromBackingInt(@intCast(try r.int(u64)))),
+                else => return error.BadProgram,
+            };
+            if (b.err) |err| return err;
+            q.* = p.id;
+        }
+        const nn = try r.int(u32);
+        if (nn == 0 or nn > bytes.len) return error.BadProgram;
+        const ids = try b.gpa.alloc(NodeId, nn);
+        defer b.gpa.free(ids);
+        var last: Expr = undefined;
+        for (0..nn) |i| {
+            var nd = try b.readNode(b.gpa, &r, i, np, pmap);
+            // Operands: saved indices to this builder's nodes.
+            switch (nd) {
+                .unary => |*u| u.x = ids[@backingInt(u.x)],
+                .binary => |*o| {
+                    o.x = ids[@backingInt(o.x)];
+                    o.y = ids[@backingInt(o.y)];
+                },
+                .select => |*sl| {
+                    sl.c = ids[@backingInt(sl.c)];
+                    sl.a = ids[@backingInt(sl.a)];
+                    sl.b = ids[@backingInt(sl.b)];
+                },
+                .reduce => |rd| for (b.lists.items[rd.start..][0..rd.len]) |*x| {
+                    x.* = ids[@backingInt(x.*)];
+                },
+                .lookup => |*l| {
+                    l.a = ids[@backingInt(l.a)];
+                    l.c = ids[@backingInt(l.c)];
+                },
+                else => {},
+            }
+            last = b.node(nd);
+            if (b.err) |err| return err;
+            b.setFlags(last, @bitCast(try r.int(u8)));
+            ids[i] = last.id;
+        }
+        if (r.i != bytes.len) return error.BadProgram;
+        if (b.err) |err| return err;
+        return last;
     }
 
     /// Lowers the graph into a new program, gives it `inputs` and runs it
@@ -1212,6 +1327,22 @@ const ReduceAcc = struct {
 // ---------------------------------------------------------------- bytecode
 
 const save_magic = [_]u8{ 'Z', 'L', 'V', 1 };
+const expr_magic = [_]u8{ 'Z', 'L', 'E', 1 };
+
+/// Writes saved programs and expressions (`Builder.save`, `saveExpr`).
+const Writer = struct {
+    o: *std.ArrayList(u8),
+    g: Allocator,
+    fn int(w: Writer, comptime T: type, v: T) Allocator.Error!void {
+        var bytes: [@sizeOf(T)]u8 = undefined;
+        std.mem.writeInt(T, &bytes, v, .little);
+        try w.o.appendSlice(w.g, &bytes);
+    }
+    fn str(w: Writer, t: []const u8) Allocator.Error!void {
+        try w.int(u32, @intCast(t.len));
+        try w.o.appendSlice(w.g, t);
+    }
+};
 
 /// Reads a saved program (`Builder.load`).
 const Reader = struct {
@@ -1233,7 +1364,7 @@ const Reader = struct {
     fn below(r: *Reader, comptime T: type, n: usize) error{BadProgram}!T {
         const v = try r.int(u32);
         if (v >= n) return error.BadProgram;
-        return @enumFromInt(v);
+        return @fromBackingInt(@intCast(v));
     }
 };
 
@@ -1281,25 +1412,25 @@ pub const Op = blk: {
 
 /// Whether an opcode is a typed one (no dispatch inside).
 pub fn isTyped(op: Op) bool {
-    return @intFromEnum(op) < n_typed;
+    return @backingInt(op) < n_typed;
 }
 /// Whether an opcode is a generic one (dispatch on tags).
 pub fn isGeneric(op: Op) bool {
-    const k = @intFromEnum(op);
+    const k = @backingInt(op);
     return k >= n_typed and k < op_copy;
 }
 
 fn opFor(k: OpKind, generic_op: bool) Op {
     const base: usize = switch (k) {
-        .unary => |u| @intFromEnum(u),
-        .binary => |o| n_unary + @as(usize, @intFromEnum(o)),
+        .unary => |u| @backingInt(u),
+        .binary => |o| n_unary + @as(usize, @backingInt(o)),
     };
-    return @enumFromInt(base + if (generic_op) n_typed else 0);
+    return @fromBackingInt(@intCast(base + if (generic_op) n_typed else 0));
 }
 
 fn kindOf(comptime k: usize) OpKind {
     const j = k % n_typed;
-    return if (j < n_unary) .{ .unary = @enumFromInt(j) } else .{ .binary = @enumFromInt(j - n_unary) };
+    return if (j < n_unary) .{ .unary = @fromBackingInt(@intCast(j)) } else .{ .binary = @fromBackingInt(@intCast(j - n_unary)) };
 }
 
 fn tagOf(t: Type) Tag {
@@ -1466,7 +1597,7 @@ pub const Program = struct {
 
     /// The slots instruction `in` reads.
     fn operands(p: *const Program, in: Inst, buf: *[3]u32) []const u32 {
-        const k = @intFromEnum(in.op);
+        const k = @backingInt(in.op);
         if (k == op_lookup) {
             buf.* = .{ in.x, in.y, in.y };
             return buf[0..2];
@@ -1511,7 +1642,7 @@ pub const Program = struct {
     /// Takes instruction `k` out of the range and dynamic readers.
     fn unhookRefs(p: *Program, k: u32) void {
         const in = p.code.items[k];
-        const op = @intFromEnum(in.op);
+        const op = @backingInt(in.op);
         if (op >= op_reduce and op < op_lookup and in.z != 0) {
             const e = p.ranged.items[in.z - 1];
             for (p.range_list.items[e.start..][0..e.len]) |r| p.dropReader(&p.range_readers, r, k, true);
@@ -1555,7 +1686,7 @@ pub const Program = struct {
     /// reading it (an expression the caller reads, shared with a formula
     /// that is edited).
     pub fn keep(p: *Program, e: Expr) Allocator.Error!void {
-        const i = @intFromEnum(e.id);
+        const i = @backingInt(e.id);
         while (p.pinned.items.len <= i) try p.pinned.append(p.gpa, false);
         p.pinned.items[i] = true;
     }
@@ -1585,7 +1716,7 @@ pub const Program = struct {
         p.params_seen = b.refs.items.len;
         // Retargeted references: their slots known by their new references.
         for (b.moves.items[p.moves_seen..]) |q| {
-            const i = @intFromEnum(q);
+            const i = @backingInt(q);
             if (i >= p.param_slot.items.len) continue;
             const sl = p.param_slot.items[i] orelse continue;
             if (p.slot_ref.get(sl)) |old| {
@@ -1613,7 +1744,7 @@ pub const Program = struct {
                     };
                     break :blk try p.newSlot(.{ .tag = .text, .aux = @intCast(p.texts.items.len - 1) });
                 },
-                .param => |q| try p.paramSlot(@intFromEnum(q)),
+                .param => |q| try p.paramSlot(@backingInt(q)),
                 else => try p.newSlot(.{}),
             };
             try p.node_slot.append(p.gpa, s);
@@ -1624,7 +1755,7 @@ pub const Program = struct {
         var stale: std.ArrayList(NodeId) = .empty;
         defer stale.deinit(p.gpa);
         for (b.edits.items[p.edits_seen..]) |q| {
-            const i = @intFromEnum(q);
+            const i = @backingInt(q);
             const dst = try p.paramSlot(i);
             const src = b.assignmentOf(q);
             if (p.copy_src.items[i]) |old| try stale.append(p.gpa, old);
@@ -1632,7 +1763,7 @@ pub const Program = struct {
                 if (p.live.items[k]) p.unhook(k);
                 if (src) |x| {
                     try p.ensure(b, x);
-                    const from = p.node_slot.items[@intFromEnum(x)];
+                    const from = p.node_slot.items[@backingInt(x)];
                     p.code.items[k].x = from;
                     try p.readers.items[from].append(p.gpa, k);
                     if (!p.live.items[k]) {
@@ -1648,7 +1779,7 @@ pub const Program = struct {
                 }
             } else if (src) |x| {
                 try p.ensure(b, x);
-                const from = p.node_slot.items[@intFromEnum(x)];
+                const from = p.node_slot.items[@backingInt(x)];
                 p.copy.items[i] = try p.addInst(.{ .op = .copy, .dst = dst, .x = from, .y = from });
             }
             p.copy_src.items[i] = src;
@@ -1662,7 +1793,7 @@ pub const Program = struct {
         // its provider).
         for (b.nodes.items[first..]) |n| switch (n) {
             .param => |q| {
-                const i = @intFromEnum(q);
+                const i = @backingInt(q);
                 if (b.assignmentOf(q) != null or p.known.items[i]) continue;
                 const r = b.refOf(q) orelse return error.Unassigned;
                 const pv = p.provider orelse return error.Unassigned;
@@ -1701,7 +1832,7 @@ pub const Program = struct {
         const t = b.types.items[n];
         const dst = p.node_slot.items[n];
         var buf: [3]NodeId = undefined;
-        for (b.operandsOf(@enumFromInt(n), &buf)) |x| try p.ensure(b, x);
+        for (b.operandsOf(@fromBackingInt(@intCast(n)), &buf)) |x| try p.ensure(b, x);
         const k: ?u32 = switch (b.nodes.items[n]) {
             .unary => |u| try p.addInst(p.arith(b, .{ .unary = u.op }, t, dst, u.x, u.x)),
             .binary => |o| try p.addInst(p.arith(b, .{ .binary = o.op }, t, dst, o.x, o.y)),
@@ -1709,7 +1840,7 @@ pub const Program = struct {
             .reduce => |r| blk: {
                 const start: u32 = @intCast(p.args.items.len);
                 const rstart: u32 = @intCast(p.range_list.items.len);
-                for (b.lists.items[r.start..][0..r.len]) |x| switch (b.nodes.items[@intFromEnum(x)]) {
+                for (b.lists.items[r.start..][0..r.len]) |x| switch (b.nodes.items[@backingInt(x)]) {
                     .range => |rr| try p.range_list.append(p.gpa, rr),
                     else => try p.args.append(p.gpa, p.slotOf(x)),
                 };
@@ -1719,7 +1850,7 @@ pub const Program = struct {
                     try p.ranged.append(p.gpa, .{ .start = rstart, .len = nr });
                     z = @intCast(p.ranged.items.len);
                 }
-                const k = try p.addInst(.{ .op = @enumFromInt(op_reduce + @as(usize, @intFromEnum(r.op))), .dst = dst, .x = start, .y = @intCast(p.args.items.len - start), .z = z });
+                const k = try p.addInst(.{ .op = @fromBackingInt(@intCast(op_reduce + @as(usize, @backingInt(r.op)))), .dst = dst, .x = start, .y = @intCast(p.args.items.len - start), .z = z });
                 if (nr > 0) {
                     for (p.range_list.items[rstart..][0..nr]) |rr| try p.addReader(&p.range_readers, rr, k, true);
                     try p.positional.append(p.gpa, k);
@@ -1744,7 +1875,7 @@ pub const Program = struct {
     }
 
     fn slotOf(p: *const Program, x: NodeId) u32 {
-        return p.node_slot.items[@intFromEnum(x)];
+        return p.node_slot.items[@backingInt(x)];
     }
 
     fn arith(p: *const Program, b: *const Builder, k: OpKind, t: Type, dst: u32, x: NodeId, y: NodeId) Inst {
@@ -1756,7 +1887,7 @@ pub const Program = struct {
 
     /// Lowers node `x` again if it was cleared (a formula uses it again).
     fn ensure(p: *Program, b: *const Builder, x: NodeId) Error!void {
-        const i = @intFromEnum(x);
+        const i = @backingInt(x);
         if (!p.node_dead.items[i]) return;
         try p.emit(b, i);
     }
@@ -1775,7 +1906,7 @@ pub const Program = struct {
         try stack.appendSlice(p.gpa, from);
         var buf: [3]NodeId = undefined;
         while (stack.pop()) |n| {
-            const i = @intFromEnum(n);
+            const i = @backingInt(n);
             if (seen.isSet(i)) continue;
             seen.set(i);
             if (p.node_inst.items[i] == null or p.node_dead.items[i]) continue;
@@ -1877,7 +2008,7 @@ pub const Program = struct {
     }
 
     fn put(p: *Program, param: Param, v: Slot) Error!void {
-        return p.putAt(@intFromEnum(param.id), v);
+        return p.putAt(@backingInt(param.id), v);
     }
 
     fn putAt(p: *Program, i: usize, v: Slot) Error!void {
@@ -1913,7 +2044,7 @@ pub const Program = struct {
     /// takes the value; one with a formula is refused (error.Reassigned).
     pub fn setRef(p: *Program, b: *const Builder, r: Ref, v: Value) Error!void {
         if (b.ref_params.get(r)) |q| {
-            if (@intFromEnum(q) < p.param_slot.items.len) return p.putAt(@intFromEnum(q), try p.slotFrom(v, null));
+            if (@backingInt(q) < p.param_slot.items.len) return p.putAt(@backingInt(q), try p.slotFrom(v, null));
         }
         try p.refReaders(r, &p.roots);
     }
@@ -2029,7 +2160,7 @@ pub const Program = struct {
         var in = code[list[0]];
         dispatch: switch (in.op) {
             inline else => |op| {
-                const k = comptime @intFromEnum(op);
+                const k = comptime @backingInt(op);
                 const at = list[pc];
                 s[in.dst] = if (comptime k == op_copy)
                     s[in.x]
@@ -2040,11 +2171,10 @@ pub const Program = struct {
                     texts = p.texts.items;
                     break :look v;
                 } else if (comptime k >= op_reduce) red: {
-                    const r = comptime @as(Reduce, @enumFromInt(k - op_reduce));
+                    const r = comptime @as(Reduce, @fromBackingInt(@intCast(k - op_reduce)));
                     if (in.z == 0) break :red reduceOp(r, s, args[in.x..][0..in.y]);
                     break :red try p.reduceRanged(r, in);
-                }
-                else if (comptime k < n_typed) typed: {
+                } else if (comptime k < n_typed) typed: {
                     const kind = comptime kindOf(k);
                     const x = s[in.x];
                     const y = s[in.y];
@@ -2053,7 +2183,7 @@ pub const Program = struct {
                     if (x.tag == .err) break :typed x;
                     if (kind == .binary and y.tag == .err) break :typed y;
                     // Other tags than it was made for: back to generic.
-                    code[at].op = @enumFromInt(k + n_typed);
+                    code[at].op = @fromBackingInt(@intCast(k + n_typed));
                     p.deopts += 1;
                     break :typed generic(kind, x, y, texts);
                 } else gen: {
@@ -2062,7 +2192,7 @@ pub const Program = struct {
                     const y = s[in.y];
                     const r = generic(kind, x, y, texts);
                     if (quickable(kind, x.tag, y.tag, r.tag)) {
-                        code[at].op = @enumFromInt(k - n_typed);
+                        code[at].op = @fromBackingInt(@intCast(k - n_typed));
                         code[at].t = r.tag;
                         code[at].tx = x.tag;
                         code[at].ty = y.tag;
@@ -2167,14 +2297,14 @@ pub const Program = struct {
 
     /// A parameter's value (null: none yet).
     pub fn of(p: *const Program, param: Param) ?Value {
-        const i = @intFromEnum(param.id);
+        const i = @backingInt(param.id);
         if (i >= p.param_slot.items.len) return null;
         return p.read(p.param_slot.items[i] orelse return null);
     }
 
     /// An expression's value (null: not lowered yet).
     pub fn get(p: *const Program, e: Expr) ?Value {
-        const i = @intFromEnum(e.id);
+        const i = @backingInt(e.id);
         return if (i < p.node_slot.items.len) p.read(p.node_slot.items[i]) else null;
     }
 
@@ -2197,7 +2327,7 @@ pub const Program = struct {
             .ang => .{ .ang = v.n },
             .bool => .{ .bool = v.n != 0 },
             .text => .{ .text = p.texts.items[v.aux] },
-            .err => .{ .err = @enumFromInt(v.aux) },
+            .err => .{ .err = @fromBackingInt(@intCast(v.aux)) },
         };
     }
 };
@@ -2209,7 +2339,7 @@ fn wholeOf(v: Slot) ?i64 {
 }
 
 fn errSlot(e: ErrorValue) Slot {
-    return .{ .tag = .err, .aux = @intFromEnum(e) };
+    return .{ .tag = .err, .aux = @backingInt(e) };
 }
 
 fn finish(r: Fault!f64, t: Tag) Slot {
@@ -2280,7 +2410,7 @@ fn generic(comptime k: OpKind, x: Slot, y_in: Slot, texts: []const []const u8) S
         .arith => {
             const a = coerce(x, texts) orelse return errSlot(.value);
             const b = coerce(y, texts) orelse return errSlot(.value);
-            const t = rule(k, @enumFromInt(@intFromEnum(a.tag)), @enumFromInt(@intFromEnum(b.tag)), true);
+            const t = rule(k, @fromBackingInt(@intCast(@backingInt(a.tag))), @fromBackingInt(@intCast(@backingInt(b.tag))), true);
             if (t == .invalid) return errSlot(.value);
             return finish(compute(k, a.n, b.n), tagOf(t));
         },
@@ -2715,7 +2845,7 @@ test "zliveval: quickening, and falling back" {
     defer p.deinit();
     try p.set(a1, 3);
     try p.lower(&s);
-    const k = p.node_inst.items[@intFromEnum(s.assignmentOf(b1.id).?)].?;
+    const k = p.node_inst.items[@backingInt(s.assignmentOf(b1.id).?)].?;
     try std.testing.expect(isGeneric(p.code.items[k].op));
     try p.run();
     // Its operands were numbers: it rewrote itself into the typed op.
