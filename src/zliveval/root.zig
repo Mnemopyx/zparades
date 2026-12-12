@@ -1,4 +1,4 @@
-//! zliveval: live values, live evaluation (named by the owner,
+//! zliveval: live values, live evaluation (named by Mnemopyx,
 //! 2026-12-11). Native runtime expressions for Zig: no formula strings. A `Builder` constructs an expression graph; nothing is computed
 //! while it is built.
 //!
@@ -32,7 +32,7 @@
 //! gives a value is an input: its value comes with `set` (or `evaluate`),
 //! or lowering what reads it fails (`error.Unassigned`).
 //!
-//! Types (the owner, 2026-12-11). Every node's type is inferred as it is
+//! Types (Mnemopyx, 2026-12-11). Every node's type is inferred as it is
 //! built: number, length, angle, boolean, text, or `any` (not known until a
 //! value arrives: an untyped parameter). Two kinds of trouble:
 //!
@@ -71,6 +71,108 @@ pub const ParamId = enum(u32) { _ };
 /// An expression: a node of its builder's graph.
 pub const Expr = struct { id: NodeId };
 
+/// A reference to something a provider holds (Mnemopyx, 2026-12-12: a
+/// sheet's cell, a range, a whole row or column), opaque to zliveval: the
+/// provider gives it meaning. A reference names the thing, never its
+/// position, so it stays valid while the thing moves.
+pub const Ref = enum(u64) { _ };
+
+/// How a reference was written: which parts stay put when a formula is
+/// copied (`$`). Only copying and printing read them. A range's second
+/// corner has its own.
+pub const RefFlags = packed struct(u8) {
+    abs_col: bool = false,
+    abs_row: bool = false,
+    abs_col2: bool = false,
+    abs_row2: bool = false,
+    _: u4 = 0,
+};
+
+/// A range's shape now: its first cell, its rows and columns.
+pub const Extent = struct { origin: Ref, rows: u32, cols: u32 };
+
+/// The functions that find a cell at run time, by position or by text.
+pub const Lookup = enum { index, offset, indirect };
+
+/// A reference provider (Mnemopyx, 2026-12-12): what gives references
+/// meaning. zliveval knows nothing of grids, sheets or positions; a
+/// client (Graven's `lib/core`) registers one and zliveval calls it to
+/// parse and print references, to read and write the values of the things
+/// they name, to learn their types, to expand ranges, to step by position,
+/// and to learn which ranges hold a changed cell. The client depends on
+/// zliveval, never the reverse.
+pub const Provider = struct {
+    ctx: *anyopaque,
+    vt: *const VTable,
+
+    /// A reference found at the start of some text: how many bytes it took
+    /// and how it was written.
+    pub const Found = struct { ref: Ref, len: usize, flags: RefFlags = .{} };
+
+    pub const VTable = struct {
+        /// The reference the text at the start of `s` names (the longest
+        /// that does), or null: not a reference.
+        resolve: *const fn (ctx: *anyopaque, s: []const u8) ?Found,
+        /// A reference's text now (its current address or name).
+        print: *const fn (ctx: *anyopaque, r: Ref, f: RefFlags, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void,
+        /// What its values are (`any`: known only from the value).
+        typeOf: *const fn (ctx: *anyopaque, r: Ref) Type,
+        /// The value it holds now (text borrowed for the call). A reference
+        /// to something gone: `#REF!`.
+        read: *const fn (ctx: *anyopaque, r: Ref) Value,
+        /// A formula's new value for the thing it gives a value (null: the
+        /// provider keeps none).
+        write: ?*const fn (ctx: *anyopaque, r: Ref, v: Value) void = null,
+        /// Whether it is a range (several cells, or a whole row or column).
+        isRange: *const fn (ctx: *anyopaque, r: Ref) bool,
+        /// A range's shape now (a single cell: itself, 1 × 1); null: gone.
+        extent: *const fn (ctx: *anyopaque, r: Ref) ?Extent,
+        /// The cells a range covers now, row by row, appended to `out`
+        /// (cells with nothing in them may be left out).
+        items: *const fn (ctx: *anyopaque, r: Ref, out: *std.ArrayList(Ref), gpa: Allocator) Allocator.Error!void,
+        /// The ranges zliveval watches (`watch`) that hold cell `r` now,
+        /// appended to `out`.
+        covering: *const fn (ctx: *anyopaque, r: Ref, out: *std.ArrayList(Ref), gpa: Allocator) Allocator.Error!void,
+        /// The cell `rows` down and `cols` across from `r`, by position now
+        /// (made if need be); null: off the grid.
+        step: *const fn (ctx: *anyopaque, r: Ref, rows: i64, cols: i64) ?Ref,
+        /// zliveval starts (`on`) or stops reading range `r`: `covering`
+        /// reports only watched ranges.
+        watch: *const fn (ctx: *anyopaque, r: Ref, on: bool) Allocator.Error!void,
+    };
+
+    pub fn resolve(p: Provider, s: []const u8) ?Found {
+        return p.vt.resolve(p.ctx, s);
+    }
+    pub fn print(p: Provider, r: Ref, f: RefFlags, out: *std.ArrayList(u8), gpa: Allocator) Allocator.Error!void {
+        return p.vt.print(p.ctx, r, f, out, gpa);
+    }
+    pub fn typeOf(p: Provider, r: Ref) Type {
+        return p.vt.typeOf(p.ctx, r);
+    }
+    pub fn read(p: Provider, r: Ref) Value {
+        return p.vt.read(p.ctx, r);
+    }
+    pub fn isRange(p: Provider, r: Ref) bool {
+        return p.vt.isRange(p.ctx, r);
+    }
+    pub fn extent(p: Provider, r: Ref) ?Extent {
+        return p.vt.extent(p.ctx, r);
+    }
+    pub fn items(p: Provider, r: Ref, out: *std.ArrayList(Ref), gpa: Allocator) Allocator.Error!void {
+        return p.vt.items(p.ctx, r, out, gpa);
+    }
+    pub fn covering(p: Provider, r: Ref, out: *std.ArrayList(Ref), gpa: Allocator) Allocator.Error!void {
+        return p.vt.covering(p.ctx, r, out, gpa);
+    }
+    pub fn step(p: Provider, r: Ref, rows: i64, cols: i64) ?Ref {
+        return p.vt.step(p.ctx, r, rows, cols);
+    }
+    pub fn watch(p: Provider, r: Ref, on: bool) Allocator.Error!void {
+        return p.vt.watch(p.ctx, r, on);
+    }
+};
+
 pub const Unary = enum { neg, sqrt, abs, sin, cos, tan, asin, acos, atan, exp, ln, floor, ceil, round, not };
 pub const Binary = enum { add, sub, mul, div, pow, min, max, atan2, mod, eq, ne, lt, le, gt, ge, @"and", @"or" };
 /// Reductions over a list (a sheet's range): text and booleans in it are
@@ -95,12 +197,16 @@ pub const ErrorValue = enum(u8) {
     /// A result that is not a finite number (a square root of a negative,
     /// an overflow): `#NUM!`.
     num,
+    /// A reference to a cell that is gone (deleted), or a lookup that
+    /// lands off the grid or outside its range: `#REF!`.
+    ref,
 
     pub fn label(e: ErrorValue) []const u8 {
         return switch (e) {
             .div0 => "#DIV/0!",
             .value => "#VALUE!",
             .num => "#NUM!",
+            .ref => "#REF!",
         };
     }
 };
@@ -136,8 +242,15 @@ pub const Node = union(enum) {
     binary: struct { op: Binary, x: NodeId, y: NodeId },
     /// `a` if `c` holds, else `b` (a spreadsheet's IF).
     select: struct { c: NodeId, a: NodeId, b: NodeId },
-    /// A reduction over `lists[start..][0..len]`.
+    /// A reduction over `lists[start..][0..len]` (an item may be a range).
     reduce: struct { op: Reduce, start: u32, len: u32 },
+    /// A provider's range: a reduction's item, or INDEX's first argument.
+    /// Read as a value by itself it is `#VALUE!`.
+    range: Ref,
+    /// A cell found at run time through the provider: `INDEX(base, a, c)`
+    /// (a range), `OFFSET(base, a, c)` (a cell), `INDIRECT(a)` (text). `n`:
+    /// the arguments written (INDEX's column may be left out: `c` is `a`).
+    lookup: struct { kind: Lookup, base: ?Ref, a: NodeId, c: NodeId, n: u8 },
 };
 
 pub const Error = Allocator.Error || error{
@@ -230,6 +343,15 @@ pub const Builder = struct {
     /// Formulas refused by `reassign` (their nodes are garbage).
     refused: std.ArrayList(NodeId) = .empty,
     texts: std.ArrayList([]const u8) = .empty,
+    /// What gives references meaning (`ref`, `range`, formula text's
+    /// addresses); none: a graph of named parameters only.
+    provider: ?Provider = null,
+    /// Per parameter, the reference it stands for (null: named).
+    refs: std.ArrayList(?Ref) = .empty,
+    /// The parameter standing for each reference.
+    ref_params: std.AutoHashMapUnmanaged(Ref, ParamId) = .empty,
+    /// How reference reads and ranges were written (nodes not here: no `$`).
+    flags: std.AutoHashMapUnmanaged(NodeId, RefFlags) = .empty,
     err: ?Error = null,
 
     pub fn init(gpa: Allocator) Builder {
@@ -239,7 +361,9 @@ pub const Builder = struct {
     pub fn deinit(b: *Builder) void {
         for (b.names.items) |n| b.gpa.free(n);
         for (b.texts.items) |t| b.gpa.free(t);
-        inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts }) |l| l.deinit(b.gpa);
+        inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts, &b.refs }) |l| l.deinit(b.gpa);
+        b.ref_params.deinit(b.gpa);
+        b.flags.deinit(b.gpa);
     }
 
     /// The first failure met while building, if any.
@@ -260,7 +384,7 @@ pub const Builder = struct {
     /// The parameter named `name`, of type `t` (naming it again with
     /// another type is a failure).
     pub fn typed(b: *Builder, name: []const u8, t: Type) Param {
-        for (b.names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) {
+        if (name.len > 0) for (b.names.items, 0..) |n, i| if (std.mem.eql(u8, n, name)) {
             if (t != .any and b.ptypes.items[i] != t) {
                 if (b.ptypes.items[i] == .any) b.ptypes.items[i] = t else b.fail(error.TypeMismatch);
             }
@@ -274,10 +398,97 @@ pub const Builder = struct {
         b.names.ensureUnusedCapacity(b.gpa, 1) catch |e| return b.failParam(copy, id, e);
         b.ptypes.ensureUnusedCapacity(b.gpa, 1) catch |e| return b.failParam(copy, id, e);
         b.assigned.ensureUnusedCapacity(b.gpa, 1) catch |e| return b.failParam(copy, id, e);
+        b.refs.ensureUnusedCapacity(b.gpa, 1) catch |e| return b.failParam(copy, id, e);
         b.names.appendAssumeCapacity(copy);
         b.ptypes.appendAssumeCapacity(t);
         b.assigned.appendAssumeCapacity(null);
+        b.refs.appendAssumeCapacity(null);
         return .{ .b = b, .id = id };
+    }
+
+    /// The parameter standing for reference `r` (the same one each time):
+    /// a provider's cell. Its type is the provider's for it; with no
+    /// assignment, its value is read from the provider when lowered.
+    pub fn ref(b: *Builder, r: Ref) Param {
+        if (b.ref_params.get(r)) |id| return .{ .b = b, .id = id };
+        const t: Type = if (b.provider) |pv| pv.typeOf(r) else .any;
+        b.ref_params.ensureUnusedCapacity(b.gpa, 1) catch |e| {
+            b.fail(e);
+            return .{ .b = b, .id = @enumFromInt(b.names.items.len) };
+        };
+        const p = b.typed("", t);
+        if (b.err != null) return p;
+        b.refs.items[@intFromEnum(p.id)] = r;
+        b.ref_params.putAssumeCapacity(r, p.id);
+        return p;
+    }
+
+    /// The value of reference `r` (a cell), written with `flags`.
+    pub fn refValue(b: *Builder, r: Ref, f: RefFlags) Expr {
+        const e = b.ref(r).value();
+        b.setFlags(e, f);
+        return e;
+    }
+
+    /// Range `r` as an expression: an item of a reduction, or INDEX's
+    /// first argument.
+    pub fn range(b: *Builder, r: Ref, f: RefFlags) Expr {
+        const e = b.node(.{ .range = r });
+        b.setFlags(e, f);
+        return e;
+    }
+
+    fn setFlags(b: *Builder, e: Expr, f: RefFlags) void {
+        if (@as(u8, @bitCast(f)) == 0 or b.err != null) return;
+        b.flags.put(b.gpa, e.id, f) catch |err| b.fail(err);
+    }
+
+    /// How a reference read or range node was written.
+    pub fn flagsOf(b: *const Builder, n: NodeId) RefFlags {
+        return b.flags.get(n) orelse .{};
+    }
+
+    /// The reference a parameter stands for (null: a named one).
+    pub fn refOf(b: *const Builder, p: ParamId) ?Ref {
+        const i = @intFromEnum(p);
+        return if (i < b.refs.items.len) b.refs.items[i] else null;
+    }
+
+    /// `INDEX(rng, row[, col])`: the cell at that place in range `rng`,
+    /// found at run time (1-based; a one-column or one-row range takes
+    /// one number). Out of the range: `#REF!`.
+    pub fn index(b: *Builder, rng: Expr, row: anytype, col: anytype) Expr {
+        const base = switch (b.nodes.items[@intFromEnum(rng.id)]) {
+            .range => |r| r,
+            .param => |q| b.refOf(q),
+            else => null,
+        };
+        const xa = b.expr(row);
+        const two = @TypeOf(col) == @TypeOf(null);
+        const xc = if (two) xa else b.expr(col);
+        return b.lookupNode(.index, base, rng.id, xa, xc, if (two) 2 else 3);
+    }
+
+    /// `OFFSET(anchor, rows, cols)`: the cell that far from `anchor` (a
+    /// reference read) by position when it runs.
+    pub fn offset(b: *Builder, anchor: Expr, rows: anytype, cols: anytype) Expr {
+        const base = switch (b.nodes.items[@intFromEnum(anchor.id)]) {
+            .param => |q| b.refOf(q),
+            else => null,
+        };
+        return b.lookupNode(.offset, base, anchor.id, b.expr(rows), b.expr(cols), 3);
+    }
+
+    /// `INDIRECT(text)`: the cell the text names when it runs.
+    pub fn indirect(b: *Builder, t: anytype) Expr {
+        const xa = b.expr(t);
+        return b.lookupNode(.indirect, null, xa.id, xa, xa, 1);
+    }
+
+    fn lookupNode(b: *Builder, kind: Lookup, base: ?Ref, from: NodeId, a: Expr, c: Expr, n: u8) Expr {
+        const e = b.node(.{ .lookup = .{ .kind = kind, .base = base, .a = a.id, .c = c.id, .n = n } });
+        if (b.flags.get(from)) |f| b.setFlags(e, f);
+        return e;
     }
 
     fn failParam(b: *Builder, copy: []u8, id: ParamId, e: Error) Param {
@@ -345,6 +556,8 @@ pub const Builder = struct {
                 for (b.lists.items[r.start..][0..r.len]) |x| acc.add(b.policy, r.op, b.typeAt(x));
                 break :blk acc.result(r.op);
             },
+            // Known only from the values (a sheet's: lenient only).
+            .range, .lookup => if (b.policy == .lenient) .any else .invalid,
         };
     }
 
@@ -553,6 +766,10 @@ pub const Builder = struct {
                 break :blk buf[0..3];
             },
             .reduce => |r| b.lists.items[r.start..][0..r.len],
+            .lookup => |l| blk: {
+                buf.* = .{ l.a, l.c, l.c };
+                break :blk buf[0..2];
+            },
             else => buf[0..0],
         };
     }
@@ -604,10 +821,204 @@ pub const Builder = struct {
                     if (q == p) return true;
                     if (b.assignmentOf(q)) |y| try stack.append(b.gpa, y);
                 },
+                // A range reads the cells it covers now.
+                .range => |r| if (b.provider) |pv| {
+                    var cells: std.ArrayList(Ref) = .empty;
+                    defer cells.deinit(b.gpa);
+                    try pv.items(r, &cells, b.gpa);
+                    for (cells.items) |c| if (b.ref_params.get(c)) |q| {
+                        if (q == p) return true;
+                        if (b.assignmentOf(q)) |y| try stack.append(b.gpa, y);
+                    };
+                },
                 else => try stack.appendSlice(b.gpa, b.operandsOf(n, &buf)),
             }
         }
         return false;
+    }
+
+    /// Writes the graph as plain data (a saved program): every parameter
+    /// (named ones by name, references by their `Ref`, with types), the
+    /// nodes the assignments reach (renumbered, garbage left out) and the
+    /// assignments. Formulas are kept as this, never as text (Mnemopyx,
+    /// 2026-12-12); `load` makes the builder again. Little-endian.
+    pub fn save(b: *const Builder, gpa: Allocator, out: *std.ArrayList(u8)) Allocator.Error!void {
+        if (b.err) |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {},
+        };
+        const n = b.nodes.items.len;
+        var keep = try std.DynamicBitSetUnmanaged.initEmpty(gpa, n);
+        defer keep.deinit(gpa);
+        var stack: std.ArrayList(NodeId) = .empty;
+        defer stack.deinit(gpa);
+        for (b.assigned.items) |a| if (a) |x| try stack.append(gpa, x);
+        var buf: [3]NodeId = undefined;
+        while (stack.pop()) |x| {
+            const i = @intFromEnum(x);
+            if (keep.isSet(i)) continue;
+            keep.set(i);
+            try stack.appendSlice(gpa, b.operandsOf(x, &buf));
+        }
+        const map = try gpa.alloc(u32, n);
+        defer gpa.free(map);
+        var kept: u32 = 0;
+        for (0..n) |i| if (keep.isSet(i)) {
+            map[i] = kept;
+            kept += 1;
+        };
+        const W = struct {
+            o: *std.ArrayList(u8),
+            g: Allocator,
+            fn int(w: @This(), comptime T: type, v: T) Allocator.Error!void {
+                var bytes: [@sizeOf(T)]u8 = undefined;
+                std.mem.writeInt(T, &bytes, v, .little);
+                try w.o.appendSlice(w.g, &bytes);
+            }
+            fn str(w: @This(), t: []const u8) Allocator.Error!void {
+                try w.int(u32, @intCast(t.len));
+                try w.o.appendSlice(w.g, t);
+            }
+        };
+        const w: W = .{ .o = out, .g = gpa };
+        try out.appendSlice(gpa, &save_magic);
+        try w.int(u8, @intFromEnum(b.policy));
+        try w.int(u32, @intCast(b.names.items.len));
+        for (b.names.items, b.ptypes.items, b.refs.items) |name, t, r| {
+            if (r) |rr| {
+                try w.int(u8, 1);
+                try w.int(u64, @intFromEnum(rr));
+            } else {
+                try w.int(u8, 0);
+                try w.str(name);
+            }
+            try w.int(u8, @intFromEnum(t));
+        }
+        try w.int(u32, kept);
+        for (0..n) |i| if (keep.isSet(i)) {
+            const nd = b.nodes.items[i];
+            try w.int(u8, @intFromEnum(std.meta.activeTag(nd)));
+            switch (nd) {
+                .num, .len, .ang => |x| try w.int(u64, @bitCast(x)),
+                .bool => |x| try w.int(u8, @intFromBool(x)),
+                .text => |ti| try w.str(b.texts.items[ti]),
+                .param => |q| try w.int(u32, @intFromEnum(q)),
+                .unary => |u| {
+                    try w.int(u8, @intFromEnum(u.op));
+                    try w.int(u32, map[@intFromEnum(u.x)]);
+                },
+                .binary => |o| {
+                    try w.int(u8, @intFromEnum(o.op));
+                    try w.int(u32, map[@intFromEnum(o.x)]);
+                    try w.int(u32, map[@intFromEnum(o.y)]);
+                },
+                .select => |sl| for ([_]NodeId{ sl.c, sl.a, sl.b }) |x| try w.int(u32, map[@intFromEnum(x)]),
+                .reduce => |r| {
+                    try w.int(u8, @intFromEnum(r.op));
+                    try w.int(u32, r.len);
+                    for (b.lists.items[r.start..][0..r.len]) |x| try w.int(u32, map[@intFromEnum(x)]);
+                },
+                .range => |r| try w.int(u64, @intFromEnum(r)),
+                .lookup => |l| {
+                    try w.int(u8, @intFromEnum(l.kind));
+                    try w.int(u8, @intFromBool(l.base != null));
+                    try w.int(u64, if (l.base) |r| @intFromEnum(r) else 0);
+                    try w.int(u32, map[@intFromEnum(l.a)]);
+                    try w.int(u32, map[@intFromEnum(l.c)]);
+                    try w.int(u8, l.n);
+                },
+            }
+            try w.int(u8, @bitCast(b.flagsOf(@enumFromInt(i))));
+        };
+        for (b.assigned.items) |a| try w.int(u32, if (a) |x| map[@intFromEnum(x)] + 1 else 0);
+    }
+
+    pub const LoadError = Error || error{BadProgram};
+
+    /// A builder made from a saved program (`save`): its parameters with
+    /// the same IDs, its nodes, its assignments (logged as edits, so a
+    /// program lowers them). The caller sets `provider` before parsing or
+    /// printing references.
+    pub fn load(gpa: Allocator, bytes: []const u8) LoadError!Builder {
+        var b: Builder = .init(gpa);
+        errdefer b.deinit();
+        var r: Reader = .{ .s = bytes };
+        if (!std.mem.eql(u8, try r.take(save_magic.len), &save_magic)) return error.BadProgram;
+        b.policy = std.enums.fromInt(Policy, try r.int(u8)) orelse return error.BadProgram;
+        const np = try r.int(u32);
+        for (0..np) |_| {
+            const kind = try r.int(u8);
+            var rf: ?Ref = null;
+            const name: []const u8 = switch (kind) {
+                0 => try r.str(),
+                1 => blk: {
+                    rf = @enumFromInt(try r.int(u64));
+                    break :blk "";
+                },
+                else => return error.BadProgram,
+            };
+            const t = std.enums.fromInt(Type, try r.int(u8)) orelse return error.BadProgram;
+            // Appended as it is (names are unique in a saved program).
+            const copy = try gpa.dupe(u8, name);
+            b.names.append(gpa, copy) catch |e| {
+                gpa.free(copy);
+                return e;
+            };
+            try b.ptypes.append(gpa, t);
+            try b.assigned.append(gpa, null);
+            try b.refs.append(gpa, rf);
+            if (rf) |x| try b.ref_params.put(gpa, x, @enumFromInt(b.names.items.len - 1));
+        }
+        const nn = try r.int(u32);
+        for (0..nn) |i| {
+            const tag = std.enums.fromInt(std.meta.Tag(Node), try r.int(u8)) orelse return error.BadProgram;
+            const nd: Node = switch (tag) {
+                .num => .{ .num = @bitCast(try r.int(u64)) },
+                .len => .{ .len = @bitCast(try r.int(u64)) },
+                .ang => .{ .ang = @bitCast(try r.int(u64)) },
+                .bool => .{ .bool = try r.int(u8) != 0 },
+                .text => blk: {
+                    const t = try gpa.dupe(u8, try r.str());
+                    b.texts.append(gpa, t) catch |e| {
+                        gpa.free(t);
+                        return e;
+                    };
+                    break :blk .{ .text = @intCast(b.texts.items.len - 1) };
+                },
+                .param => .{ .param = try r.below(ParamId, np) },
+                .unary => .{ .unary = .{ .op = std.enums.fromInt(Unary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i) } },
+                .binary => .{ .binary = .{ .op = std.enums.fromInt(Binary, try r.int(u8)) orelse return error.BadProgram, .x = try r.below(NodeId, i), .y = try r.below(NodeId, i) } },
+                .select => .{ .select = .{ .c = try r.below(NodeId, i), .a = try r.below(NodeId, i), .b = try r.below(NodeId, i) } },
+                .reduce => blk: {
+                    const op = std.enums.fromInt(Reduce, try r.int(u8)) orelse return error.BadProgram;
+                    const count_ = try r.int(u32);
+                    const start: u32 = @intCast(b.lists.items.len);
+                    for (0..count_) |_| try b.lists.append(gpa, try r.below(NodeId, i));
+                    break :blk .{ .reduce = .{ .op = op, .start = start, .len = count_ } };
+                },
+                .range => .{ .range = @enumFromInt(try r.int(u64)) },
+                .lookup => blk: {
+                    const kind = std.enums.fromInt(Lookup, try r.int(u8)) orelse return error.BadProgram;
+                    const has = try r.int(u8) != 0;
+                    const base = try r.int(u64);
+                    break :blk .{ .lookup = .{ .kind = kind, .base = if (has) @enumFromInt(base) else null, .a = try r.below(NodeId, i), .c = try r.below(NodeId, i), .n = try r.int(u8) } };
+                },
+            };
+            const e = b.node(nd);
+            if (b.err) |err| return err;
+            const f: RefFlags = @bitCast(try r.int(u8));
+            b.setFlags(e, f);
+        }
+        for (0..np) |i| {
+            const a = try r.int(u32);
+            if (a == 0) continue;
+            if (a > nn) return error.BadProgram;
+            b.assigned.items[i] = @enumFromInt(a - 1);
+            try b.edits.append(gpa, @enumFromInt(i));
+        }
+        if (r.i != bytes.len) return error.BadProgram;
+        if (b.err) |err| return err;
+        return b;
     }
 
     /// Lowers the graph into a new program, gives it `inputs` and runs it
@@ -773,6 +1184,35 @@ const ReduceAcc = struct {
 
 // ---------------------------------------------------------------- bytecode
 
+const save_magic = [_]u8{ 'Z', 'L', 'V', 1 };
+
+/// Reads a saved program (`Builder.load`).
+const Reader = struct {
+    s: []const u8,
+    i: usize = 0,
+
+    fn take(r: *Reader, n: usize) error{BadProgram}![]const u8 {
+        if (r.s.len - r.i < n) return error.BadProgram;
+        defer r.i += n;
+        return r.s[r.i..][0..n];
+    }
+    fn int(r: *Reader, comptime T: type) error{BadProgram}!T {
+        return std.mem.readInt(T, (try r.take(@sizeOf(T)))[0..@sizeOf(T)], .little);
+    }
+    fn str(r: *Reader) error{BadProgram}![]const u8 {
+        return r.take(try r.int(u32));
+    }
+    /// An index below `n` (a node reads only nodes before it).
+    fn below(r: *Reader, comptime T: type, n: usize) error{BadProgram}!T {
+        const v = try r.int(u32);
+        if (v >= n) return error.BadProgram;
+        return @enumFromInt(v);
+    }
+};
+
+/// A lookup instruction's state (`Program.lookups`).
+const LookupState = struct { kind: Lookup, base: ?Ref, n: u8, last: ?Ref = null, text: ?u32 = null };
+
 /// One slot's value at run time: a tag, a number (a boolean as 0 or 1),
 /// and for text its index in the program's texts, for an error its kind.
 pub const Slot = struct { n: f64 = 0, tag: Tag = .num, aux: u32 = 0 };
@@ -788,6 +1228,7 @@ const n_typed = n_unary + n_binary;
 const op_copy = 2 * n_typed;
 const op_select = op_copy + 1;
 const op_reduce = op_select + 1;
+const op_lookup = op_reduce + std.meta.fieldNames(Reduce).len;
 
 /// The bytecode's operations: the typed ones (plain arithmetic: their
 /// operands' types known), the generic ones (`g_…`: dispatch on the
@@ -796,7 +1237,7 @@ pub const Op = blk: {
     const u = std.meta.fieldNames(Unary);
     const bi = std.meta.fieldNames(Binary);
     const r = std.meta.fieldNames(Reduce);
-    const total = op_reduce + r.len;
+    const total = op_reduce + r.len + 1;
     var names: [total][]const u8 = undefined;
     var values: [total]u8 = undefined;
     for (u, 0..) |f, i| names[i] = f;
@@ -806,6 +1247,7 @@ pub const Op = blk: {
     names[op_copy] = "copy";
     names[op_select] = "select";
     for (r, 0..) |f, i| names[op_reduce + i] = "r_" ++ f;
+    names[op_lookup] = "lookup";
     for (&values, 0..) |*v, i| v.* = i;
     break :blk @Enum(u8, .exhaustive, &names, &values);
 };
@@ -849,7 +1291,7 @@ fn plain(t: Tag) bool {
     return t == .num or t == .len or t == .ang or t == .bool;
 }
 
-/// A builder's graph lowered to bytecode, all at run time (the owner,
+/// A builder's graph lowered to bytecode, all at run time (Mnemopyx,
 /// 2026-12-11: users enter formulas and parameters while it runs).
 ///
 /// Each node and each parameter has a slot; an operation node is an
@@ -902,8 +1344,10 @@ pub const Program = struct {
     known: std.ArrayList(bool) = .empty,
     copy: std.ArrayList(?u32) = .empty,
     copy_src: std.ArrayList(?NodeId) = .empty,
-    /// How much of the builder's edit and refusal logs has been lowered.
+    /// How much of the builder's edit and refusal logs has been lowered,
+    /// how many of its parameters looked at for references.
     edits_seen: usize = 0,
+    params_seen: usize = 0,
     refused_seen: usize = 0,
     /// Instructions not in use, waiting for compaction.
     dead: usize = 0,
@@ -913,7 +1357,33 @@ pub const Program = struct {
     mark: std.ArrayList(u32) = .empty,
     epoch: u32 = 0,
     order: std.ArrayList(u32) = .empty,
-    walk: std.ArrayList(struct { k: u32, i: u32 }) = .empty,
+    walk: std.ArrayList(struct { k: u32, i: u32, start: u32, end: u32 }) = .empty,
+    /// The provider (the builder's, taken when lowered).
+    provider: ?Provider = null,
+    /// Reference parameters' slots, both ways.
+    slot_ref: std.AutoHashMapUnmanaged(u32, Ref) = .empty,
+    ref_slot: std.AutoHashMapUnmanaged(Ref, u32) = .empty,
+    /// Ranges read by reductions: per reduction with ranges (`Inst.z` - 1),
+    /// its ranges' place in `range_list`.
+    ranged: std.ArrayList(struct { start: u32, len: u32 }) = .empty,
+    range_list: std.ArrayList(Ref) = .empty,
+    /// Per range, the instructions reading it (one edge per range, not one
+    /// per cell): reached through the provider's `covering`.
+    range_readers: std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)) = .empty,
+    /// Lookups (`Inst.z`): kind, base, the cell they reached last run (a
+    /// dynamic dependency edge, replaced each run) and its text's index.
+    lookups: std.ArrayList(LookupState) = .empty,
+    /// Per cell, the lookups that reached it last run.
+    dyn_readers: std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)) = .empty,
+    /// Instructions whose result depends on positions (reductions over
+    /// ranges, lookups): run again after a structural edit.
+    positional: std.ArrayList(u32) = .empty,
+    /// Lookups that reached another cell this run (run again, ordered by
+    /// their new edges).
+    retargeted: std.ArrayList(u32) = .empty,
+    /// Scratch: a frame's readers, references.
+    nbrs: std.ArrayList(u32) = .empty,
+    scratch: std.ArrayList(Ref) = .empty,
     /// Counters (for measurement and tests): instructions the last run
     /// executed, ops quickened and fallen back, nodes cleared.
     last_ran: usize = 0,
@@ -929,7 +1399,14 @@ pub const Program = struct {
         const a = p.gpa;
         for (p.readers.items) |*r| r.deinit(a);
         for (p.texts.items) |t| a.free(t);
-        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk }) |l| l.deinit(a);
+        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk, &p.ranged, &p.range_list, &p.lookups, &p.positional, &p.retargeted, &p.nbrs, &p.scratch }) |l| l.deinit(a);
+        inline for (.{ &p.range_readers, &p.dyn_readers }) |m| {
+            var it = m.valueIterator();
+            while (it.next()) |l| l.deinit(a);
+            m.deinit(a);
+        }
+        p.slot_ref.deinit(a);
+        p.ref_slot.deinit(a);
     }
 
     /// Instructions in use.
@@ -962,6 +1439,10 @@ pub const Program = struct {
     /// The slots instruction `in` reads.
     fn operands(p: *const Program, in: Inst, buf: *[3]u32) []const u32 {
         const k = @intFromEnum(in.op);
+        if (k == op_lookup) {
+            buf.* = .{ in.x, in.y, in.y };
+            return buf[0..2];
+        }
         if (k >= op_reduce) return p.args.items[in.x..][0..in.y];
         buf.* = .{ in.x, in.y, in.z };
         if (k == op_select) return buf[0..3];
@@ -994,8 +1475,52 @@ pub const Program = struct {
 
     fn kill(p: *Program, k: u32) void {
         p.unhook(k);
+        p.unhookRefs(k);
         p.live.items[k] = false;
         p.dead += 1;
+    }
+
+    /// Takes instruction `k` out of the range and dynamic readers.
+    fn unhookRefs(p: *Program, k: u32) void {
+        const in = p.code.items[k];
+        const op = @intFromEnum(in.op);
+        if (op >= op_reduce and op < op_lookup and in.z != 0) {
+            const e = p.ranged.items[in.z - 1];
+            for (p.range_list.items[e.start..][0..e.len]) |r| p.dropReader(&p.range_readers, r, k, true);
+        } else if (op == op_lookup) {
+            const l = &p.lookups.items[in.z];
+            if (l.last) |r| p.dropReader(&p.dyn_readers, r, k, false);
+            l.last = null;
+        } else return;
+        for (p.positional.items, 0..) |x, i| if (x == k) {
+            _ = p.positional.swapRemove(i);
+            break;
+        };
+    }
+
+    fn dropReader(p: *Program, m: *std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)), r: Ref, k: u32, unwatch: bool) void {
+        const l = m.getPtr(r) orelse return;
+        for (l.items, 0..) |x, i| if (x == k) {
+            _ = l.swapRemove(i);
+            break;
+        };
+        if (l.items.len == 0) {
+            l.deinit(p.gpa);
+            _ = m.remove(r);
+            if (unwatch) if (p.provider) |pv| pv.watch(r, false) catch {};
+        }
+    }
+
+    fn addReader(p: *Program, m: *std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)), r: Ref, k: u32, watch: bool) Allocator.Error!void {
+        const g = try m.getOrPut(p.gpa, r);
+        if (!g.found_existing) {
+            g.value_ptr.* = .empty;
+            if (watch) if (p.provider) |pv| pv.watch(r, true) catch |e| {
+                _ = m.remove(r);
+                return e;
+            };
+        }
+        try g.value_ptr.append(p.gpa, k);
     }
 
     /// Keeps expression `e` computed even if an edit leaves nothing else
@@ -1016,8 +1541,20 @@ pub const Program = struct {
     /// error.Unassigned if a new node reads an input with no value.
     pub fn lower(p: *Program, b: *const Builder) Error!void {
         if (b.err) |e| return e;
+        p.provider = b.provider;
         const first = p.node_slot.items.len;
         if (b.names.items.len > 0) _ = try p.paramSlot(b.names.items.len - 1);
+        // Reference parameters: their slots known both ways.
+        for (b.refs.items[p.params_seen..], p.params_seen..) |r, i| if (r) |rr| {
+            const sl = try p.paramSlot(i);
+            try p.slot_ref.put(p.gpa, sl, rr);
+            try p.ref_slot.put(p.gpa, rr, sl);
+            // An input: its value is the provider's.
+            if (b.assigned.items[i] == null and !p.known.items[i]) if (b.provider) |pv| {
+                try p.putAt(i, try p.slotFrom(pv.read(rr), null));
+            };
+        };
+        p.params_seen = b.refs.items.len;
         while (p.pinned.items.len < b.nodes.items.len) try p.pinned.append(p.gpa, false);
         for (b.nodes.items[first..], b.types.items[first..], first..) |n, t, i| {
             const s: u32 = if (t == .invalid)
@@ -1080,13 +1617,39 @@ pub const Program = struct {
         p.refused_seen = b.refused.items.len;
         try p.clear(b, stale.items);
         if (p.dead > 16 and 2 * p.dead > p.code.items.len) try p.compact();
-        // Every input the new nodes read has a value.
+        // Every input the new nodes read has a value (a reference's, from
+        // its provider).
         for (b.nodes.items[first..]) |n| switch (n) {
             .param => |q| {
                 const i = @intFromEnum(q);
-                if (b.assignmentOf(q) == null and !p.known.items[i]) return error.Unassigned;
+                if (b.assignmentOf(q) != null or p.known.items[i]) continue;
+                const r = b.refOf(q) orelse return error.Unassigned;
+                const pv = p.provider orelse return error.Unassigned;
+                try p.putAt(i, try p.slotFrom(pv.read(r), null));
             },
             else => {},
+        };
+    }
+
+    /// A slot holding value `v` (text copied, into text `reuse` if given).
+    fn slotFrom(p: *Program, v: Value, reuse: ?u32) Allocator.Error!Slot {
+        return switch (v) {
+            .num, .len, .ang => |x| .{ .n = x, .tag = std.meta.activeTag(v) },
+            .bool => |x| .{ .n = if (x) 1 else 0, .tag = .bool },
+            .err => |e| errSlot(e),
+            .text => |t| blk: {
+                const copy = try p.gpa.dupe(u8, t);
+                if (reuse) |ti| {
+                    p.gpa.free(p.texts.items[ti]);
+                    p.texts.items[ti] = copy;
+                    break :blk .{ .tag = .text, .aux = ti };
+                }
+                p.texts.append(p.gpa, copy) catch |e| {
+                    p.gpa.free(copy);
+                    return e;
+                };
+                break :blk .{ .tag = .text, .aux = @intCast(p.texts.items.len - 1) };
+            },
         };
     }
 
@@ -1104,8 +1667,34 @@ pub const Program = struct {
             .select => |s| try p.addInst(.{ .op = .select, .dst = dst, .x = p.slotOf(s.c), .y = p.slotOf(s.a), .z = p.slotOf(s.b) }),
             .reduce => |r| blk: {
                 const start: u32 = @intCast(p.args.items.len);
-                for (b.lists.items[r.start..][0..r.len]) |x| try p.args.append(p.gpa, p.slotOf(x));
-                break :blk try p.addInst(.{ .op = @enumFromInt(op_reduce + @as(usize, @intFromEnum(r.op))), .dst = dst, .x = start, .y = r.len });
+                const rstart: u32 = @intCast(p.range_list.items.len);
+                for (b.lists.items[r.start..][0..r.len]) |x| switch (b.nodes.items[@intFromEnum(x)]) {
+                    .range => |rr| try p.range_list.append(p.gpa, rr),
+                    else => try p.args.append(p.gpa, p.slotOf(x)),
+                };
+                const nr: u32 = @intCast(p.range_list.items.len - rstart);
+                var z: u32 = 0;
+                if (nr > 0) {
+                    try p.ranged.append(p.gpa, .{ .start = rstart, .len = nr });
+                    z = @intCast(p.ranged.items.len);
+                }
+                const k = try p.addInst(.{ .op = @enumFromInt(op_reduce + @as(usize, @intFromEnum(r.op))), .dst = dst, .x = start, .y = @intCast(p.args.items.len - start), .z = z });
+                if (nr > 0) {
+                    for (p.range_list.items[rstart..][0..nr]) |rr| try p.addReader(&p.range_readers, rr, k, true);
+                    try p.positional.append(p.gpa, k);
+                }
+                break :blk k;
+            },
+            .lookup => |l| blk: {
+                try p.lookups.append(p.gpa, .{ .kind = l.kind, .base = l.base, .n = l.n });
+                const k = try p.addInst(.{ .op = .lookup, .dst = dst, .x = p.slotOf(l.a), .y = p.slotOf(l.c), .z = @intCast(p.lookups.items.len - 1) });
+                try p.positional.append(p.gpa, k);
+                break :blk k;
+            },
+            .range => blk: {
+                // A range read as a value by itself.
+                p.slots.items[dst] = errSlot(.value);
+                break :blk null;
             },
             else => null,
         };
@@ -1196,12 +1785,20 @@ pub const Program = struct {
                 src.* = null;
             } else k.* = map[v];
         };
-        var w: usize = 0;
-        for (p.roots.items) |k| if (map[k] != std.math.maxInt(u32)) {
-            p.roots.items[w] = map[k];
-            w += 1;
-        };
-        p.roots.shrinkRetainingCapacity(w);
+        inline for (.{ &p.roots, &p.positional, &p.retargeted }) |l| {
+            var w: usize = 0;
+            for (l.items) |k| if (map[k] != std.math.maxInt(u32)) {
+                l.items[w] = map[k];
+                w += 1;
+            };
+            l.shrinkRetainingCapacity(w);
+        }
+        inline for (.{ &p.range_readers, &p.dyn_readers }) |m| {
+            var it = m.valueIterator();
+            while (it.next()) |l| for (l.items) |*k| {
+                k.* = map[k.*];
+            };
+        }
         p.dead = 0;
     }
 
@@ -1239,14 +1836,52 @@ pub const Program = struct {
     }
 
     fn put(p: *Program, param: Param, v: Slot) Error!void {
-        const i = @intFromEnum(param.id);
+        return p.putAt(@intFromEnum(param.id), v);
+    }
+
+    fn putAt(p: *Program, i: usize, v: Slot) Error!void {
         const s = try p.paramSlot(i);
         if (p.copy.items[i]) |k| if (p.live.items[k]) return error.Reassigned;
         const old = p.slots.items[s];
         if (p.known.items[i] and old.tag == v.tag and old.n == v.n and old.aux == v.aux and v.tag != .text) return;
         p.slots.items[s] = v;
         p.known.items[i] = true;
-        try p.roots.appendSlice(p.gpa, p.readers.items[s].items);
+        try p.readersOf(s, &p.roots);
+    }
+
+    /// Appends to `out` what reads slot `s`: its readers, and for a
+    /// reference's slot the reductions over ranges holding it (the
+    /// provider says which) and the lookups that reached it last run.
+    fn readersOf(p: *Program, s: u32, out: *std.ArrayList(u32)) Error!void {
+        try out.appendSlice(p.gpa, p.readers.items[s].items);
+        const r = p.slot_ref.get(s) orelse return;
+        try p.refReaders(r, out);
+    }
+
+    fn refReaders(p: *Program, r: Ref, out: *std.ArrayList(u32)) Error!void {
+        if (p.dyn_readers.get(r)) |l| try out.appendSlice(p.gpa, l.items);
+        if (p.range_readers.count() == 0) return;
+        const pv = p.provider orelse return;
+        p.scratch.clearRetainingCapacity();
+        try pv.covering(r, &p.scratch, p.gpa);
+        for (p.scratch.items) |rr| if (p.range_readers.get(rr)) |l| try out.appendSlice(p.gpa, l.items);
+    }
+
+    /// A cell the provider holds changed (a value typed, a cell cleared):
+    /// what reads it runs at the next `run`. A cell that is a parameter
+    /// takes the value; one with a formula is refused (error.Reassigned).
+    pub fn setRef(p: *Program, b: *const Builder, r: Ref, v: Value) Error!void {
+        if (b.ref_params.get(r)) |q| {
+            if (@intFromEnum(q) < p.param_slot.items.len) return p.putAt(@intFromEnum(q), try p.slotFrom(v, null));
+        }
+        try p.refReaders(r, &p.roots);
+    }
+
+    /// The provider's positions changed (rows or columns inserted, deleted
+    /// or moved, cells moved): everything that depends on position (sums
+    /// over ranges, lookups) runs at the next `run`.
+    pub fn structural(p: *Program) Allocator.Error!void {
+        try p.roots.appendSlice(p.gpa, p.positional.items);
     }
 
     /// Whether anything waits to run.
@@ -1261,6 +1896,21 @@ pub const Program = struct {
     /// value out of its domain is an error value, not a failure; only a
     /// cycle (or no memory) fails a run.
     pub fn run(p: *Program) Error!void {
+        var rounds: usize = 0;
+        p.last_ran = 0;
+        while (true) {
+            try p.runOnce();
+            // Lookups that reached another cell: ordered again by their
+            // new edges (a cell they now read may have run after them).
+            if (p.retargeted.items.len == 0 or rounds == 8) break;
+            rounds += 1;
+            try p.roots.appendSlice(p.gpa, p.retargeted.items);
+            p.retargeted.clearRetainingCapacity();
+        }
+        p.retargeted.clearRetainingCapacity();
+    }
+
+    fn runOnce(p: *Program) Error!void {
         defer p.roots.clearRetainingCapacity();
         p.order.clearRetainingCapacity();
         p.walk.clearRetainingCapacity();
@@ -1276,28 +1926,43 @@ pub const Program = struct {
             if (!p.live.items[root] or mark[root] == black) continue;
             if (mark[root] == gray) return error.Cycle;
             mark[root] = gray;
-            try p.walk.append(p.gpa, .{ .k = root, .i = 0 });
+            p.nbrs.clearRetainingCapacity();
+            try p.pushFrame(root);
             while (p.walk.items.len > 0) {
                 const top = &p.walk.items[p.walk.items.len - 1];
-                const rs = p.readers.items[p.code.items[top.k].dst].items;
-                if (top.i < rs.len) {
-                    const r = rs[top.i];
+                if (top.i < top.end) {
+                    const r = p.nbrs.items[top.i];
                     top.i += 1;
+                    if (!p.live.items[r]) continue;
                     if (mark[r] == gray) return error.Cycle;
                     if (mark[r] != black) {
                         mark[r] = gray;
-                        try p.walk.append(p.gpa, .{ .k = r, .i = 0 });
+                        try p.pushFrame(r);
                     }
                 } else {
                     mark[top.k] = black;
                     try p.order.append(p.gpa, top.k);
+                    p.nbrs.shrinkRetainingCapacity(top.start);
                     _ = p.walk.pop();
                 }
             }
         }
         std.mem.reverse(u32, p.order.items);
-        p.last_ran = p.order.items.len;
-        p.exec(p.order.items);
+        p.last_ran += p.order.items.len;
+        try p.exec(p.order.items);
+        // Formulas' new values for the provider's cells.
+        if (p.provider) |pv| if (pv.vt.write) |write| for (p.order.items) |k| {
+            const in = p.code.items[k];
+            if (in.op != .copy) continue;
+            if (p.slot_ref.get(in.dst)) |r| write(pv.ctx, r, p.read(in.dst));
+        };
+    }
+
+    /// A walk frame for instruction `k`: its readers put on `nbrs`.
+    fn pushFrame(p: *Program, k: u32) Error!void {
+        const start: u32 = @intCast(p.nbrs.items.len);
+        try p.readersOf(p.code.items[k].dst, &p.nbrs);
+        try p.walk.append(p.gpa, .{ .k = k, .i = start, .start = start, .end = @intCast(p.nbrs.items.len) });
     }
 
     /// Runs every instruction in use.
@@ -1313,11 +1978,11 @@ pub const Program = struct {
     /// on; other tags than it expects: it falls back to generic, rewriting
     /// itself); a generic one dispatches on the tags (`generic`), and
     /// quickens itself when its operands were plain.
-    fn exec(p: *Program, list: []const u32) void {
+    fn exec(p: *Program, list: []const u32) Error!void {
         if (list.len == 0) return;
         const s = p.slots.items;
         const code = p.code.items;
-        const texts = p.texts.items;
+        var texts = p.texts.items;
         const args = p.args.items;
         var pc: usize = 0;
         var in = code[list[0]];
@@ -1329,8 +1994,15 @@ pub const Program = struct {
                     s[in.x]
                 else if (comptime k == op_select)
                     select(s[in.x], s[in.y], s[in.z])
-                else if (comptime k >= op_reduce)
-                    reduceOp(comptime @as(Reduce, @enumFromInt(k - op_reduce)), s, args[in.x..][0..in.y])
+                else if (comptime k == op_lookup) look: {
+                    const v = try p.lookupRun(at, in);
+                    texts = p.texts.items;
+                    break :look v;
+                } else if (comptime k >= op_reduce) red: {
+                    const r = comptime @as(Reduce, @enumFromInt(k - op_reduce));
+                    if (in.z == 0) break :red reduceOp(r, s, args[in.x..][0..in.y]);
+                    break :red try p.reduceRanged(r, in);
+                }
                 else if (comptime k < n_typed) typed: {
                     const kind = comptime kindOf(k);
                     const x = s[in.x];
@@ -1363,6 +2035,93 @@ pub const Program = struct {
                 continue :dispatch in.op;
             },
         }
+    }
+
+    /// A reference's value now as a slot: its parameter's, or the
+    /// provider's (text kept in text `reuse`, if given, else not kept).
+    fn refSlot(p: *Program, r: Ref, reuse: ?u32) Allocator.Error!Slot {
+        // A parameter's text is already the program's.
+        if (p.ref_slot.get(r)) |sl| return p.slots.items[sl];
+        const pv = p.provider orelse return errSlot(.ref);
+        const v = pv.read(r);
+        if (v == .text and reuse == null) return .{ .tag = .text, .aux = std.math.maxInt(u32) };
+        return p.slotFrom(v, reuse);
+    }
+
+    /// A reduction over its own operands and its ranges' cells now.
+    fn reduceRanged(p: *Program, comptime r: Reduce, in: Inst) Error!Slot {
+        var vals: std.ArrayList(Slot) = .empty;
+        defer vals.deinit(p.gpa);
+        var idx: std.ArrayList(u32) = .empty;
+        defer idx.deinit(p.gpa);
+        for (p.args.items[in.x..][0..in.y]) |sl| try vals.append(p.gpa, p.slots.items[sl]);
+        const e = p.ranged.items[in.z - 1];
+        const pv = p.provider orelse return errSlot(.ref);
+        var cells: std.ArrayList(Ref) = .empty;
+        defer cells.deinit(p.gpa);
+        for (p.range_list.items[e.start..][0..e.len]) |rr| {
+            if (pv.extent(rr) == null) return errSlot(.ref);
+            cells.clearRetainingCapacity();
+            try pv.items(rr, &cells, p.gpa);
+            for (cells.items) |c| try vals.append(p.gpa, try p.refSlot(c, null));
+        }
+        for (0..vals.items.len) |i| try idx.append(p.gpa, @intCast(i));
+        return reduceOp(r, vals.items, idx.items);
+    }
+
+    /// A lookup: finds its cell by position or text now, reads it, and
+    /// keeps the cell as its dynamic dependency edge (replacing last
+    /// run's; another cell than last time: it runs again, ordered anew).
+    fn lookupRun(p: *Program, k: u32, in: Inst) Error!Slot {
+        const l = &p.lookups.items[in.z];
+        const pv = p.provider orelse return errSlot(.ref);
+        const a = p.slots.items[in.x];
+        const c = p.slots.items[in.y];
+        if (a.tag == .err) return a;
+        if (l.n == 3 and c.tag == .err) return c;
+        const target: ?Ref = switch (l.kind) {
+            .offset => blk: {
+                const base = l.base orelse break :blk null;
+                const dr = wholeOf(a) orelse return errSlot(.value);
+                const dc = wholeOf(c) orelse return errSlot(.value);
+                break :blk pv.step(base, dr, dc);
+            },
+            .index => blk: {
+                const base = l.base orelse break :blk null;
+                const ext = pv.extent(base) orelse break :blk null;
+                var row = wholeOf(a) orelse return errSlot(.value);
+                var col: i64 = 1;
+                if (l.n == 3) {
+                    col = wholeOf(c) orelse return errSlot(.value);
+                } else if (ext.rows == 1 and ext.cols > 1) {
+                    col = row;
+                    row = 1;
+                }
+                if (row < 1 or col < 1 or row > ext.rows or col > ext.cols) break :blk null;
+                break :blk pv.step(ext.origin, row - 1, col - 1);
+            },
+            .indirect => blk: {
+                if (a.tag != .text) return errSlot(.ref);
+                const t = std.mem.trim(u8, p.texts.items[a.aux], " ");
+                const f = pv.resolve(t) orelse break :blk null;
+                if (f.len != t.len or pv.isRange(f.ref)) break :blk null;
+                break :blk f.ref;
+            },
+        };
+        if (l.last != target) {
+            if (l.last) |old| p.dropReader(&p.dyn_readers, old, k, false);
+            if (target) |t| try p.addReader(&p.dyn_readers, t, k, false);
+            const had = l.last != null;
+            l.last = target;
+            if (had or target != null) try p.retargeted.append(p.gpa, k);
+        }
+        const t = target orelse return errSlot(.ref);
+        if (l.text == null) {
+            // A text index of its own, reused each run.
+            try p.texts.append(p.gpa, try p.gpa.dupe(u8, ""));
+            l.text = @intCast(p.texts.items.len - 1);
+        }
+        return p.refSlot(t, l.text);
     }
 
     /// A parameter's value (null: none yet).
@@ -1401,6 +2160,12 @@ pub const Program = struct {
         };
     }
 };
+
+/// A number that is whole (a lookup's step), else null.
+fn wholeOf(v: Slot) ?i64 {
+    if (!plain(v.tag) or v.n != @trunc(v.n) or @abs(v.n) > 1e15) return null;
+    return @intFromFloat(v.n);
+}
 
 fn errSlot(e: ErrorValue) Slot {
     return .{ .tag = .err, .aux = @intFromEnum(e) };
@@ -1973,8 +2738,182 @@ test "zliveval: stale instructions cleared, revived, compacted" {
     try std.testing.expectEqual(@as(f64, 7), p.num(shared).?);
 }
 
-/// Formula text, a source format lowered into the graph (`text.parse`).
+test "zliveval: references through a provider" {
+    const ga = std.testing.allocator;
+    var g = try test_grid.Grid.init(ga, 10, 4);
+    defer g.deinit();
+    for (0..5) |i| _ = try g.set(i, 0, @floatFromInt(i + 1));
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    b.provider = g.provider();
+    const Ctx = struct {
+        fn find(_: *anyopaque, _: *Builder, _: []const u8) text.Error!?Expr {
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: text.Names = .{ .ctx = &dummy, .find = Ctx.find };
+    const formulas = [_][]const u8{ "=SUM(A1:A5)", "=A3*2", "=INDEX(A1:A5, 4)", "=OFFSET(A1, 2, 0)", "=INDIRECT(\"A2\")" };
+    var cells: [formulas.len]Param = undefined;
+    for (formulas, 0..) |f, i| {
+        cells[i] = b.ref(g.cell(i, 2));
+        try cells[i].reassign(try text.parse(&b, f, names, null));
+    }
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.lower(&b);
+    try p.runAll();
+    const want = [_]f64{ 15, 6, 4, 3, 2 };
+    for (cells, want) |c, w| try std.testing.expectEqual(w, p.num(c).?);
+    // Formulas' values written back to the provider.
+    try std.testing.expectEqual(@as(f64, 15), g.written.get(g.cell(0, 2)).?);
+
+    // A2 changes: it is no parameter; the sum (its range holds A2) and
+    // INDIRECT (it reached A2 last run) run, nothing else.
+    const a2 = try g.set(1, 0, 20);
+    try p.setRef(&b, a2, .{ .num = 20 });
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 33), p.num(cells[0]).?);
+    try std.testing.expectEqual(@as(f64, 20), p.num(cells[4]).?);
+    try std.testing.expectEqual(@as(usize, 4), p.last_ran);
+
+    // Printed with current addresses.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    try text.print(&b, .{ .id = b.assignmentOf(cells[1].id).? }, &out, ga);
+    try std.testing.expectEqualStrings("A3*2", out.items);
+
+    // A row inserted above A2: references follow their cells, the range
+    // grows, positional functions run again.
+    try g.insertRow(1);
+    try p.structural();
+    try p.run();
+    out.clearRetainingCapacity();
+    try text.print(&b, .{ .id = b.assignmentOf(cells[1].id).? }, &out, ga);
+    try std.testing.expectEqualStrings("A4*2", out.items);
+    out.clearRetainingCapacity();
+    try text.print(&b, .{ .id = b.assignmentOf(cells[0].id).? }, &out, ga);
+    try std.testing.expectEqualStrings("SUM(A1:A6)", out.items);
+    try std.testing.expectEqual(@as(f64, 33), p.num(cells[0]).?);
+    try std.testing.expectEqual(@as(f64, 6), p.num(cells[1]).?);
+    // INDEX(A1:A6, 4): the old A3 (3); OFFSET(A1, 2, 0): the old A2 (20);
+    // INDIRECT("A2"): the new, empty row.
+    try std.testing.expectEqual(@as(f64, 3), p.num(cells[2]).?);
+    try std.testing.expectEqual(@as(f64, 20), p.num(cells[3]).?);
+    try std.testing.expectEqual(@as(f64, 0), p.num(cells[4]).?);
+
+    // The row holding A3 deleted: the reference shows #REF!.
+    const a3 = g.cell(3, 0);
+    g.deleteRow(3);
+    try p.setRef(&b, a3, .{ .err = .ref });
+    try p.structural();
+    try p.run();
+    try std.testing.expectEqual(Value{ .err = .ref }, p.of(cells[1]).?);
+    out.clearRetainingCapacity();
+    try text.print(&b, .{ .id = b.assignmentOf(cells[1].id).? }, &out, ga);
+    try std.testing.expectEqualStrings("#REF!*2", out.items);
+
+    // A range holding its own formula's cell: a cycle, refused.
+    const c6 = b.ref(g.cell(5, 2));
+    try std.testing.expectError(error.Cycle, c6.reassign(try text.parse(&b, "=SUM(C1:C6)", names, null)));
+}
+
+test "zliveval: formula text printed back" {
+    const ga = std.testing.allocator;
+    var g = try test_grid.Grid.init(ga, 10, 4);
+    defer g.deinit();
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    b.provider = g.provider();
+    const Ctx = struct {
+        fn find(_: *anyopaque, bb: *Builder, n: []const u8) text.Error!?Expr {
+            if (std.mem.eql(u8, n, "w")) return bb.param("w").value();
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: text.Names = .{ .ctx = &dummy, .find = Ctx.find };
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "=(A1+2)*3", "(A1+2)*3" },
+        .{ "A1-(A2-A3)", "A1-(A2-A3)" },
+        .{ "A1-A2-A3", "A1-A2-A3" },
+        .{ "2^3^2", "2^3^2" },
+        .{ "(2^3)^2", "(2^3)^2" },
+        .{ "$A$1*B$2+$C3", "$A$1*B$2+$C3" },
+        .{ "sum($A$1:B2; 3)", "SUM($A$1:B2, 3)" },
+        .{ "if(w > 1, \"a\"\"b\", false)", "IF(w>1, \"a\"\"b\", FALSE)" },
+        .{ "-A1^2", "-A1^2" },
+        .{ "index(A1:B4, 2, 1) + offset(B1, 1, 0)", "INDEX(A1:B4, 2, 1)+OFFSET(B1, 1, 0)" },
+        .{ "atan2(1, 2) * not(TRUE)", "ATAN2(1, 2)*NOT(TRUE)" },
+    };
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    for (cases) |c| {
+        out.clearRetainingCapacity();
+        try text.print(&b, try text.parse(&b, c[0], names, null), &out, ga);
+        try std.testing.expectEqualStrings(c[1], out.items);
+    }
+}
+
+test "zliveval: a saved program, loaded again" {
+    const ga = std.testing.allocator;
+    var g = try test_grid.Grid.init(ga, 10, 4);
+    defer g.deinit();
+    for (0..5) |i| _ = try g.set(i, 0, @floatFromInt(i + 1));
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    b.provider = g.provider();
+    const Ctx = struct {
+        fn find(_: *anyopaque, bb: *Builder, n: []const u8) text.Error!?Expr {
+            if (std.mem.eql(u8, n, "w")) return bb.param("w").value();
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: text.Names = .{ .ctx = &dummy, .find = Ctx.find };
+    const formulas = [_][]const u8{ "SUM($A$1:A5) * w", "IF(A2 > 1, \"big\", \"small\")", "INDEX(A1:A5, 3) + OFFSET(A1, 1, 0)", "INDIRECT(\"A4\")" };
+    for (formulas, 0..) |f, i| try b.ref(g.cell(i, 2)).reassign(try text.parse(&b, f, names, null));
+    // An edited formula leaves garbage the saved program leaves out.
+    try b.ref(g.cell(0, 2)).reassign(try text.parse(&b, formulas[0], names, null));
+    const w = b.param("w");
+    var saved: std.ArrayList(u8) = .empty;
+    defer saved.deinit(ga);
+    try b.save(ga, &saved);
+
+    var l = try Builder.load(ga, saved.items);
+    defer l.deinit();
+    l.provider = g.provider();
+    try std.testing.expect(l.nodes.items.len < b.nodes.items.len);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.set(l.paramOf(w.id), 2);
+    try p.lower(&l);
+    try p.runAll();
+    const want = [_]Value{ .{ .num = 30 }, .{ .text = "big" }, .{ .num = 5 }, .{ .num = 4 } };
+    for (formulas, want, 0..) |f, v, i| {
+        const q = l.ref(g.cell(i, 2));
+        out.clearRetainingCapacity();
+        try text.print(&l, .{ .id = l.assignmentOf(q.id).? }, &out, ga);
+        var want_text: std.ArrayList(u8) = .empty;
+        defer want_text.deinit(ga);
+        try text.print(&b, try text.parse(&b, f, names, null), &want_text, ga);
+        try std.testing.expectEqualStrings(want_text.items, out.items);
+        switch (v) {
+            .text => |t| try std.testing.expectEqualStrings(t, p.of(q).?.text),
+            else => try std.testing.expectEqual(v, p.of(q).?),
+        }
+    }
+    // Not a program, or cut short.
+    try std.testing.expectError(error.BadProgram, Builder.load(ga, "nope"));
+    try std.testing.expectError(error.BadProgram, Builder.load(ga, saved.items[0 .. saved.items.len - 1]));
+}
+
+/// Formula text, a source format lowered into the graph (`text.parse`),
+/// and printed back (`text.print`).
 pub const text = @import("text.zig");
+const test_grid = @import("test_grid.zig");
 
 test {
     _ = text;

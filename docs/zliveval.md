@@ -1,8 +1,8 @@
 # zliveval: live values, live evaluation
 
-The name was chosen by the owner on 2026-12-11. It covers both live values and live evaluation. One graph and one bytecode take many source formats, all at run time.
+The name was chosen by Mnemopyx on 2026-12-11. It covers both live values and live evaluation. One graph and one bytecode take many source formats, all at run time.
 
-Decided by the owner on 2026-12-11. zparades' expressions have no formula strings at their core. Each source format lowers to one expression graph. The graph lowers to a flat bytecode, and a labeled-switch loop runs it.
+Decided by Mnemopyx on 2026-12-11. zparades' expressions have no formula strings at their core. Each source format lowers to one expression graph. The graph lowers to a flat bytecode, and a labeled-switch loop runs it.
 
 Everything happens at run time. Users enter new formulas and new parameters, and edit existing ones, while the program runs. Each edit is lowered incrementally. A changed input recomputes only the instructions that depend on it, and every other slot keeps its value. Nothing is done with Zig's comptime except the evaluation machinery itself: one handler per operation in the dispatch loop.
 
@@ -12,7 +12,7 @@ Everything happens at run time. Users enter new formulas and new parameters, and
 - **Graven, for geometric parameterization**, through zparades.
 - **Graven, for sheet formulas.** Cells are parameters and formulas are assignments. Recalculation is dependent re-evaluation: an edit recomputes only the cells that read the edited cell, directly or through others.
 
-**Its own library later (the owner, 2026-12-11).** Runtime expression evaluation for Zig will probably become a library of its own, used by zparades and by Graven. `src/zliveval/` (module `zliveval`, re-exported by zparades as `zparades.zliveval`) therefore depends on `std` only, with nothing from zparades or geometry, so it can move out as it is.
+**Its own library later (Mnemopyx, 2026-12-11).** Runtime expression evaluation for Zig will probably become a library of its own, used by zparades and by Graven. `src/zliveval/` (module `zliveval`, re-exported by zparades as `zparades.zliveval`) therefore depends on `std` only, with nothing from zparades or geometry, so it can move out as it is.
 
 ## Layers
 
@@ -20,7 +20,7 @@ Everything happens at run time. Users enter new formulas and new parameters, and
    - the Zig builder: `e.param("w")`, `w.value()`, `h.assign(e.div(w.value(), 2))`, `e.sqrt(…)` (built);
    - formula text (`zliveval.text`, built 2026-12-11): spreadsheet-like, with an optional leading `=`, numbers, "text", names (dotted ones too), + - * / ^, comparisons, TRUE and FALSE, and functions including IF, AND, OR, NOT, SUM, AVERAGE, COUNT, PRODUCT, MIN, MAX, ATAN2, POW and MOD. zparades' sketch expressions and parameters (`constraint/expr.zig`, `Sketch.evalExpr`, `applyExpressions`) now parse with it and evaluate in zliveval, with one program per sketch for all its parameters and dimensions. Ranges written as `A1:B4` come with Graven's sheet formulas;
    - other syntaxes, to come;
-   - a saved program, where the graph is plain data (nodes by index, parameters by name), to come.
+   - a saved program (`Builder.save`, `Builder.load`, built 2026-12-12): the graph as plain data, parameters by name or by reference, only the nodes the assignments reach. Formulas are kept as this, never as text.
 2. **Graph (`Builder`).** It is append-only.
    - Nodes are numbers, parameter reads and operations. A parameter is a named representation, never a live value.
    - Each parameter holds its current assignment, or none, which makes it an input.
@@ -40,7 +40,7 @@ Everything happens at run time. Users enter new formulas and new parameters, and
    - The cost is proportional to what changed, not to the program's size.
    - A failure, such as an operation outside its domain, leaves everything reached marked to run again.
 
-## Types (the owner, 2026-12-11)
+## Types (Mnemopyx, 2026-12-11)
 
 Built, as approved:
 
@@ -85,6 +85,27 @@ Built, as approved:
   - When cleared instructions are more than half the code, it is compacted (renumbered).
   - A formula edited 40 times keeps the program the size of one.
 
+## References and providers (Mnemopyx, 2026-12-12)
+
+Decided with Mnemopyx: a formula is kept as bytecode whose reads name cells by ID, never by address. Formula text is only a way to enter and show one. The client (Graven's `lib/core`, a grid of sheets) depends on zliveval and never the reverse: zliveval knows nothing of rows, columns or positions. Behaviour follows Excel's; the model only changes what it costs.
+
+- **`Ref`** is an opaque 64-bit handle a provider gives meaning to: a cell, a range, a whole row or column. It names the thing, not its position, so it stays valid while the thing moves.
+- **`Provider`** is a table of functions the client registers on a builder (`b.provider`), copied by each program when it lowers:
+  - `resolve`: the reference at the start of some text (`A1`, `$B$2`, `A1:C9`, `B:D`, a sheet name before it …), the longest match, with its `$` flags;
+  - `print`: a reference's text now (current address, `$` as written);
+  - `typeOf`, `read`, `write`: a reference's type, its value now, and a formula's new value for it;
+  - `isRange`, `extent`, `items`: a range's shape and the cells it covers now;
+  - `covering`: the ranges zliveval watches (`watch`) that hold a changed cell;
+  - `step`: the cell a number of rows and columns away by position now (OFFSET, INDEX).
+- **A cell is a parameter keyed by its reference** (`b.ref(r)`), not by a name; `b.refValue(r, flags)` reads it, keeping how it was written (`RefFlags`: `$` on the column and the row, and on a range's second corner). A cell with no formula is an input whose value the provider gives when lowered, and `Program.setRef(b, r, v)` when it changes.
+- **A range is one dependency edge, not one per cell** (`b.range(r, flags)`, an item of a reduction or INDEX's first argument). A reduction over ranges registers once per range; when a cell changes, the provider says which watched ranges hold it now (`covering`) and only their readers run. Inserting rows inside a range grows it with no edge changed.
+- **Lookups** (`b.index`, `b.offset`, `b.indirect`; INDEX, OFFSET, INDIRECT in formula text) find their cell when they run, through `step` and `resolve`, and keep the cell they reached as a dynamic dependency edge, replaced each run. They are not volatile: an edit elsewhere does not run them. A lookup that reached another cell runs again, ordered by its new edge. Off the grid or out of its range: `#REF!` (a new error value, also what a reference to a deleted cell reads).
+- **Structural edits** (rows or columns inserted, deleted or moved; cells moved): the client calls `Program.structural()`, and every reduction over ranges and every lookup runs again. Single references need nothing: they name cells, not positions.
+- **Cycles** through ranges are refused at the edit, like any other (`reassign` asks the provider for a range's cells).
+- **Printing** (`text.print`): the graph back as formula text, operators by precedence, functions in capitals, references as the provider prints them now. A row inserted above A3 makes `=A3*2` print as `A4*2`; a deleted one as `#REF!*2`.
+
+`src/zliveval/test_grid.zig` is a small grid provider for the tests (tracks with IDs, A1 addresses, interned ranges): what `lib/core` does at scale, at its simplest. The tests check the Excel behaviour on it: a range growing when a row is inserted inside it, references following their cells, INDEX and OFFSET counting by current position, INDIRECT staying positional, `#REF!` after a delete, and only the sum over a range and the lookup that reached a cell running when that cell changes.
+
 ## Measured
 
 Instructions run after each kind of edit:
@@ -98,7 +119,11 @@ Instructions run after each kind of edit:
 
 ## Next steps
 
+- **Graven's provider** (`lib/core`, stage 2): a counted B+ tree per axis, cells keyed by ID, the range index `covering` answers in O(log n), step/edge/find; then sheets onto it (stage 3), formulas saved as programs.
+- **Copying with `$` flags:** a copied formula's references re-resolved at the destination, shifted where relative (the clipboard carries text; the flags are kept for this).
+- **Volatile functions** (NOW, TODAY, RAND): run on every `run`.
+
 - **More types:** arrays (sheets), points and vectors (geometry), text-producing operations (concatenation), lazy IF branches, lookups, range-shaped dependency edges, and more units (`units.zig`: areas, compound units).
 - **Fused operations** made at comptime (a parameter read plus add, multiply by a constant), and `@Vector` lanes to evaluate many parameter sets at once (sweeps, end-stop searches).
 - **Errors** should say which instruction, and so which node and which source span, went out of domain.
-- **Moving it to its own repository** when the owner decides. Nothing in it depends on zparades.
+- **Moving it to its own repository** when Mnemopyx decides. Nothing in it depends on zparades.

@@ -1,4 +1,4 @@
-//! Formula text: one of zliveval's source formats (the owner, 2026-12-11:
+//! Formula text: one of zliveval's source formats (Mnemopyx, 2026-12-11:
 //! many source formats lower into the one graph). Text is parsed straight
 //! into a `Builder`'s graph; nothing is evaluated while parsing.
 //!
@@ -15,10 +15,21 @@
 //!                   or more); sum product average count (any number)
 //!     ranges        from:to as a function's argument, where the caller
 //!                   resolves ranges (`Names.range`): SUM(t.a.x:t.d.x)
+//!     references    with a provider on the builder (`Builder.provider`):
+//!                   whatever it recognises (A1, $B$2, A1:C9, B:D …),
+//!                   read as references by ID (`Builder.refValue`,
+//!                   `Builder.range`), never as names
+//!     lookups       INDEX(range, row[, col]), OFFSET(cell, rows, cols),
+//!                   INDIRECT(text): cells found at run time
 //!
 //! Function names are case-insensitive. Angles are degrees. A name is the
 //! caller's to resolve (`Names.find`: an expression, usually a
 //! parameter's value, or null for none: error.UnknownName).
+//!
+//! `print` writes a graph back as formula text: references as their
+//! provider prints them now (current addresses, `$` as written). Formula
+//! text is then only a way to enter and show a formula; what is kept is
+//! the graph, references by ID (Mnemopyx, 2026-12-12).
 
 const std = @import("std");
 const live = @import("root.zig");
@@ -77,6 +88,7 @@ pub fn nameChar(s: []const u8, i: usize) bool {
 pub const functions = [_][]const u8{
     "sqrt", "abs",  "sin",     "cos",   "tan",     "asin", "acos", "atan", "exp", "ln",  "floor", "ceil", "round", "not",
     "atan2", "pow", "mod",     "min",   "max",     "if",   "and",  "or",   "sum", "product", "average", "count",
+    "index", "offset", "indirect",
 };
 
 pub fn isFunction(name: []const u8) bool {
@@ -180,6 +192,19 @@ const Parser = struct {
             return p.b.num(v);
         }
         if (c == '"') return p.string();
+        if (p.b.provider) |pv| if (std.ascii.isAlphabetic(c) or c == '$') {
+            // A function call, TRUE or FALSE come before references.
+            var j = p.i;
+            while (j < p.s.len and nameChar(p.s, j)) j += 1;
+            var k = j;
+            while (k < p.s.len and (p.s[k] == ' ' or p.s[k] == '\t')) k += 1;
+            const w = p.s[p.i..j];
+            const call_or_word = (k < p.s.len and p.s[k] == '(') or std.ascii.eqlIgnoreCase(w, "true") or std.ascii.eqlIgnoreCase(w, "false");
+            if (!call_or_word) if (pv.resolve(p.s[p.i..])) |f| {
+                p.i += f.len;
+                return if (pv.isRange(f.ref)) p.b.range(f.ref, f.flags) else p.b.refValue(f.ref, f.flags);
+            };
+        };
         if (std.ascii.isAlphabetic(c) or c == '_') {
             const start = p.i;
             while (p.i < p.s.len and nameChar(p.s, p.i)) p.i += 1;
@@ -242,7 +267,9 @@ const Parser = struct {
         defer args.deinit(p.b.gpa);
         if (!p.eat(")")) {
             while (true) {
-                if (try p.rangeArg()) |items| {
+                if (p.b.provider != null) {
+                    try args.append(p.b.gpa, try p.compare());
+                } else if (try p.rangeArg()) |items| {
                     try args.appendSlice(p.b.gpa, items);
                 } else try args.append(p.b.gpa, try p.compare());
                 if (p.eat(")")) break;
@@ -274,6 +301,10 @@ const Parser = struct {
             if (is(name, "max")) return b.max(a[0], a[1]);
         }
         if (a.len == 3 and is(name, "if")) return b.cond(a[0], a[1], a[2]);
+        if (a.len == 2 and is(name, "index")) return b.index(a[0], a[1], null);
+        if (a.len == 3 and is(name, "index")) return b.index(a[0], a[1], a[2]);
+        if (a.len == 3 and is(name, "offset")) return b.offset(a[0], a[1], a[2]);
+        if (a.len == 1 and is(name, "indirect")) return b.indirect(a[0]);
         if (a.len >= 2 and (is(name, "and") or is(name, "or"))) {
             var x = a[0];
             for (a[1..]) |y| x = if (is(name, "and")) b.and_(x, y) else b.or_(x, y);
@@ -286,6 +317,135 @@ const Parser = struct {
         return error.UnknownName;
     }
 };
+
+// ---------------------------------------------------------------- print
+
+/// Writes `e` as formula text (no leading `=`): operators by precedence,
+/// functions in capitals, references as the builder's provider prints
+/// them now. Lengths and angles are written as their numbers.
+pub fn print(b: *const Builder, e: Expr, out: *std.ArrayList(u8), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    return printAt(b, e.id, 0, out, gpa);
+}
+
+/// Precedence: comparisons 1, + - 2, * / 3, ^ 4, unary minus 5, atoms 6.
+fn printAt(b: *const Builder, n: live.NodeId, outer: u8, out: *std.ArrayList(u8), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    const node = b.nodes.items[@intFromEnum(n)];
+    switch (node) {
+        .num, .len, .ang => |x| try out.print(gpa, "{d}", .{x}),
+        .bool => |x| try out.appendSlice(gpa, if (x) "TRUE" else "FALSE"),
+        .text => |ti| {
+            try out.append(gpa, '"');
+            for (b.texts.items[ti]) |ch| {
+                if (ch == '"') try out.append(gpa, '"');
+                try out.append(gpa, ch);
+            }
+            try out.append(gpa, '"');
+        },
+        .param => |q| if (b.refOf(q)) |r| {
+            if (b.provider) |pv| try pv.print(r, b.flagsOf(n), out, gpa) else try out.appendSlice(gpa, "#REF!");
+        } else try out.appendSlice(gpa, b.names.items[@intFromEnum(q)]),
+        .range => |r| if (b.provider) |pv| try pv.print(r, b.flagsOf(n), out, gpa) else try out.appendSlice(gpa, "#REF!"),
+        .unary => |u| switch (u.op) {
+            .neg => {
+                if (outer > 5) try out.append(gpa, '(');
+                try out.append(gpa, '-');
+                try printAt(b, u.x, 5, out, gpa);
+                if (outer > 5) try out.append(gpa, ')');
+            },
+            else => try call(b, upperName(u.op), &.{u.x}, out, gpa),
+        },
+        .binary => |o| {
+            const infix: ?struct { []const u8, u8, bool } = switch (o.op) {
+                .eq => .{ "=", 1, false },
+                .ne => .{ "<>", 1, false },
+                .lt => .{ "<", 1, false },
+                .le => .{ "<=", 1, false },
+                .gt => .{ ">", 1, false },
+                .ge => .{ ">=", 1, false },
+                .add => .{ "+", 2, false },
+                .sub => .{ "-", 2, false },
+                .mul => .{ "*", 3, false },
+                .div => .{ "/", 3, false },
+                .pow => .{ "^", 4, true },
+                else => null,
+            };
+            if (infix) |f| {
+                const prec = f[1];
+                if (outer > prec) try out.append(gpa, '(');
+                // Left-associative: the right operand binds tighter; `^`
+                // is right-associative; comparisons do not chain.
+                try printAt(b, o.x, if (f[2] or prec == 1) prec + 1 else prec, out, gpa);
+                try out.appendSlice(gpa, f[0]);
+                try printAt(b, o.y, if (f[2]) prec else prec + 1, out, gpa);
+                if (outer > prec) try out.append(gpa, ')');
+            } else try call(b, upperName(o.op), &.{ o.x, o.y }, out, gpa);
+        },
+        .select => |sl| try call(b, "IF", &.{ sl.c, sl.a, sl.b }, out, gpa),
+        .reduce => |r| try call(b, switch (r.op) {
+            .sum => "SUM",
+            .product => "PRODUCT",
+            .min => "MIN",
+            .max => "MAX",
+            .average => "AVERAGE",
+            .count => "COUNT",
+        }, b.lists.items[r.start..][0..r.len], out, gpa),
+        .lookup => |l| switch (l.kind) {
+            .index => {
+                // INDEX's first argument: the range node, read from the
+                // reference it holds.
+                try out.appendSlice(gpa, "INDEX(");
+                try printRef(b, l.base, b.flagsOf(n), out, gpa);
+                try out.appendSlice(gpa, ", ");
+                try printAt(b, l.a, 0, out, gpa);
+                if (l.n == 3) {
+                    try out.appendSlice(gpa, ", ");
+                    try printAt(b, l.c, 0, out, gpa);
+                }
+                try out.append(gpa, ')');
+            },
+            .offset => {
+                try out.appendSlice(gpa, "OFFSET(");
+                try printRef(b, l.base, b.flagsOf(n), out, gpa);
+                try out.appendSlice(gpa, ", ");
+                try printAt(b, l.a, 0, out, gpa);
+                try out.appendSlice(gpa, ", ");
+                try printAt(b, l.c, 0, out, gpa);
+                try out.append(gpa, ')');
+            },
+            .indirect => try call(b, "INDIRECT", &.{l.a}, out, gpa),
+        },
+    }
+}
+
+fn printRef(b: *const Builder, r: ?live.Ref, f: live.RefFlags, out: *std.ArrayList(u8), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    const pv = b.provider orelse return out.appendSlice(gpa, "#REF!");
+    try pv.print(r orelse return out.appendSlice(gpa, "#REF!"), f, out, gpa);
+}
+
+fn call(b: *const Builder, name: []const u8, args: []const live.NodeId, out: *std.ArrayList(u8), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
+    try out.appendSlice(gpa, name);
+    try out.append(gpa, '(');
+    for (args, 0..) |x, i| {
+        if (i > 0) try out.appendSlice(gpa, ", ");
+        try printAt(b, x, 0, out, gpa);
+    }
+    try out.append(gpa, ')');
+}
+
+fn upperName(v: anytype) []const u8 {
+    return switch (v) {
+        inline else => |t| comptime upper(@tagName(t)),
+    };
+}
+
+fn upper(comptime s: []const u8) []const u8 {
+    comptime {
+        var buf: [s.len]u8 = undefined;
+        for (s, 0..) |ch, i| buf[i] = std.ascii.toUpper(ch);
+        const final = buf;
+        return &final;
+    }
+}
 
 test "zliveval: formula text" {
     const ga = std.testing.allocator;

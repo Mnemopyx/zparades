@@ -1,4 +1,4 @@
-//! Sketch blocks: a parametric sketch written as a program (the owner,
+//! Sketch blocks: a parametric sketch written as a program (Mnemopyx,
 //! 2026-12-10: block-based construction, the human-friendly way to make
 //! geometry). Each call records a step and returns a lazy reference to
 //! what it makes, typed by kind, so no statement needs a `try`; `try
@@ -6,7 +6,7 @@
 //! first failure with the step and, when given (`b.at(@src())`), the source
 //! line that recorded it.
 //!
-//! Every number is a native expression (zliveval (`zparades.zliveval`), the owner
+//! Every number is a native expression (zliveval (`zparades.zliveval`), Mnemopyx
 //! 2026-12-11: no formula strings) built with the block's expression
 //! builder `b.ex`: parameters are named representations, `p.value()` reads
 //! one when evaluated, `p.assign(e)` gives one a value, and the builder's
@@ -26,7 +26,7 @@
 //!     _ = b.circle(lever.end(), e.div(h.value(), 6));
 //!     try b.end();                         // error.Failed: b.failure() says where
 //!
-//! Changing inputs is a block too (the owner, 2026-12-10): after `end`,
+//! Changing inputs is a block too (Mnemopyx, 2026-12-10): after `end`,
 //! `set` records a change and nothing else. Whatever reads the sketch
 //! (`physical`, `where`, `value`, `sync`) first applies the changes recorded
 //! since, together: the expressions recomputed (only the instructions that
@@ -138,6 +138,7 @@ fn number(v: zliveval.Value) !f64 {
             .div0 => error.DivisionByZero,
             .value => error.WrongValue,
             .num => error.NotFinite,
+            .ref => error.WrongValue,
         },
         else => v.number() orelse error.TypeMismatch,
     };
