@@ -85,7 +85,10 @@ pub const RefFlags = packed struct(u8) {
     abs_row: bool = false,
     abs_col2: bool = false,
     abs_row2: bool = false,
-    _: u4 = 0,
+    /// Written by names (a sheet's row and column names), not an address:
+    /// printed by the names it has now.
+    named: bool = false,
+    _: u3 = 0,
 };
 
 /// A range's shape now: its first cell, its rows and columns.
@@ -352,6 +355,9 @@ pub const Builder = struct {
     ref_params: std.AutoHashMapUnmanaged(Ref, ParamId) = .empty,
     /// How reference reads and ranges were written (nodes not here: no `$`).
     flags: std.AutoHashMapUnmanaged(NodeId, RefFlags) = .empty,
+    /// Reference parameters retargeted (`retarget`), in order (`Program.
+    /// lower` reads on from where it was).
+    moves: std.ArrayList(ParamId) = .empty,
     err: ?Error = null,
 
     pub fn init(gpa: Allocator) Builder {
@@ -361,7 +367,7 @@ pub const Builder = struct {
     pub fn deinit(b: *Builder) void {
         for (b.names.items) |n| b.gpa.free(n);
         for (b.texts.items) |t| b.gpa.free(t);
-        inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts, &b.refs }) |l| l.deinit(b.gpa);
+        inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts, &b.refs, &b.moves }) |l| l.deinit(b.gpa);
         b.ref_params.deinit(b.gpa);
         b.flags.deinit(b.gpa);
     }
@@ -421,6 +427,27 @@ pub const Builder = struct {
         b.refs.items[@intFromEnum(p.id)] = r;
         b.ref_params.putAssumeCapacity(r, p.id);
         return p;
+    }
+
+    /// Content moved from `from` to `to` (cut and paste, drag): every
+    /// reference to `from` now names `to` (Excel: `$` or not), with no
+    /// formula rewritten. References already naming `to` stay on it and
+    /// read the same value (that parameter becomes a copy of the moved
+    /// one, replacing a formula it had: the destination's content was
+    /// replaced). error.Cycle if the moved content's formula reads `to`.
+    pub fn retarget(b: *Builder, from: Ref, to: Ref) Error!void {
+        if (from == to) return;
+        const pf = b.ref_params.get(from) orelse return;
+        try b.moves.ensureUnusedCapacity(b.gpa, 2);
+        try b.ref_params.ensureUnusedCapacity(b.gpa, 1);
+        if (b.ref_params.get(to)) |pt| {
+            try b.paramOf(pt).reassign(b.paramOf(pf).value());
+            b.moves.appendAssumeCapacity(pt);
+        }
+        b.refs.items[@intFromEnum(pf)] = to;
+        _ = b.ref_params.remove(from);
+        b.ref_params.putAssumeCapacity(to, pf);
+        b.moves.appendAssumeCapacity(pf);
     }
 
     /// The value of reference `r` (a cell), written with `flags`.
@@ -1348,6 +1375,7 @@ pub const Program = struct {
     /// how many of its parameters looked at for references.
     edits_seen: usize = 0,
     params_seen: usize = 0,
+    moves_seen: usize = 0,
     refused_seen: usize = 0,
     /// Instructions not in use, waiting for compaction.
     dead: usize = 0,
@@ -1555,6 +1583,19 @@ pub const Program = struct {
             };
         };
         p.params_seen = b.refs.items.len;
+        // Retargeted references: their slots known by their new references.
+        for (b.moves.items[p.moves_seen..]) |q| {
+            const i = @intFromEnum(q);
+            if (i >= p.param_slot.items.len) continue;
+            const sl = p.param_slot.items[i] orelse continue;
+            if (p.slot_ref.get(sl)) |old| {
+                if (p.ref_slot.get(old) == sl) _ = p.ref_slot.remove(old);
+            }
+            const r = b.refs.items[i] orelse continue;
+            try p.slot_ref.put(p.gpa, sl, r);
+            if (b.ref_params.get(r) == q) try p.ref_slot.put(p.gpa, r, sl);
+        }
+        p.moves_seen = b.moves.items.len;
         while (p.pinned.items.len < b.nodes.items.len) try p.pinned.append(p.gpa, false);
         for (b.nodes.items[first..], b.types.items[first..], first..) |n, t, i| {
             const s: u32 = if (t == .invalid)
@@ -2812,6 +2853,26 @@ test "zliveval: references through a provider" {
     out.clearRetainingCapacity();
     try text.print(&b, .{ .id = b.assignmentOf(cells[1].id).? }, &out, ga);
     try std.testing.expectEqualStrings("#REF!*2", out.items);
+
+    // A4 (the old A3's row is gone; A4 holds 4) moved to D9: the formula
+    // reading it follows, printed with its new address.
+    const a4 = g.cell(3, 0);
+    const c7 = b.ref(g.cell(6, 2));
+    try c7.reassign(try text.parse(&b, "=A4+1", names, null));
+    try p.lower(&b);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 5), p.num(c7).?);
+    const d9 = g.cell(8, 3);
+    try g.values.put(ga, d9, g.values.get(a4).?);
+    _ = g.values.remove(a4);
+    try b.retarget(a4, d9);
+    try p.lower(&b);
+    try p.setRef(&b, d9, .{ .num = 40 });
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 41), p.num(c7).?);
+    out.clearRetainingCapacity();
+    try text.print(&b, .{ .id = b.assignmentOf(c7.id).? }, &out, ga);
+    try std.testing.expectEqualStrings("D9+1", out.items);
 
     // A range holding its own formula's cell: a cycle, refused.
     const c6 = b.ref(g.cell(5, 2));
