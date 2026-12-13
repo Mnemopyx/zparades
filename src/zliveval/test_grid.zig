@@ -261,3 +261,30 @@ test "an expression saved on its own and read into another builder" {
     try std.testing.expectEqualSlices(u8, out.items, again.items);
     try std.testing.expect(c.ref_params.get(r1) != null);
 }
+
+test "references in a saved expression rewritten in place" {
+    const gpa = std.testing.allocator;
+    var b: live.Builder = .init(gpa);
+    defer b.deinit();
+    const r1: live.Ref = @enumFromInt(7);
+    const r2: live.Ref = @enumFromInt(9);
+    const e = b.add(b.add(b.mul(b.refValue(r1, .{}), 2.0), b.param("k").value()), b.sum(&.{b.range(r2, .{})}));
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(gpa);
+    try b.saveExpr(gpa, e, &out);
+    const Map = struct {
+        fn f(_: void, r: live.Ref) ?live.Ref {
+            return switch (@intFromEnum(r)) {
+                7 => @enumFromInt(11),
+                9 => @enumFromInt(12),
+                else => null,
+            };
+        }
+    };
+    try std.testing.expectEqual(@as(usize, 2), try live.Builder.mapExprRefs(out.items, {}, Map.f));
+    var c: live.Builder = .init(gpa);
+    defer c.deinit();
+    _ = try c.loadExpr(out.items);
+    try std.testing.expect(c.ref_params.get(@enumFromInt(11)) != null);
+    try std.testing.expect(c.ref_params.get(r1) == null);
+}

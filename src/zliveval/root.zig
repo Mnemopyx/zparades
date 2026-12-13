@@ -1106,6 +1106,71 @@ pub const Builder = struct {
         };
     }
 
+    /// Rewrites, in place, the references an expression saved by
+    /// `saveExpr` holds (its reference parameters, its ranges and its
+    /// lookups' bases): `map` gives each its new reference, or null to keep
+    /// it. Nothing else in the bytes changes, so the provider's moves
+    /// (content carried to another sheet) need no builder. Returns how many
+    /// were changed.
+    pub fn mapExprRefs(bytes: []u8, ctx: anytype, comptime map: fn (@TypeOf(ctx), Ref) ?Ref) error{BadProgram}!usize {
+        var r: Reader = .{ .s = bytes };
+        if (!std.mem.eql(u8, try r.take(expr_magic.len), &expr_magic)) return error.BadProgram;
+        var changed: usize = 0;
+        const Patch = struct {
+            fn at(bs: []u8, i: usize, c: @TypeOf(ctx), n: *usize) void {
+                const old: Ref = @fromBackingInt(std.mem.readInt(u64, bs[i..][0..8], .little));
+                if (map(c, old)) |new| if (new != old) {
+                    std.mem.writeInt(u64, bs[i..][0..8], @backingInt(new), .little);
+                    n.* += 1;
+                };
+            }
+        };
+        const np = try r.int(u32);
+        for (0..np) |_| switch (try r.int(u8)) {
+            0 => _ = try r.str(),
+            1 => {
+                const i = r.i;
+                _ = try r.take(8);
+                Patch.at(bytes, i, ctx, &changed);
+            },
+            else => return error.BadProgram,
+        };
+        const nn = try r.int(u32);
+        for (0..nn) |_| {
+            const tag = std.enums.fromInt(std.meta.Tag(Node), try r.int(u8)) orelse return error.BadProgram;
+            switch (tag) {
+                .num, .len, .ang => _ = try r.take(8),
+                .bool => _ = try r.take(1),
+                .text => _ = try r.str(),
+                .param => _ = try r.take(4),
+                .unary => _ = try r.take(5),
+                .binary => _ = try r.take(9),
+                .select => _ = try r.take(12),
+                .reduce => {
+                    _ = try r.take(1);
+                    const items = try r.int(u32);
+                    _ = try r.take(@as(usize, items) * 4);
+                },
+                .range => {
+                    const i = r.i;
+                    _ = try r.take(8);
+                    Patch.at(bytes, i, ctx, &changed);
+                },
+                .lookup => {
+                    _ = try r.take(1);
+                    const has = try r.int(u8);
+                    const i = r.i;
+                    _ = try r.take(8);
+                    if (has != 0) Patch.at(bytes, i, ctx, &changed);
+                    _ = try r.take(9);
+                },
+            }
+            _ = try r.take(1); // flags
+        }
+        if (r.i != bytes.len) return error.BadProgram;
+        return changed;
+    }
+
     /// An expression saved by `saveExpr`, added to this builder (its
     /// references become this builder's reference parameters, its named
     /// parameters this builder's of the same names).
