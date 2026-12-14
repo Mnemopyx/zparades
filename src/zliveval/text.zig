@@ -395,13 +395,14 @@ fn printAt(b: *const Builder, n: live.NodeId, outer: u8, out: *std.ArrayList(u8)
             } else try call(b, upperName(o.op), &.{ o.x, o.y }, out, gpa);
         },
         .select => |sl| try call(b, "IF", &.{ sl.c, sl.a, sl.b }, out, gpa),
-        .reduce => |r| try call(b, switch (r.op) {
+        .reduce => |r| if (r.op == .spill) try printAt(b, b.lists.items[r.start], outer, out, gpa) else try call(b, switch (r.op) {
             .sum => "SUM",
             .product => "PRODUCT",
             .min => "MIN",
             .max => "MAX",
             .average => "AVERAGE",
             .count => "COUNT",
+            .spill => unreachable,
         }, b.lists.items[r.start..][0..r.len], out, gpa),
         .elem => unreachable,
         .lookup => |l| switch (l.kind) {

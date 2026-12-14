@@ -180,7 +180,10 @@ pub const Unary = enum { neg, sqrt, abs, sin, cos, tan, asin, acos, atan, exp, l
 pub const Binary = enum { add, sub, mul, div, pow, min, max, atan2, mod, eq, ne, lt, le, gt, ge, @"and", @"or" };
 /// Reductions over a list (a sheet's range): text and booleans in it are
 /// skipped (as a spreadsheet does), error values passed on.
-pub const Reduce = enum { sum, product, min, max, average, count };
+/// `spill`: an array by itself (a cell's formula `=A1:A3*2`), its first
+/// element its value, the whole kept for its cell's neighbours
+/// (`Program.spillOf`).
+pub const Reduce = enum { sum, product, min, max, average, count, spill };
 
 /// A node's type, as inferred when built. `any`: known only from the value
 /// (an untyped parameter, or an operation on one); `invalid`: a structural
@@ -595,6 +598,7 @@ pub const Builder = struct {
             .binary => |o| staticRule(b.policy, .{ .binary = o.op }, b.typeAt(o.x), b.typeAt(o.y)),
             .select => |s| staticSelect(b.policy, b.typeAt(s.c), b.typeAt(s.a), b.typeAt(s.b)),
             .reduce => |r| blk: {
+                if (r.op == .spill) break :blk if (b.policy == .lenient) .any else .invalid;
                 var acc: ReduceAcc = .{};
                 for (b.lists.items[r.start..][0..r.len]) |x| acc.add(b.policy, r.op, b.typeAt(x));
                 break :blk acc.result(r.op);
@@ -656,6 +660,14 @@ pub const Builder = struct {
         if (b.arrayish(ex.id) or b.arrayish(ey.id))
             return b.node(.{ .elem = .{ .k = .binary, .op = @backingInt(op), .x = ex.id, .y = ey.id, .z = ey.id } });
         return b.node(.{ .binary = .{ .op = op, .x = ex.id, .y = ey.id } });
+    }
+
+    /// `e` as a formula's whole: an array by itself kept whole
+    /// (`Reduce.spill`: its first element its value, the rest for the
+    /// cells beside it), anything else as it is.
+    pub fn spilled(b: *Builder, e: Expr) Expr {
+        if (!b.arrayish(e.id)) return e;
+        return b.reduce(.spill, &.{e});
     }
 
     /// Whether node `x` stands for an array (a range, or an operation
@@ -1544,6 +1556,28 @@ const Ranged = struct { start: u32, len: u32, plain: u32, estart: u32 = 0, elen:
 const Leaf = union(enum) { slot: u32, range: Ref, elem: u32 };
 const PElem = struct { k: ElemKind, op: u8, x: Leaf, y: Leaf, z: Leaf };
 
+/// An array standing alone, as last run: its values row by row (texts
+/// its own).
+pub const Spilled = struct {
+    rows: u32,
+    cols: u32,
+    v: []Value,
+    /// The program's text its first element's text goes in.
+    text: u32 = 0,
+
+    fn free(x: *Spilled, a: Allocator) void {
+        for (x.v) |v| if (v == .text) a.free(v.text);
+        a.free(x.v);
+        x.v = &.{};
+    }
+
+    /// Element (r, c) (null: outside it).
+    pub fn at(x: Spilled, r: usize, c: usize) ?Value {
+        if (r >= x.rows or c >= x.cols) return null;
+        return x.v[r * x.cols + c];
+    }
+};
+
 /// An array of values, row by row (element-wise evaluation).
 const Arr = struct {
     rows: u32,
@@ -1723,6 +1757,8 @@ pub const Program = struct {
     range_list: std.ArrayList(Ref) = .empty,
     elems: std.ArrayList(PElem) = .empty,
     elem_roots: std.ArrayList(u32) = .empty,
+    /// Arrays standing alone (`Reduce.spill`), by their slot, as last run.
+    spills: std.AutoHashMapUnmanaged(u32, Spilled) = .empty,
     /// Per range, the instructions reading it (one edge per range, not one
     /// per cell): reached through the provider's `covering`.
     range_readers: std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)) = .empty,
@@ -1756,6 +1792,11 @@ pub const Program = struct {
         for (p.readers.items) |*r| r.deinit(a);
         for (p.texts.items) |t| a.free(t);
         inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk, &p.ranged, &p.range_list, &p.elems, &p.elem_roots, &p.lookups, &p.positional, &p.retargeted, &p.nbrs, &p.scratch }) |l| l.deinit(a);
+        {
+            var it = p.spills.valueIterator();
+            while (it.next()) |x| x.free(a);
+            p.spills.deinit(a);
+        }
         inline for (.{ &p.range_readers, &p.dyn_readers }) |m| {
             var it = m.valueIterator();
             while (it.next()) |l| l.deinit(a);
@@ -2458,6 +2499,7 @@ pub const Program = struct {
 
     /// A reduction over its own operands and its ranges' cells now.
     fn reduceRanged(p: *Program, comptime r: Reduce, in: Inst) Error!Slot {
+        if (r == .spill) return p.spillRun(in);
         var vals: std.ArrayList(Slot) = .empty;
         defer vals.deinit(p.gpa);
         var idx: std.ArrayList(u32) = .empty;
@@ -2490,6 +2532,69 @@ pub const Program = struct {
         }
         for (0..vals.items.len) |i| try idx.append(p.gpa, @intCast(i));
         return reduceOp(r, vals.items, idx.items);
+    }
+
+    /// An array by itself now: kept whole (`spills`), its first element
+    /// returned.
+    fn spillRun(p: *Program, in: Inst) Error!Slot {
+        const e = p.ranged.items[in.z - 1];
+        const got = try p.spills.getOrPut(p.gpa, in.dst);
+        if (!got.found_existing) {
+            // A text of its own for its first element.
+            got.value_ptr.* = .{ .rows = 0, .cols = 0, .v = &.{}, .text = @intCast(p.texts.items.len) };
+            try p.texts.append(p.gpa, try p.gpa.dupe(u8, ""));
+        }
+        const sp = got.value_ptr;
+        const texts_before = p.texts.items.len;
+        defer {
+            for (p.texts.items[texts_before..]) |t| p.gpa.free(t);
+            p.texts.shrinkRetainingCapacity(texts_before);
+        }
+        var arena: std.heap.ArenaAllocator = .init(p.gpa);
+        defer arena.deinit();
+        const arr = if (e.elen > 0)
+            try p.elemEval(arena.allocator(), p.elem_roots.items[e.estart])
+        else if (e.plain > 0)
+            try p.leafArr(arena.allocator(), .{ .range = p.range_list.items[e.start] })
+        else
+            return errSlot(.value);
+        const vals = try p.gpa.alloc(Value, arr.v.len);
+        var made: usize = 0;
+        errdefer {
+            for (vals[0..made]) |v| if (v == .text) p.gpa.free(v.text);
+            p.gpa.free(vals);
+        }
+        for (arr.v, vals) |sl, *v| {
+            v.* = p.slotValue(sl);
+            if (v.* == .text) v.* = .{ .text = try p.gpa.dupe(u8, v.text) };
+            made += 1;
+        }
+        sp.free(p.gpa);
+        sp.rows = arr.rows;
+        sp.cols = arr.cols;
+        sp.v = vals;
+        if (vals.len == 0) return errSlot(.value);
+        return p.slotFrom(vals[0], sp.text);
+    }
+
+    /// The array parameter `param`'s formula stands for, as last run
+    /// (null: its formula is not an array by itself).
+    pub fn spillOf(p: *const Program, param: Param) ?Spilled {
+        const i = @backingInt(param.id);
+        if (i >= p.copy.items.len) return null;
+        const k = p.copy.items[i] orelse return null;
+        return p.spills.get(p.code.items[k].x);
+    }
+
+    fn slotValue(p: *const Program, v: Slot) Value {
+        return switch (v.tag) {
+            .num => .{ .num = v.n },
+            .len => .{ .len = v.n },
+            .ang => .{ .ang = v.n },
+            .bool => .{ .bool = v.n != 0 },
+            .text => .{ .text = if (v.aux < p.texts.items.len) p.texts.items[v.aux] else "" },
+            .err => .{ .err = @fromBackingInt(@intCast(v.aux)) },
+        };
     }
 
     /// An element-wise node's array now (row by row).
@@ -2771,7 +2876,7 @@ fn reduceOp(comptime r: Reduce, s: []const Slot, items: []const u32) Slot {
             .product => acc *= v.n,
             .min => acc = @min(acc, v.n),
             .max => acc = @max(acc, v.n),
-            .count => {},
+            .count, .spill => {},
         }
     }
     const tag = unit orelse .num;
@@ -2781,6 +2886,7 @@ fn reduceOp(comptime r: Reduce, s: []const Slot, items: []const u32) Slot {
         .average => if (n == 0) errSlot(.div0) else finish(acc / @as(f64, @floatFromInt(n)), tag),
         .min, .max => if (n == 0) .{ .n = 0, .tag = tag } else finish(acc, tag),
         .sum => finish(acc, tag),
+        .spill => if (items.len > 0) s[items[0]] else errSlot(.value),
     };
 }
 
@@ -3366,6 +3472,7 @@ test "zliveval: array formulas element by element" {
     try std.testing.expectEqual(@as(f64, 10), p.num(cells[6]).?);
     // An array by itself (no spilling yet).
     try std.testing.expectEqual(Value{ .err = .value }, p.of(cells[7]).?);
+    try std.testing.expect(p.spillOf(cells[7]) == null);
 
     // A2 changes: the array formulas reading it run again.
     const a2 = try g.set(1, 0, 4);
@@ -3406,6 +3513,50 @@ test "zliveval: array formulas element by element" {
     b3.provider = g.provider();
     try b3.saveExpr(ga, try text.parse(&b3, "=SUM(A1:A3)*2", names, null), &out);
     try std.testing.expect(!Builder.savedHasElem(out.items));
+}
+
+test "zliveval: an array by itself spills" {
+    const ga = std.testing.allocator;
+    var g = try test_grid.Grid.init(ga, 10, 6);
+    defer g.deinit();
+    for (0..3) |i| _ = try g.set(i, 0, @floatFromInt(i + 1));
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    b.provider = g.provider();
+    const Ctx = struct {
+        fn find(_: *anyopaque, _: *Builder, _: []const u8) text.Error!?Expr {
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: text.Names = .{ .ctx = &dummy, .find = Ctx.find };
+    const twice = b.ref(g.cell(0, 3));
+    try twice.reassign(b.spilled(try text.parse(&b, "=A1:A3*2", names, null)));
+    const copy = b.ref(g.cell(0, 4));
+    try copy.reassign(b.spilled(try text.parse(&b, "=A1:A3", names, null)));
+    const one = b.ref(g.cell(0, 5));
+    try one.reassign(b.spilled(try text.parse(&b, "=A1*2", names, null)));
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.lower(&b);
+    try p.runAll();
+    try std.testing.expectEqual(@as(f64, 2), p.num(twice).?);
+    const sp = p.spillOf(twice).?;
+    try std.testing.expectEqual(@as(u32, 3), sp.rows);
+    try std.testing.expectEqual(@as(u32, 1), sp.cols);
+    try std.testing.expectEqual(@as(f64, 6), sp.at(2, 0).?.num);
+    try std.testing.expectEqual(@as(f64, 3), p.spillOf(copy).?.at(2, 0).?.num);
+    try std.testing.expect(p.spillOf(one) == null);
+    // A3 changes: the array runs again.
+    const a3 = try g.set(2, 0, 10);
+    try p.setRef(&b, a3, .{ .num = 10 });
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 20), p.spillOf(twice).?.at(2, 0).?.num);
+    // Printed as written.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    try text.print(&b, .{ .id = b.assignmentOf(twice.id).? }, &out, ga);
+    try std.testing.expectEqualStrings("A1:A3*2", out.items);
 }
 
 test "zliveval: formula text printed back" {
