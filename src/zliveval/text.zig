@@ -88,7 +88,7 @@ pub fn nameChar(s: []const u8, i: usize) bool {
 pub const functions = [_][]const u8{
     "sqrt", "abs",  "sin",     "cos",   "tan",     "asin", "acos", "atan", "exp", "ln",  "floor", "ceil", "round", "not",
     "atan2", "pow", "mod",     "min",   "max",     "if",   "and",  "or",   "sum", "product", "average", "count",
-    "index", "offset", "indirect",
+    "index", "offset", "indirect", "sumproduct",
 };
 
 pub fn isFunction(name: []const u8) bool {
@@ -314,6 +314,12 @@ const Parser = struct {
             .{ "sum", .sum }, .{ "product", .product }, .{ "average", .average }, .{ "count", .count }, .{ "min", .min }, .{ "max", .max },
         };
         if (a.len >= 1) for (reductions) |r| if (is(name, r[0])) return b.reduce(r[1], a);
+        if (a.len >= 1 and is(name, "sumproduct")) {
+            // The sum of the arrays' products, element by element.
+            var x = a[0];
+            for (a[1..]) |y| x = b.mul(x, y);
+            return b.reduce(.sum, &.{x});
+        }
         return error.UnknownName;
     }
 };
@@ -329,7 +335,15 @@ pub fn print(b: *const Builder, e: Expr, out: *std.ArrayList(u8), gpa: std.mem.A
 
 /// Precedence: comparisons 1, + - 2, * / 3, ^ 4, unary minus 5, atoms 6.
 fn printAt(b: *const Builder, n: live.NodeId, outer: u8, out: *std.ArrayList(u8), gpa: std.mem.Allocator) std.mem.Allocator.Error!void {
-    const node = b.nodes.items[@intFromEnum(n)];
+    const node: live.Node = switch (b.nodes.items[@intFromEnum(n)]) {
+        // An element-wise operation prints as the operation it applies.
+        .elem => |e| switch (e.k) {
+            .unary => .{ .unary = .{ .op = @enumFromInt(e.op), .x = e.x } },
+            .binary => .{ .binary = .{ .op = @enumFromInt(e.op), .x = e.x, .y = e.y } },
+            .select => .{ .select = .{ .c = e.x, .a = e.y, .b = e.z } },
+        },
+        else => |nd| nd,
+    };
     switch (node) {
         .num, .len, .ang => |x| try out.print(gpa, "{d}", .{x}),
         .bool => |x| try out.appendSlice(gpa, if (x) "TRUE" else "FALSE"),
@@ -389,6 +403,7 @@ fn printAt(b: *const Builder, n: live.NodeId, outer: u8, out: *std.ArrayList(u8)
             .average => "AVERAGE",
             .count => "COUNT",
         }, b.lists.items[r.start..][0..r.len], out, gpa),
+        .elem => unreachable,
         .lookup => |l| switch (l.kind) {
             .index => {
                 // INDEX's first argument: the range node, read from the

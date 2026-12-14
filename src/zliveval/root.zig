@@ -203,6 +203,9 @@ pub const ErrorValue = enum(u8) {
     /// A reference to a cell that is gone (deleted), or a lookup that
     /// lands off the grid or outside its range: `#REF!`.
     ref,
+    /// An array element past the end of a shorter array it was paired
+    /// with (broadcasting, as a spreadsheet does): `#N/A`.
+    na,
 
     pub fn label(e: ErrorValue) []const u8 {
         return switch (e) {
@@ -210,6 +213,7 @@ pub const ErrorValue = enum(u8) {
             .value => "#VALUE!",
             .num => "#NUM!",
             .ref => "#REF!",
+            .na => "#N/A",
         };
     }
 };
@@ -254,7 +258,19 @@ pub const Node = union(enum) {
     /// (a range), `OFFSET(base, a, c)` (a cell), `INDIRECT(a)` (text). `n`:
     /// the arguments written (INDEX's column may be left out: `c` is `a`).
     lookup: struct { kind: Lookup, base: ?Ref, a: NodeId, c: NodeId, n: u8 },
+    /// An operation element by element (an array formula's `B2:B4*C2:C4`):
+    /// made instead of `unary`, `binary` or `select` when an operand is a
+    /// range or another such node. Its operands' arrays pair up by
+    /// position; a single row, column or value is repeated (broadcast);
+    /// cells past a shorter array's end are `#N/A`. A reduction's item;
+    /// read as a value by itself it is `#VALUE!` (no spilling yet).
+    elem: Elem,
 };
+
+pub const ElemKind = enum(u8) { unary, binary, select };
+/// `op`: a `Unary` or `Binary` (unused for a select); operands `x`
+/// (a select's condition), `y`, `z` as the kind has them.
+pub const Elem = struct { k: ElemKind, op: u8, x: NodeId, y: NodeId, z: NodeId };
 
 pub const Error = Allocator.Error || error{
     /// A parameter that is read has no assignment and was given no value.
@@ -584,7 +600,7 @@ pub const Builder = struct {
                 break :blk acc.result(r.op);
             },
             // Known only from the values (a sheet's: lenient only).
-            .range, .lookup => if (b.policy == .lenient) .any else .invalid,
+            .range, .lookup, .elem => if (b.policy == .lenient) .any else .invalid,
         };
     }
 
@@ -630,12 +646,27 @@ pub const Builder = struct {
     }
 
     fn un(b: *Builder, op: Unary, x: anytype) Expr {
-        return b.node(.{ .unary = .{ .op = op, .x = b.expr(x).id } });
+        const ex = b.expr(x);
+        if (b.arrayish(ex.id)) return b.node(.{ .elem = .{ .k = .unary, .op = @backingInt(op), .x = ex.id, .y = ex.id, .z = ex.id } });
+        return b.node(.{ .unary = .{ .op = op, .x = ex.id } });
     }
     fn bin(b: *Builder, op: Binary, x: anytype, y: anytype) Expr {
         const ex = b.expr(x);
         const ey = b.expr(y);
+        if (b.arrayish(ex.id) or b.arrayish(ey.id))
+            return b.node(.{ .elem = .{ .k = .binary, .op = @backingInt(op), .x = ex.id, .y = ey.id, .z = ey.id } });
         return b.node(.{ .binary = .{ .op = op, .x = ex.id, .y = ey.id } });
+    }
+
+    /// Whether node `x` stands for an array (a range, or an operation
+    /// element by element), so an operation on it works element by element.
+    pub fn arrayish(b: *const Builder, x: NodeId) bool {
+        const i = @backingInt(x);
+        if (i >= b.nodes.items.len) return false;
+        return switch (b.nodes.items[i]) {
+            .range, .elem => true,
+            else => false,
+        };
     }
 
     pub fn add(b: *Builder, x: anytype, y: anytype) Expr {
@@ -745,6 +776,8 @@ pub const Builder = struct {
         const xc = b.expr(c);
         const xa = b.expr(a);
         const xb = b.expr(e);
+        if (b.arrayish(xc.id) or b.arrayish(xa.id) or b.arrayish(xb.id))
+            return b.node(.{ .elem = .{ .k = .select, .op = 0, .x = xc.id, .y = xa.id, .z = xb.id } });
         return b.node(.{ .select = .{ .c = xc.id, .a = xa.id, .b = xb.id } });
     }
 
@@ -796,6 +829,14 @@ pub const Builder = struct {
             .lookup => |l| blk: {
                 buf.* = .{ l.a, l.c, l.c };
                 break :blk buf[0..2];
+            },
+            .elem => |e| blk: {
+                buf.* = .{ e.x, e.y, e.z };
+                break :blk buf[0..switch (e.k) {
+                    .unary => 1,
+                    .binary => 2,
+                    .select => 3,
+                }];
             },
             else => buf[0..0],
         };
@@ -950,6 +991,11 @@ pub const Builder = struct {
                 try w.int(u32, map[@backingInt(l.c)]);
                 try w.int(u8, l.n);
             },
+            .elem => |e| {
+                try w.int(u8, @backingInt(e.k));
+                try w.int(u8, e.op);
+                for ([_]NodeId{ e.x, e.y, e.z }) |x| try w.int(u32, map[@backingInt(x)]);
+            },
         }
     }
 
@@ -1044,6 +1090,16 @@ pub const Builder = struct {
                 const has = try r.int(u8) != 0;
                 const base = try r.int(u64);
                 break :blk .{ .lookup = .{ .kind = kind, .base = if (has) @fromBackingInt(@intCast(base)) else null, .a = try r.below(NodeId, i), .c = try r.below(NodeId, i), .n = try r.int(u8) } };
+            },
+            .elem => blk: {
+                const k = std.enums.fromInt(ElemKind, try r.int(u8)) orelse return error.BadProgram;
+                const op = try r.int(u8);
+                switch (k) {
+                    .unary => if (op >= n_unary) return error.BadProgram,
+                    .binary => if (op >= n_binary) return error.BadProgram,
+                    .select => {},
+                }
+                break :blk .{ .elem = .{ .k = k, .op = op, .x = try r.below(NodeId, i), .y = try r.below(NodeId, i), .z = try r.below(NodeId, i) } };
             },
         };
     }
@@ -1164,11 +1220,50 @@ pub const Builder = struct {
                     if (has != 0) Patch.at(bytes, i, ctx, &changed);
                     _ = try r.take(9);
                 },
+                .elem => _ = try r.take(14),
             }
             _ = try r.take(1); // flags
         }
         if (r.i != bytes.len) return error.BadProgram;
         return changed;
+    }
+
+    /// Whether an expression saved by `saveExpr` works element by element
+    /// somewhere (an array formula: `SUM(B2:B4*C2:C4)`); false for bytes
+    /// that are not one.
+    pub fn savedHasElem(bytes: []const u8) bool {
+        var r: Reader = .{ .s = bytes };
+        const magic = r.take(expr_magic.len) catch return false;
+        if (!std.mem.eql(u8, magic, &expr_magic)) return false;
+        const np = r.int(u32) catch return false;
+        for (0..np) |_| switch (r.int(u8) catch return false) {
+            0 => _ = r.str() catch return false,
+            1 => _ = r.take(8) catch return false,
+            else => return false,
+        };
+        const nn = r.int(u32) catch return false;
+        for (0..nn) |_| {
+            const tag = std.enums.fromInt(std.meta.Tag(Node), r.int(u8) catch return false) orelse return false;
+            switch (tag) {
+                .elem => return true,
+                .num, .len, .ang => _ = r.take(8) catch return false,
+                .bool => _ = r.take(1) catch return false,
+                .text => _ = r.str() catch return false,
+                .param => _ = r.take(4) catch return false,
+                .unary => _ = r.take(5) catch return false,
+                .binary => _ = r.take(9) catch return false,
+                .select => _ = r.take(12) catch return false,
+                .reduce => {
+                    _ = r.take(1) catch return false;
+                    const items = r.int(u32) catch return false;
+                    _ = r.take(@as(usize, items) * 4) catch return false;
+                },
+                .range => _ = r.take(8) catch return false,
+                .lookup => _ = r.take(1 + 1 + 8 + 9) catch return false,
+            }
+            _ = r.take(1) catch return false;
+        }
+        return false;
     }
 
     /// An expression saved by `saveExpr`, added to this builder (its
@@ -1215,6 +1310,11 @@ pub const Builder = struct {
                 .lookup => |*l| {
                     l.a = ids[@backingInt(l.a)];
                     l.c = ids[@backingInt(l.c)];
+                },
+                .elem => |*e| {
+                    e.x = ids[@backingInt(e.x)];
+                    e.y = ids[@backingInt(e.y)];
+                    e.z = ids[@backingInt(e.z)];
                 },
                 else => {},
             }
@@ -1440,6 +1540,32 @@ const LookupState = struct { kind: Lookup, base: ?Ref, n: u8, last: ?Ref = null,
 /// and for text its index in the program's texts, for an error its kind.
 pub const Slot = struct { n: f64 = 0, tag: Tag = .num, aux: u32 = 0 };
 
+const Ranged = struct { start: u32, len: u32, plain: u32, estart: u32 = 0, elen: u32 = 0, nleaf: u32 = 0 };
+const Leaf = union(enum) { slot: u32, range: Ref, elem: u32 };
+const PElem = struct { k: ElemKind, op: u8, x: Leaf, y: Leaf, z: Leaf };
+
+/// An array of values, row by row (element-wise evaluation).
+const Arr = struct {
+    rows: u32,
+    cols: u32,
+    v: []Slot,
+
+    fn one(a: Allocator, s: Slot) Allocator.Error!Arr {
+        const v = try a.alloc(Slot, 1);
+        v[0] = s;
+        return .{ .rows = 1, .cols = 1, .v = v };
+    }
+
+    /// Element (r, c), a single row or column repeated; past the end:
+    /// `#N/A`.
+    fn at(x: Arr, r: usize, c: usize) Slot {
+        const rr = if (x.rows == 1) 0 else r;
+        const cc = if (x.cols == 1) 0 else c;
+        if (rr >= x.rows or cc >= x.cols) return errSlot(.na);
+        return x.v[rr * x.cols + cc];
+    }
+};
+
 /// One instruction: `slots[dst] = op(slots[x], slots[y])`; a select reads
 /// `x` (the condition), `y`, `z`; a reduction the slots `args[x..][0..y]`.
 /// A typed op expects operands tagged `tx`, `ty` and writes `t`.
@@ -1589,8 +1715,14 @@ pub const Program = struct {
     ref_slot: std.AutoHashMapUnmanaged(Ref, u32) = .empty,
     /// Ranges read by reductions: per reduction with ranges (`Inst.z` - 1),
     /// its ranges' place in `range_list`.
-    ranged: std.ArrayList(struct { start: u32, len: u32 }) = .empty,
+    /// `range_list[start..][0..len]`: the reduction's own ranges (the
+    /// first `plain`), then the ranges inside its element-wise items;
+    /// `elem_roots[estart..][0..elen]` those items (into `elems`); `nleaf`
+    /// slots the items read, in `args` after the reduction's own.
+    ranged: std.ArrayList(Ranged) = .empty,
     range_list: std.ArrayList(Ref) = .empty,
+    elems: std.ArrayList(PElem) = .empty,
+    elem_roots: std.ArrayList(u32) = .empty,
     /// Per range, the instructions reading it (one edge per range, not one
     /// per cell): reached through the provider's `covering`.
     range_readers: std.AutoHashMapUnmanaged(Ref, std.ArrayList(u32)) = .empty,
@@ -1623,7 +1755,7 @@ pub const Program = struct {
         const a = p.gpa;
         for (p.readers.items) |*r| r.deinit(a);
         for (p.texts.items) |t| a.free(t);
-        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk, &p.ranged, &p.range_list, &p.lookups, &p.positional, &p.retargeted, &p.nbrs, &p.scratch }) |l| l.deinit(a);
+        inline for (.{ &p.code, &p.live, &p.slots, &p.readers, &p.args, &p.texts, &p.node_slot, &p.node_inst, &p.node_dead, &p.pinned, &p.param_slot, &p.known, &p.copy, &p.copy_src, &p.roots, &p.mark, &p.order, &p.walk, &p.ranged, &p.range_list, &p.elems, &p.elem_roots, &p.lookups, &p.positional, &p.retargeted, &p.nbrs, &p.scratch }) |l| l.deinit(a);
         inline for (.{ &p.range_readers, &p.dyn_readers }) |m| {
             var it = m.valueIterator();
             while (it.next()) |l| l.deinit(a);
@@ -1667,7 +1799,10 @@ pub const Program = struct {
             buf.* = .{ in.x, in.y, in.y };
             return buf[0..2];
         }
-        if (k >= op_reduce) return p.args.items[in.x..][0..in.y];
+        if (k >= op_reduce) {
+            const extra = if (in.z != 0) p.ranged.items[in.z - 1].nleaf else 0;
+            return p.args.items[in.x..][0 .. in.y + extra];
+        }
         buf.* = .{ in.x, in.y, in.z };
         if (k == op_select) return buf[0..3];
         if (k == op_copy) return buf[0..1];
@@ -1905,17 +2040,27 @@ pub const Program = struct {
             .reduce => |r| blk: {
                 const start: u32 = @intCast(p.args.items.len);
                 const rstart: u32 = @intCast(p.range_list.items.len);
-                for (b.lists.items[r.start..][0..r.len]) |x| switch (b.nodes.items[@backingInt(x)]) {
+                const items = b.lists.items[r.start..][0..r.len];
+                for (items) |x| switch (b.nodes.items[@backingInt(x)]) {
                     .range => |rr| try p.range_list.append(p.gpa, rr),
+                    .elem => {},
                     else => try p.args.append(p.gpa, p.slotOf(x)),
                 };
+                const own: u32 = @intCast(p.args.items.len - start);
+                const plain_n: u32 = @intCast(p.range_list.items.len - rstart);
+                const estart: u32 = @intCast(p.elem_roots.items.len);
+                for (items) |x| if (b.nodes.items[@backingInt(x)] == .elem) {
+                    const root = try p.lowerElem(b, x);
+                    try p.elem_roots.append(p.gpa, root);
+                };
+                const elen: u32 = @intCast(p.elem_roots.items.len - estart);
                 const nr: u32 = @intCast(p.range_list.items.len - rstart);
                 var z: u32 = 0;
-                if (nr > 0) {
-                    try p.ranged.append(p.gpa, .{ .start = rstart, .len = nr });
+                if (nr > 0 or elen > 0) {
+                    try p.ranged.append(p.gpa, .{ .start = rstart, .len = nr, .plain = plain_n, .estart = estart, .elen = elen, .nleaf = @intCast(p.args.items.len - start - own) });
                     z = @intCast(p.ranged.items.len);
                 }
-                const k = try p.addInst(.{ .op = @fromBackingInt(@intCast(op_reduce + @as(usize, @backingInt(r.op)))), .dst = dst, .x = start, .y = @intCast(p.args.items.len - start), .z = z });
+                const k = try p.addInst(.{ .op = @fromBackingInt(@intCast(op_reduce + @as(usize, @backingInt(r.op)))), .dst = dst, .x = start, .y = own, .z = z });
                 if (nr > 0) {
                     for (p.range_list.items[rstart..][0..nr]) |rr| try p.addReader(&p.range_readers, rr, k, true);
                     try p.positional.append(p.gpa, k);
@@ -1928,8 +2073,8 @@ pub const Program = struct {
                 try p.positional.append(p.gpa, k);
                 break :blk k;
             },
-            .range => blk: {
-                // A range read as a value by itself.
+            .range, .elem => blk: {
+                // A range or an array read as a value by itself.
                 p.slots.items[dst] = errSlot(.value);
                 break :blk null;
             },
@@ -1937,6 +2082,33 @@ pub const Program = struct {
         };
         p.node_inst.items[n] = k;
         p.node_dead.items[n] = false;
+    }
+
+    /// An element-wise node's tree, into `elems` (its index): ranges in it
+    /// added to `range_list`, the other operands' slots to `args`.
+    fn lowerElem(p: *Program, b: *const Builder, x: NodeId) Error!u32 {
+        const e = b.nodes.items[@backingInt(x)].elem;
+        var leaves: [3]Leaf = undefined;
+        const ops = [3]NodeId{ e.x, e.y, e.z };
+        const n: usize = switch (e.k) {
+            .unary => 1,
+            .binary => 2,
+            .select => 3,
+        };
+        for (ops[0..n], 0..) |o, i| leaves[i] = switch (b.nodes.items[@backingInt(o)]) {
+            .range => |rr| rng: {
+                try p.range_list.append(p.gpa, rr);
+                break :rng .{ .range = rr };
+            },
+            .elem => .{ .elem = try p.lowerElem(b, o) },
+            else => sl: {
+                try p.args.append(p.gpa, p.slotOf(o));
+                break :sl .{ .slot = p.slotOf(o) };
+            },
+        };
+        for (n..3) |i| leaves[i] = leaves[0];
+        try p.elems.append(p.gpa, .{ .k = e.k, .op = e.op, .x = leaves[0], .y = leaves[1], .z = leaves[2] });
+        return @intCast(p.elems.items.len - 1);
     }
 
     fn slotOf(p: *const Program, x: NodeId) u32 {
@@ -2295,14 +2467,88 @@ pub const Program = struct {
         const pv = p.provider orelse return errSlot(.ref);
         var cells: std.ArrayList(Ref) = .empty;
         defer cells.deinit(p.gpa);
-        for (p.range_list.items[e.start..][0..e.len]) |rr| {
+        for (p.range_list.items[e.start..][0..e.plain]) |rr| {
             if (pv.extent(rr) == null) return errSlot(.ref);
             cells.clearRetainingCapacity();
             try pv.items(rr, &cells, p.gpa);
             for (cells.items) |c| try vals.append(p.gpa, try p.refSlot(c, null));
         }
+        if (e.elen > 0) {
+            // Element-wise items: their cells' text kept only while this
+            // reduction runs.
+            const texts_before = p.texts.items.len;
+            defer {
+                for (p.texts.items[texts_before..]) |t| p.gpa.free(t);
+                p.texts.shrinkRetainingCapacity(texts_before);
+            }
+            var arena: std.heap.ArenaAllocator = .init(p.gpa);
+            defer arena.deinit();
+            for (p.elem_roots.items[e.estart..][0..e.elen]) |root| {
+                const a = try p.elemEval(arena.allocator(), root);
+                try vals.appendSlice(p.gpa, a.v);
+            }
+        }
         for (0..vals.items.len) |i| try idx.append(p.gpa, @intCast(i));
         return reduceOp(r, vals.items, idx.items);
+    }
+
+    /// An element-wise node's array now (row by row).
+    fn elemEval(p: *Program, a: Allocator, i: u32) Error!Arr {
+        const e = p.elems.items[i];
+        const n: usize = switch (e.k) {
+            .unary => 1,
+            .binary => 2,
+            .select => 3,
+        };
+        var ins: [3]Arr = undefined;
+        const leaves = [3]Leaf{ e.x, e.y, e.z };
+        var rows: u32 = 1;
+        var cols: u32 = 1;
+        for (leaves[0..n], 0..) |l, j| {
+            ins[j] = try p.leafArr(a, l);
+            rows = @max(rows, ins[j].rows);
+            cols = @max(cols, ins[j].cols);
+        }
+        const out = try a.alloc(Slot, @as(usize, rows) * cols);
+        const texts = p.texts.items;
+        for (0..rows) |r| for (0..cols) |c| {
+            const x = ins[0].at(r, c);
+            const y = if (n > 1) ins[1].at(r, c) else x;
+            out[r * cols + c] = switch (e.k) {
+                .unary => switch (@as(Unary, @fromBackingInt(@intCast(e.op)))) {
+                    inline else => |o| generic(.{ .unary = o }, x, x, texts),
+                },
+                .binary => switch (@as(Binary, @fromBackingInt(@intCast(e.op)))) {
+                    inline else => |o| generic(.{ .binary = o }, x, y, texts),
+                },
+                .select => select(x, y, ins[2].at(r, c)),
+            };
+        };
+        return .{ .rows = rows, .cols = cols, .v = out };
+    }
+
+    /// A leaf of an element-wise tree as an array: a value (1 by 1), a
+    /// range's cells now, or another element-wise node's array.
+    fn leafArr(p: *Program, a: Allocator, l: Leaf) Error!Arr {
+        switch (l) {
+            .slot => |s| {
+                const v = try a.alloc(Slot, 1);
+                v[0] = p.slots.items[s];
+                return .{ .rows = 1, .cols = 1, .v = v };
+            },
+            .elem => |i| return p.elemEval(a, i),
+            .range => |rr| {
+                const pv = p.provider orelse return Arr.one(a, errSlot(.ref));
+                const ext = pv.extent(rr) orelse return Arr.one(a, errSlot(.ref));
+                var cells: std.ArrayList(Ref) = .empty;
+                defer cells.deinit(p.gpa);
+                try pv.items(rr, &cells, p.gpa);
+                if (cells.items.len != @as(usize, ext.rows) * ext.cols) return Arr.one(a, errSlot(.ref));
+                const v = try a.alloc(Slot, cells.items.len);
+                for (cells.items, v) |c, *slot| slot.* = if (p.ref_slot.get(c)) |sl| p.slots.items[sl] else try p.slotFrom(pv.read(c), null);
+                return .{ .rows = ext.rows, .cols = ext.cols, .v = v };
+            },
+        }
     }
 
     /// A lookup: finds its cell by position or text now, reads it, and
@@ -3072,6 +3318,94 @@ test "zliveval: references through a provider" {
     // A range holding its own formula's cell: a cycle, refused.
     const c6 = b.ref(g.cell(5, 2));
     try std.testing.expectError(error.Cycle, c6.reassign(try text.parse(&b, "=SUM(C1:C6)", names, null)));
+}
+
+test "zliveval: array formulas element by element" {
+    const ga = std.testing.allocator;
+    var g = try test_grid.Grid.init(ga, 10, 6);
+    defer g.deinit();
+    // A1:A3 = 1, 2, 3; B1:B3 = 10, 20, 30; B4 = 5.
+    for (0..3) |i| {
+        _ = try g.set(i, 0, @floatFromInt(i + 1));
+        _ = try g.set(i, 1, @floatFromInt(10 * (i + 1)));
+    }
+    _ = try g.set(3, 1, 5);
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    b.provider = g.provider();
+    const Ctx = struct {
+        fn find(_: *anyopaque, _: *Builder, _: []const u8) text.Error!?Expr {
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: text.Names = .{ .ctx = &dummy, .find = Ctx.find };
+    const formulas = [_][]const u8{
+        "=SUM(A1:A3*B1:B3)",
+        "=SUMPRODUCT(A1:A3, B1:B3)",
+        "=SUM(A1:A3*2+1)",
+        "=SUM(IF(A1:A3>1, B1:B3, 0))",
+        "=MAX(B1:B3-A1:A3)",
+        "=SUM(A1:A3*B1:B2)",
+        "=AVERAGE(A1:A3*$B$4)",
+        "=A1:A3*2",
+    };
+    var cells: [formulas.len]Param = undefined;
+    for (formulas, 0..) |f, i| {
+        cells[i] = b.ref(g.cell(i, 4));
+        try cells[i].reassign(try text.parse(&b, f, names, null));
+    }
+    var p: Program = .init(ga);
+    defer p.deinit();
+    try p.lower(&b);
+    try p.runAll();
+    const want = [_]f64{ 140, 140, 15, 50, 27 };
+    for (cells[0..want.len], want) |c, w| try std.testing.expectEqual(w, p.num(c).?);
+    // B1:B2 is shorter: its third element is #N/A, and the sum passes it on.
+    try std.testing.expectEqual(Value{ .err = .na }, p.of(cells[5]).?);
+    try std.testing.expectEqual(@as(f64, 10), p.num(cells[6]).?);
+    // An array by itself (no spilling yet).
+    try std.testing.expectEqual(Value{ .err = .value }, p.of(cells[7]).?);
+
+    // A2 changes: the array formulas reading it run again.
+    const a2 = try g.set(1, 0, 4);
+    try p.setRef(&b, a2, .{ .num = 4 });
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 180), p.num(cells[0]).?);
+    // B4 (a single cell the array reads) changes.
+    const b4 = try g.set(3, 1, 1);
+    try p.setRef(&b, b4, .{ .num = 1 });
+    try p.run();
+    try std.testing.expectEqual(@as(f64, (1.0 + 4.0 + 3.0) / 3.0), p.num(cells[6]).?);
+
+    // Printed back as written; saved and loaded.
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    try text.print(&b, .{ .id = b.assignmentOf(cells[3].id).? }, &out, ga);
+    try std.testing.expectEqualStrings("SUM(IF(A1:A3>1, B1:B3, 0))", out.items);
+    out.clearRetainingCapacity();
+    try b.saveExpr(ga, .{ .id = b.assignmentOf(cells[0].id).? }, &out);
+    var b2: Builder = .init(ga);
+    defer b2.deinit();
+    b2.provider = g.provider();
+    const e = try b2.loadExpr(out.items);
+    const c = b2.ref(g.cell(5, 5));
+    try c.reassign(e);
+    var p2: Program = .init(ga);
+    defer p2.deinit();
+    try p2.lower(&b2);
+    try p2.runAll();
+    try std.testing.expectEqual(@as(f64, 1 * 10 + 4 * 20 + 3 * 30), p2.num(c).?);
+    try std.testing.expect(Builder.savedHasElem(out.items));
+    out.clearRetainingCapacity();
+    try b.saveExpr(ga, .{ .id = b.assignmentOf(cells[1].id).? }, &out);
+    try std.testing.expect(Builder.savedHasElem(out.items));
+    out.clearRetainingCapacity();
+    var b3: Builder = .init(ga);
+    defer b3.deinit();
+    b3.provider = g.provider();
+    try b3.saveExpr(ga, try text.parse(&b3, "=SUM(A1:A3)*2", names, null), &out);
+    try std.testing.expect(!Builder.savedHasElem(out.items));
 }
 
 test "zliveval: formula text printed back" {
