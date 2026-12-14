@@ -2645,12 +2645,17 @@ pub const Program = struct {
             .range => |rr| {
                 const pv = p.provider orelse return Arr.one(a, errSlot(.ref));
                 const ext = pv.extent(rr) orelse return Arr.one(a, errSlot(.ref));
-                var cells: std.ArrayList(Ref) = .empty;
-                defer cells.deinit(p.gpa);
-                try pv.items(rr, &cells, p.gpa);
-                if (cells.items.len != @as(usize, ext.rows) * ext.cols) return Arr.one(a, errSlot(.ref));
-                const v = try a.alloc(Slot, cells.items.len);
-                for (cells.items, v) |c, *slot| slot.* = if (p.ref_slot.get(c)) |sl| p.slots.items[sl] else try p.slotFrom(pv.read(c), null);
+                // Every position, blank cells too (read as the provider
+                // reads them: 0 in a sheet).
+                const v = try a.alloc(Slot, @as(usize, ext.rows) * ext.cols);
+                for (0..ext.rows) |r| for (0..ext.cols) |cc| {
+                    const slot = &v[r * ext.cols + cc];
+                    const c = pv.step(ext.origin, @intCast(r), @intCast(cc)) orelse {
+                        slot.* = errSlot(.ref);
+                        continue;
+                    };
+                    slot.* = if (p.ref_slot.get(c)) |sl| p.slots.items[sl] else try p.slotFrom(pv.read(c), null);
+                };
                 return .{ .rows = ext.rows, .cols = ext.cols, .v = v };
             },
         }
@@ -3547,6 +3552,12 @@ test "zliveval: an array by itself spills" {
     try std.testing.expectEqual(@as(f64, 6), sp.at(2, 0).?.num);
     try std.testing.expectEqual(@as(f64, 3), p.spillOf(copy).?.at(2, 0).?.num);
     try std.testing.expect(p.spillOf(one) == null);
+    // A blank cell in the range reads 0.
+    const blank = b.ref(g.cell(0, 2));
+    try blank.reassign(b.spilled(try text.parse(&b, "=A1:A4+1", names, null)));
+    try p.lower(&b);
+    try p.run();
+    try std.testing.expectEqual(@as(f64, 1), p.spillOf(blank).?.at(3, 0).?.num);
     // A3 changes: the array runs again.
     const a3 = try g.set(2, 0, 10);
     try p.setRef(&b, a3, .{ .num = 10 });
