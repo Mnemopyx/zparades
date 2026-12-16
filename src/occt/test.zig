@@ -735,6 +735,36 @@ fn blocks() !void {
     std.debug.print("block on OCCT ({s}): plate less hole, extruded, pocketed: volume {d:.9} (exact {d:.9}), {d} ops\n", .{ b.kernel(), v, want, b.program().len });
     if (@abs(v - want) > 1e-6) return error.VolumeMismatch;
 
+    // Results kept by input hash (`ResultCache`): the same program run
+    // again takes its three solids from the cache; a changed depth runs
+    // the extrusion it changes and what follows from it.
+    {
+        var rc: engine.ResultCache = .{ .gpa = gpa };
+        defer rc.deinit();
+        var volumes: [3]f64 = undefined;
+        for (0..3) |run| {
+            var cb: topo.Block = .init(gpa, .{ .solids = eng.solids(), .cache = rc.cache() });
+            defer cb.deinit();
+            const top: f64 = if (run == 2) 1.5 else 3;
+            // The second run's operations stand one further on: kept
+            // results are found by hash, not place.
+            if (run == 1) _ = cb.wire(try topo.roundRect(a, 0, 0, 1, 1, 0, 50));
+            const p2 = cb.face(cb.wire(try topo.roundRect(a, 10, 5, 20, 10, 0, 100)), &.{});
+            const h2 = cb.face(cb.wire(.{ .segments = &.{.{ .arc = g.Arc.circle(.{ .x = 5, .y = 5 }, 2, 0, 2 * std.math.pi) }} }), &.{});
+            const body2 = cb.extrude(cb.cut(p2, h2), .of(0), .of(2));
+            const tool2 = cb.extrude(cb.face(cb.wire(try topo.roundRect(a, 14, 5, 4, 4, 0, 200)), &.{}), .of(1), .of(top));
+            const done2 = cb.cutSolid(body2, tool2);
+            try cb.end();
+            volumes[run] = try eng.solids().volumeOf(cb.get(done2));
+            // Its faces' names, taken from the cache, are this block's.
+            for (try cb.faceNames(a, done2)) |fnm| if (fnm) |nm| if (cb.index.get(nm.op) == null) return error.NameNotPlaced;
+        }
+        std.debug.print("block results cached: {d} hits, {d} misses, {d} kept; volumes {d:.6} {d:.6} {d:.6}\n", .{ rc.hits, rc.misses, rc.count(), volumes[0], volumes[1], volumes[2] });
+        if (rc.hits != 4 or rc.misses != 5) return error.CacheMismatch;
+        if (@abs(volumes[0] - want) > 1e-6 or @abs(volumes[1] - want) > 1e-6) return error.VolumeMismatch;
+        if (@abs(volumes[2] - ((200 - 4 * std.math.pi) * 2 - 8)) > 1e-6) return error.VolumeMismatch;
+    }
+
     // Faces by the operation and role that made them, through a cut and a
     // rounding: a plate 20 x 10 x 2 (sides keyed 100..103), a boss 6 x 4
     // cut 1 deep into its top (sides 200..203), then every edge of the

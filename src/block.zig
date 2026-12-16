@@ -213,6 +213,49 @@ pub fn sha256Of(bytes: []const u8) [32]u8 {
     return out;
 }
 
+/// Solids kept between blocks by their operations' input hashes (the
+/// owner, 2026-12-10: "running it gives each operation an input hash … the
+/// key for caching results on replay"): a solid operation whose input hash
+/// is kept is not run again, wherever it stands in the program. The faces
+/// a solid carries are named after the operations that made them
+/// (`FaceName`), so a cache keeps each name by its operation's input hash
+/// (`Ops.hashOf`) and gives it back under the operation of that hash in
+/// the block asking (`Ops.idOf`); a name it cannot place there is a miss.
+/// The cache belongs to the engine that makes its solids (OCCT's:
+/// `zparades_occt.ResultCache`).
+pub const Cache = struct {
+    ctx: ?*anyopaque = null,
+    /// The solid kept under `hash`, as a new solid the block holds (and
+    /// releases), its faces' names placed by `ops`; null: none.
+    get: *const fn (ctx: ?*anyopaque, hash: u64, ops: Ops) ?Solid,
+    /// `s` (still the block's) kept under `hash`, as the cache's own copy,
+    /// its faces' names held by their operations' hashes (`ops`).
+    put: *const fn (ctx: ?*anyopaque, hash: u64, s: Solid, ops: Ops) void,
+};
+
+/// A block's operations by input hash, for a cache placing face names.
+pub const Ops = struct {
+    block: *const Block,
+    /// The operation running, not yet among the block's results.
+    current: OpId,
+    current_hash: u64,
+
+    /// The input hash of operation `id` (run, or running).
+    pub fn hashOf(o: Ops, id: OpId) ?u64 {
+        if (id == o.current) return o.current_hash;
+        const i = o.block.index.get(id) orelse return null;
+        if (i >= o.block.done.items.len) return null;
+        return o.block.done.items[i].hash;
+    }
+
+    /// The operation of input hash `h` (run, or running; the latest of
+    /// several alike).
+    pub fn idOf(o: Ops, h: u64) ?OpId {
+        if (h == o.current_hash) return o.current;
+        return o.block.by_hash.get(h);
+    }
+};
+
 /// What a block runs with.
 pub const Context = struct {
     /// Values for the expressions operations refer to.
@@ -223,6 +266,8 @@ pub const Context = struct {
     solids: ?Solids = null,
     /// Files: none, so external geometry fails (`error.NoFiles`).
     files: ?Files = null,
+    /// Results kept from earlier runs: none, so every operation runs.
+    cache: ?Cache = null,
 };
 
 /// One recorded operation: plain data.
@@ -339,6 +384,8 @@ pub const Block = struct {
     next_id: u32 = 0,
     /// Results of the operations run so far (`ops[0..done.items.len]`).
     done: std.ArrayList(Done) = .empty,
+    /// The operations run so far by input hash (`Ops.idOf`), with a cache.
+    by_hash: std.AutoHashMapUnmanaged(u64, OpId) = .empty,
     failed: ?Failure = null,
     /// Optional operations that failed, in order (`optional()`).
     skipped: std.ArrayList(Failure) = .empty,
@@ -360,6 +407,7 @@ pub const Block = struct {
             else => {},
         };
         b.done.deinit(b.gpa);
+        b.by_hash.deinit(b.gpa);
         b.skipped.deinit(b.gpa);
         b.ops.deinit(b.gpa);
         b.index.deinit(b.gpa);
@@ -578,6 +626,7 @@ pub const Block = struct {
                 continue;
             };
             try b.done.append(b.gpa, d);
+            if (b.ctx.cache != null) try b.by_hash.put(b.gpa, d.hash, op.id);
         }
     }
 
@@ -611,26 +660,29 @@ pub const Block = struct {
     fn run(b: *Block, op: Op) anyerror!Done {
         const a = b.arena.allocator();
         const r = b.ctx.resolver;
-        var h: std.hash.Wyhash = .init(0);
+        var ih: std.hash.Wyhash = .init(0);
+        const h = &ih;
+        // A solid taken from the cache (`Cache`), not made here.
+        var hit = false;
         h.update(@tagName(op.kind()));
         h.update(std.mem.asBytes(&op.version()));
         const value: Value_ = switch (op.args) {
             .path => |p| blk: {
                 const w = try p.wire(a, r);
-                hashWire(&h, w, p.key);
+                hashWire(h, w, p.key);
                 break :blk .{ .wire = w };
             },
             .wire => |w| blk: {
-                hashWire(&h, w, 0);
+                hashWire(h, w, 0);
                 break :blk .{ .wire = w };
             },
             .face => |f| blk: {
                 const outer = try b.input(f.outer);
-                hashIn(&h, outer);
+                hashIn(h, outer);
                 const hs = try a.alloc(Wire, f.holes.len);
                 for (f.holes, hs) |id, *d| {
                     const in = try b.input(id);
-                    hashIn(&h, in);
+                    hashIn(h, in);
                     d.* = in.value.wire;
                 }
                 break :blk .{ .faces = try ops.face(a, outer.value.wire, hs) };
@@ -638,35 +690,47 @@ pub const Block = struct {
             inline .fuse, .cut, .common => |xy, k| blk: {
                 const x = try b.input(xy[0]);
                 const y = try b.input(xy[1]);
-                hashIn(&h, x);
-                hashIn(&h, y);
+                hashIn(h, x);
+                hashIn(h, y);
                 const op2: root.Op = @field(root.Op, @tagName(k));
                 break :blk .{ .faces = try ops.boolean(b.ctx.backend, a, op2, x.value.faces, y.value.faces) };
             },
             .extrude => |e| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
                 const f = try b.input(e.faces);
-                hashIn(&h, f);
+                hashIn(h, f);
                 const z0 = try e.z0.get(r);
                 const z1 = try e.z1.get(r);
                 h.update(std.mem.asBytes(&z0));
                 h.update(std.mem.asBytes(&z1));
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.extrude(eng, f.value.faces, z0, z1) };
             },
             .cut_solid => |xy| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
                 const x = try b.input(xy[0]);
                 const y = try b.input(xy[1]);
-                hashIn(&h, x);
-                hashIn(&h, y);
+                hashIn(h, x);
+                hashIn(h, y);
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.cutSolid(eng, x.value.solid, y.value.solid) };
             },
             .sweep => |s| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
                 const p = try b.input(s.profile);
                 const sp = try b.input(s.spine);
-                hashIn(&h, p);
-                hashIn(&h, sp);
+                hashIn(h, p);
+                hashIn(h, sp);
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.sweep(eng, p.value.faces, sp.value.wire) };
             },
             .compound => |ids| blk: {
@@ -676,8 +740,12 @@ pub const Block = struct {
                 for (ids) |id| {
                     const in = b.inputMaybe(id);
                     if (in.absent) continue;
-                    hashIn(&h, in);
+                    hashIn(h, in);
                     try parts.append(a, in.value.solid);
+                }
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
                 }
                 break :blk .{ .solid = try ops.compound(eng, parts.items) };
             },
@@ -687,31 +755,56 @@ pub const Block = struct {
                 const bytes = try files.read(files.ctx, a, st.path);
                 if (!std.mem.eql(u8, &sha256Of(bytes), &st.sha256)) return error.FileChanged;
                 h.update(&st.sha256);
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.readStep(eng, st.path) };
             },
             .round_faces => |rf| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
                 const in = try b.input(rf.solid);
-                hashIn(&h, in);
+                hashIn(h, in);
                 for (rf.faces) |f| h.update(std.mem.asBytes(&f));
                 const size = try rf.size.get(r);
                 h.update(std.mem.asBytes(&size));
                 h.update(&.{@intFromBool(rf.chamfer)});
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.roundFaces(eng, in.value.solid, rf.faces, size, rf.chamfer) };
             },
             .round_at => |ra| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
                 const in = try b.input(ra.solid);
-                hashIn(&h, in);
+                hashIn(h, in);
                 const z = try ra.z.get(r);
                 const size = try ra.size.get(r);
                 h.update(std.mem.asBytes(&z));
                 h.update(std.mem.asBytes(&size));
                 h.update(&.{@intFromBool(ra.chamfer)});
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
                 break :blk .{ .solid = try ops.roundAt(eng, in.value.solid, z, size, ra.chamfer) };
             },
         };
-        return .{ .value = value, .hash = h.final() };
+        const key = blk: {
+            var hc = ih;
+            break :blk hc.final();
+        };
+        if (value == .solid and !hit) if (b.ctx.cache) |c| c.put(c.ctx, key, value.solid, .{ .block = b, .current = op.id, .current_hash = key });
+        return .{ .value = value, .hash = key };
+    }
+
+    /// The solid kept under the input hash `h` gives so far, for
+    /// operation `id`, if any.
+    fn cached(b: *const Block, h: *const std.hash.Wyhash, id: OpId) ?Solid {
+        const c = b.ctx.cache orelse return null;
+        var hc = h.*;
+        return c.get(c.ctx, hc.final(), .{ .block = b, .current = id, .current_hash = hc.final() });
     }
 };
 

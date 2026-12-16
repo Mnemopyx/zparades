@@ -17,6 +17,7 @@ pub const mesh = solid.mesh;
 pub const doc = solid.doc;
 pub const projection = solid.projection;
 pub const Engine = @import("engine.zig").Engine;
+pub const ResultCache = @import("engine.zig").ResultCache;
 pub const d = solid.d;
 
 const Allocator = std.mem.Allocator;

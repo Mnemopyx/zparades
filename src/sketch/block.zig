@@ -138,7 +138,7 @@ fn number(v: zliveval.Value) !f64 {
             .div0 => error.DivisionByZero,
             .value => error.WrongValue,
             .num => error.NotFinite,
-            .ref => error.WrongValue,
+            .ref, .na => error.WrongValue,
         },
         else => v.number() orelse error.TypeMismatch,
     };

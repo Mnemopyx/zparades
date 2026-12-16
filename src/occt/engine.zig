@@ -305,3 +305,119 @@ pub const Engine = struct {
         return e.why;
     }
 };
+
+/// Solids kept between blocks by their operations' input hashes
+/// (`topo.block.Cache`): a block given `cache()` takes a kept solid (its
+/// shape, shared with OCCT's handles, and its named faces, each placed
+/// under the operation of its maker's hash in that block) instead of
+/// running the operation again. The least recently used are dropped past
+/// `max`. Its allocator must be the engines' it serves: a solid it gives is
+/// theirs to release. Safe to share between threads.
+pub const ResultCache = struct {
+    gpa: Allocator,
+    max: usize = 8192,
+    map: std.AutoHashMapUnmanaged(u64, Entry) = .empty,
+    tick: u64 = 0,
+    lock: std.atomic.Mutex = .unlocked,
+    hits: u64 = 0,
+    misses: u64 = 0,
+
+    /// A face's name held by its making operation's input hash.
+    const Kept = struct { face: solid.d.TopoDS_Shape, op: u64, role: topo.block.Role };
+    const Entry = struct { shape: solid.Shape, names: []Kept, used: u64 };
+
+    pub fn cache(rc: *ResultCache) topo.block.Cache {
+        return .{ .ctx = rc, .get = get, .put = put };
+    }
+
+    pub fn deinit(rc: *ResultCache) void {
+        var it = rc.map.valueIterator();
+        while (it.next()) |en| freeEntry(rc.gpa, en);
+        rc.map.deinit(rc.gpa);
+        rc.* = .{ .gpa = rc.gpa, .max = rc.max };
+    }
+
+    /// How many solids it keeps.
+    pub fn count(rc: *ResultCache) usize {
+        rc.hold();
+        defer rc.lock.unlock();
+        return rc.map.count();
+    }
+
+    fn hold(rc: *ResultCache) void {
+        while (!rc.lock.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn of(ctx: ?*anyopaque) *ResultCache {
+        return @ptrCast(@alignCast(ctx.?));
+    }
+
+    fn get(ctx: ?*anyopaque, hash: u64, ops: topo.block.Ops) ?Solid {
+        const rc = of(ctx);
+        rc.hold();
+        defer rc.lock.unlock();
+        const en = rc.map.getPtr(hash) orelse {
+            rc.misses += 1;
+            return null;
+        };
+        const ns = rc.gpa.alloc(names.Named, en.names.len) catch return null;
+        for (ns, en.names) |*d, n| {
+            const id = ops.idOf(n.op) orelse {
+                rc.gpa.free(ns);
+                rc.misses += 1;
+                return null;
+            };
+            d.* = .{ .face = n.face.clone(), .name = .{ .op = id, .role = n.role } };
+        }
+        const p = rc.gpa.create(Held) catch {
+            Engine.freeNames(rc.gpa, ns);
+            return null;
+        };
+        p.* = .{ .shape = en.shape.clone(), .names = ns };
+        rc.tick += 1;
+        en.used = rc.tick;
+        rc.hits += 1;
+        return .{ .ptr = p };
+    }
+
+    fn put(ctx: ?*anyopaque, hash: u64, s: Solid, ops: topo.block.Ops) void {
+        const rc = of(ctx);
+        rc.hold();
+        defer rc.lock.unlock();
+        if (rc.map.contains(hash)) return;
+        const h = Engine.held(s);
+        const ks = rc.gpa.alloc(Kept, h.names.len) catch return;
+        for (ks, h.names, 0..) |*d, n, i| {
+            const oh = ops.hashOf(n.name.op) orelse {
+                for (ks[0..i]) |*k| k.face.deinit();
+                rc.gpa.free(ks);
+                return;
+            };
+            d.* = .{ .face = n.face.clone(), .op = oh, .role = n.name.role };
+        }
+        if (rc.map.count() >= rc.max) rc.dropOldest();
+        rc.tick += 1;
+        var en: Entry = .{ .shape = h.shape.clone(), .names = ks, .used = rc.tick };
+        rc.map.put(rc.gpa, hash, en) catch freeEntry(rc.gpa, &en);
+    }
+
+    fn dropOldest(rc: *ResultCache) void {
+        var oldest: ?u64 = null;
+        var at: u64 = std.math.maxInt(u64);
+        var it = rc.map.iterator();
+        while (it.next()) |e| if (e.value_ptr.used < at) {
+            at = e.value_ptr.used;
+            oldest = e.key_ptr.*;
+        };
+        if (oldest) |k| if (rc.map.fetchRemove(k)) |kv| {
+            var en = kv.value;
+            freeEntry(rc.gpa, &en);
+        };
+    }
+
+    fn freeEntry(gpa: Allocator, en: *Entry) void {
+        for (en.names) |*k| k.face.deinit();
+        gpa.free(en.names);
+        en.shape.deinit();
+    }
+};
