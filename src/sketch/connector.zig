@@ -73,7 +73,7 @@ pub const Connector = struct {
     radius: f64 = 2,
     lead: f64 = 1,
     /// Its user's style for it (an ID of theirs; 0 for none).
-    style: u32 = 0,
+    style: u128 = 0,
 };
 
 pub const AddError = Error || error{NotOnACurve};
