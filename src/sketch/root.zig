@@ -177,7 +177,7 @@ pub const Sketch = struct {
     /// again, never saved.
     outside: std.ArrayList(OutsideValue) = .empty,
 
-    pub const unsaved = .{"outside"};
+    pub const _fields = .{ .outside = .unsaved };
 
     pub const PictureLink = struct { group: GroupId, name: []const u8 = "", image: u128 = 0 };
     pub const OutsideValue = struct { name: []const u8, value: f64 };

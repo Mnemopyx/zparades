@@ -150,7 +150,7 @@ pub const Group = struct {
     /// its parents'. Made again from `xf` (`Groups.updateMatrices`).
     mat: geom.Affine = .{},
 
-    pub const unsaved = .{ "geometry", "constraints", "children", "mat" };
+    pub const _fields = .{ .geometry = .unsaved, .constraints = .unsaved, .children = .unsaved, .mat = .unsaved };
 
     /// Its own transform's matrix (its parents' left out).
     pub fn own(g: *const Group) geom.Affine {
@@ -184,7 +184,7 @@ pub const Groups = struct {
     /// identity, and solving skips mapping).
     transformed: bool = false,
 
-    pub const unsaved = .{"transformed"};
+    pub const _fields = .{ .transformed = .unsaved };
 
     /// Each group's `mat` made again from the transforms.
     pub fn updateMatrices(gs: *Groups) void {
