@@ -54,7 +54,20 @@ pub const Names = struct {
     /// once), or null for no such range (error.UnknownName). Without one,
     /// ranges are a syntax error.
     range: ?*const fn (ctx: *anyopaque, b: *Builder, from: []const u8, to: []const u8) Error!?[]const Expr = null,
+    /// The unit written `symbol` right after a number (`2in`, `30°`,
+    /// `5 mm`), or null for none (error.UnknownName). Without one, a
+    /// number takes no unit.
+    unit: ?*const fn (symbol: []const u8) ?live.LitUnit = null,
 };
+
+/// Whether `s[i]` may stand in a unit's symbol: a letter, `°`, `µ`, `μ`,
+/// `′`, `″` (their UTF-8 bytes) or a `/` or digit after the first (`mm/min`,
+/// `mm2`).
+fn unitChar(s: []const u8, i: usize, first: bool) bool {
+    const c = s[i];
+    if (std.ascii.isAlphabetic(c) or c >= 0x80) return true;
+    return !first and (std.ascii.isDigit(c) or c == '/');
+}
 
 /// Parses `source` into `b`'s graph. On error.Syntax, `at` (if given) is
 /// the byte offset where the text stopped making sense.
@@ -189,6 +202,21 @@ const Parser = struct {
                 while (p.i < p.s.len and std.ascii.isDigit(p.s[p.i])) p.i += 1;
             }
             const v = std.fmt.parseFloat(f64, p.s[start..p.i]) catch return error.Syntax;
+            if (p.names.unit) |unit| {
+                // A unit after it, spaced or not (`2in`, `5 mm`).
+                var j = p.i;
+                while (j < p.s.len and p.s[j] == ' ') j += 1;
+                var k = j;
+                while (k < p.s.len and unitChar(p.s, k, k == j)) k += 1;
+                if (k > j and !(k < p.s.len and p.s[k] == '(')) {
+                    if (unit(p.s[j..k])) |u| {
+                        p.i = k;
+                        return p.b.lenIn(v, u);
+                    }
+                    // Written right after the number: a unit or nothing.
+                    if (j == p.i) return error.UnknownName;
+                }
+            }
             return p.b.num(v);
         }
         if (c == '"') return p.string();
@@ -345,7 +373,11 @@ fn printAt(b: *const Builder, n: live.NodeId, outer: u8, out: *std.ArrayList(u8)
         else => |nd| nd,
     };
     switch (node) {
-        .num, .len, .ang => |x| try out.print(gpa, "{d}", .{x}),
+        .num => |x| try out.print(gpa, "{d}", .{x}),
+        .len, .ang => |x| if (b.lit_units.get(n)) |u|
+            try out.print(gpa, "{d}{s}", .{ @round(x / u.base * 1e12) / 1e12, u.symbol })
+        else
+            try out.print(gpa, "{d}", .{x}),
         .bool => |x| try out.appendSlice(gpa, if (x) "TRUE" else "FALSE"),
         .text => |ti| {
             try out.append(gpa, '"');
@@ -508,6 +540,42 @@ test "zliveval: formula text" {
     try std.testing.expectEqual(@as(usize, 3), at);
     try std.testing.expectError(error.UnknownName, parse(&b, "h + 1", names, null));
     try std.testing.expectError(error.UnknownName, parse(&b, "frob(1)", names, null));
+}
+
+test "zliveval: numbers with units keep them for display" {
+    const ga = std.testing.allocator;
+    var b: Builder = .init(ga);
+    defer b.deinit();
+    const Ctx = struct {
+        fn find(_: *anyopaque, _: *Builder, _: []const u8) Error!?Expr {
+            return null;
+        }
+        fn unit(sym: []const u8) ?live.LitUnit {
+            if (std.mem.eql(u8, sym, "in")) return .{ .symbol = "in", .base = 25.4 };
+            if (std.mem.eql(u8, sym, "mm")) return .{ .symbol = "mm", .base = 1 };
+            if (std.mem.eql(u8, sym, "°")) return .{ .symbol = "°", .base = 1, .angle = true };
+            return null;
+        }
+    };
+    var dummy: u8 = 0;
+    const names: Names = .{ .ctx = &dummy, .find = Ctx.find, .unit = Ctx.unit };
+    const sum = try parse(&b, "=2in + 3 mm", names, null);
+    const twice = try parse(&b, "2 * (1in - 1mm)", names, null);
+    const ratio = try parse(&b, "1in / 1mm", names, null);
+    const turn = try parse(&b, "-30°", names, null);
+    try std.testing.expectEqualStrings("in", b.unitOf(sum).?.symbol);
+    try std.testing.expectEqualStrings("in", b.unitOf(twice).?.symbol);
+    try std.testing.expect(b.unitOf(ratio) == null);
+    try std.testing.expectEqualStrings("°", b.unitOf(turn).?.symbol);
+    var p = try b.evaluate(ga, &.{});
+    defer p.deinit();
+    try std.testing.expectApproxEqAbs(53.8, p.get(sum).?.len, 1e-9);
+    try std.testing.expectApproxEqAbs(25.4, p.get(ratio).?.num, 1e-9);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ga);
+    try print(&b, sum, &out, ga);
+    try std.testing.expectEqualStrings("2in+3mm", out.items);
+    try std.testing.expectError(error.UnknownName, parse(&b, "2furlong", names, null));
 }
 
 test "zliveval: ranges in formula text" {

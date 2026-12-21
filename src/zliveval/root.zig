@@ -185,6 +185,19 @@ pub const Binary = enum { add, sub, mul, div, pow, min, max, atan2, mod, eq, ne,
 /// (`Program.spillOf`).
 pub const Reduce = enum { sum, product, min, max, average, count, spill };
 
+/// A unit written after a number in formula text (`2in`, `30°`,
+/// Mnemopyx 2026-12-21: values keep the unit they were given, for
+/// display; the arithmetic stays in working units, mm and degrees). The
+/// host names its units (`text.Names.unit`).
+pub const LitUnit = struct {
+    /// How the host writes it (the host's, static).
+    symbol: []const u8,
+    /// One of it in working units (mm, degrees).
+    base: f64,
+    /// An angle's unit (else a length's).
+    angle: bool = false,
+};
+
 /// A node's type, as inferred when built. `any`: known only from the value
 /// (an untyped parameter, or an operation on one); `invalid`: a structural
 /// mismatch.
@@ -377,6 +390,9 @@ pub const Builder = struct {
     /// Reference parameters retargeted (`retarget`), in order (`Program.
     /// lower` reads on from where it was).
     moves: std.ArrayList(ParamId) = .empty,
+    /// The units literals were written in (`lenIn`), for `unitOf`; not
+    /// saved (a host keeps a formula's text).
+    lit_units: std.AutoHashMapUnmanaged(NodeId, LitUnit) = .empty,
     err: ?Error = null,
 
     pub fn init(gpa: Allocator) Builder {
@@ -389,6 +405,7 @@ pub const Builder = struct {
         inline for (.{ &b.names, &b.nodes, &b.types, &b.lists, &b.ptypes, &b.assigned, &b.edits, &b.refused, &b.texts, &b.refs, &b.moves }) |l| l.deinit(b.gpa);
         b.ref_params.deinit(b.gpa);
         b.flags.deinit(b.gpa);
+        b.lit_units.deinit(b.gpa);
     }
 
     /// The first failure met while building, if any.
@@ -631,6 +648,75 @@ pub const Builder = struct {
     /// An angle in degrees.
     pub fn deg(b: *Builder, x: f64) Expr {
         return b.node(.{ .ang = x });
+    }
+    /// `x` in unit `u`: a length or an angle in working units, `u` kept
+    /// for display (`unitOf`).
+    pub fn lenIn(b: *Builder, x: f64, u: LitUnit) Expr {
+        const e = if (u.angle) b.deg(x * u.base) else b.len(x * u.base);
+        if (b.err == null) b.lit_units.put(b.gpa, e.id, u) catch |err| {
+            b.err = err;
+        };
+        return e;
+    }
+
+    /// The unit `e`'s value is shown in, where it keeps one (Mnemopyx,
+    /// 2026-12-21): a literal's own; a sum's, difference's, min's or
+    /// max's left operand's (else its right's); a product's or quotient's
+    /// operand that is a length or an angle (by a plain number); an IF's
+    /// first branch's; a reduction's first item's; a named parameter's
+    /// assignment's. Null: working units (mm, degrees) or a plain value.
+    pub fn unitOf(b: *const Builder, e: Expr) ?LitUnit {
+        return b.unitAt(e.id, 0);
+    }
+
+    fn unitAt(b: *const Builder, x: NodeId, depth: u8) ?LitUnit {
+        if (depth > 64) return null;
+        const i = @backingInt(x);
+        if (i >= b.nodes.items.len) return null;
+        const d = depth + 1;
+        const measured = struct {
+            fn is(bb: *const Builder, y: NodeId) bool {
+                const t = bb.typeAt(y);
+                return t == .len or t == .ang;
+            }
+        }.is;
+        const unaryUnit = struct {
+            fn f(bb: *const Builder, op: Unary, y: NodeId, dd: u8) ?LitUnit {
+                return switch (op) {
+                    .neg, .abs, .floor, .ceil, .round => bb.unitAt(y, dd),
+                    else => null,
+                };
+            }
+        }.f;
+        const binaryUnit = struct {
+            fn f(bb: *const Builder, op: Binary, a: NodeId, c: NodeId, dd: u8) ?LitUnit {
+                return switch (op) {
+                    .add, .sub, .min, .max, .mod => bb.unitAt(a, dd) orelse bb.unitAt(c, dd),
+                    .mul => if (measured(bb, a)) bb.unitAt(a, dd) else if (measured(bb, c)) bb.unitAt(c, dd) else null,
+                    .div => if (measured(bb, a) and !measured(bb, c)) bb.unitAt(a, dd) else null,
+                    else => null,
+                };
+            }
+        }.f;
+        return switch (b.nodes.items[i]) {
+            .len, .ang => b.lit_units.get(x),
+            .unary => |u| unaryUnit(b, u.op, u.x, d),
+            .binary => |o| binaryUnit(b, o.op, o.x, o.y, d),
+            .select => |sl| b.unitAt(sl.a, d) orelse b.unitAt(sl.b, d),
+            .reduce => |r| switch (r.op) {
+                .sum, .min, .max, .average, .spill => for (b.lists.items[r.start..][0..r.len]) |y| {
+                    if (b.unitAt(y, d)) |u| break u;
+                } else null,
+                else => null,
+            },
+            .elem => |el| switch (el.k) {
+                .unary => unaryUnit(b, @enumFromInt(el.op), el.x, d),
+                .binary => binaryUnit(b, @enumFromInt(el.op), el.x, el.y, d),
+                .select => b.unitAt(el.y, d) orelse b.unitAt(el.z, d),
+            },
+            .param => |q| if (b.assignmentOf(q)) |a| b.unitAt(a, d) else null,
+            else => null,
+        };
     }
     pub fn boolean(b: *Builder, x: bool) Expr {
         return b.node(.{ .bool = x });
