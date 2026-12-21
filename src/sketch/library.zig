@@ -772,9 +772,10 @@ pub fn refitPicture(s: *Sketch, id: GroupId, aspect: f64, window_aspect: f64) bo
         },
         else => {},
     };
-    if (changed) for (g.props.items) |*pr| if (std.mem.eql(u8, pr.name, "aspect")) {
-        pr.value = aspect;
-    };
+    if (changed and !g.object.isNull()) {
+        const r = root.group.objects.reg();
+        if (r.fieldOf(g.object.obj().?, "aspect")) |f| _ = r.setNumber(f.ptr, f.type, aspect);
+    }
     return changed;
 }
 

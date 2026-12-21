@@ -31,6 +31,8 @@
 
 const std = @import("std");
 const geometry = @import("geometry.zig");
+const gom = @import("gom4z");
+pub const objects = @import("objects.zig");
 const units = @import("zparades").units;
 const topo = @import("zparades");
 const geom = topo.curve;
@@ -95,7 +97,8 @@ pub const Param = struct {
     measure: Constraint,
 };
 
-/// A construction property: sides, columns, rings, sweep (radians) …
+/// A construction property as older files held it (a name and a value):
+/// read into the group's object (`Group._upgrade`).
 pub const Prop = struct {
     name: []const u8,
     value: f64,
@@ -118,7 +121,10 @@ pub const Group = struct {
     sealed: bool = false,
     /// Ungrouped: kept so IDs hold, holding nothing.
     removed: bool = false,
-    props: std.ArrayList(Prop) = .empty,
+    /// Its type and construction properties (sides, columns, rings, sweep
+    /// …): an object of a class extending `objects.Composite`
+    /// (`objects.zig`), made when a property is first set. Null: none.
+    object: gom.Ref(objects.Composite) = .{},
     /// A library object's type (`round-rect`): empty for other kinds.
     type_name: []const u8 = "",
     /// A library object's parameters, in the order shown.
@@ -150,6 +156,88 @@ pub const Group = struct {
 
     pub const _fields = .{ .geometry = .unsaved, .constraints = .unsaved, .children = .unsaved, .mat = .unsaved };
 
+    /// An older file's `props` (names and values) into an object of its
+    /// kind's class.
+    pub fn _upgrade(g: *Group, old: *const gom.serial.Old) !void {
+        const v = old.get("props") orelse return;
+        if (v != .array) return;
+        for (v.array.items) |item| {
+            if (item != .object) continue;
+            const n = item.object.get("name") orelse continue;
+            const x = item.object.get("value") orelse continue;
+            if (n != .string) continue;
+            const value: f64 = switch (x) {
+                .float => |f| f,
+                .integer => |i| @floatFromInt(i),
+                else => continue,
+            };
+            g.putProp(old.data, n.string, value) catch |e| switch (e) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => {},
+            };
+        }
+    }
+
+    /// The class its object is (or would be) of: its kind's.
+    pub fn classFor(g: *const Group) gom.TypeId {
+        const o = objects;
+        return switch (g.kind) {
+            .plain => o.classId(o.Plain),
+            .regular_polygon => o.classId(o.RegularPolygon),
+            .rect_array => o.classId(o.RectArray),
+            .polar_array => o.classId(o.PolarArray),
+            .polar_grid => o.classId(o.PolarGrid),
+            .dial => o.classId(o.Dial),
+            .tessellation => o.classId(o.Tessellation),
+            .connection => o.classId(o.Connection),
+            .caption => o.classId(o.Caption),
+            .library => if (std.mem.eql(u8, g.type_name, "picture")) o.classId(o.Picture) else o.classId(o.LibraryObject),
+            .external => o.classId(o.External),
+        };
+    }
+
+    /// Sets construction property `name`, making its object if it has
+    /// none, or making it again as its kind's class (its fields carried
+    /// over by name) when its kind has changed since.
+    pub fn putProp(g: *Group, a: Allocator, name: []const u8, value: f64) (Allocator.Error || error{NoSuchProperty})!void {
+        const r = objects.reg();
+        if (g.object.isNull()) {
+            g.object = .of(r.create(a, g.classFor()) catch |e| return switch (e) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => unreachable,
+            });
+        } else if (r.fieldOf(g.object.obj().?, name) == null) {
+            try g.recast(a);
+        }
+        const f = r.fieldOf(g.object.obj().?, name) orelse return error.NoSuchProperty;
+        if (!r.setNumber(f.ptr, f.type, value)) return error.NoSuchProperty;
+    }
+
+    /// Its object made again as its kind's class, the fields both have
+    /// carried over by name.
+    fn recast(g: *Group, a: Allocator) Allocator.Error!void {
+        const r = objects.reg();
+        const t = g.classFor();
+        if (g.object.isNull() or g.object.obj().?.type == t) return;
+        const n = r.create(a, t) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => unreachable,
+        };
+        const old = g.object.obj().?;
+        var at = old.type;
+        while (at != .none) {
+            const c = r.get(at).?.type.class;
+            for (r.get(c.part).?.type.@"struct".fields) |f| {
+                const from = r.fieldOf(old, f.name) orelse continue;
+                const to = r.fieldOf(n, f.name) orelse continue;
+                if (r.number(from.ptr, from.type)) |x| _ = r.setNumber(to.ptr, to.type, x);
+            }
+            at = c.parent;
+        }
+        r.destroy(a, old);
+        g.object = .of(n);
+    }
+
     /// Its own transform's matrix (its parents' left out).
     pub fn own(g: *const Group) geom.Affine {
         return g.xf.about(.{ .x = g.frame.x, .y = g.frame.y }).then(geom.Affine.translate(g.shift.x, g.shift.y));
@@ -157,8 +245,10 @@ pub const Group = struct {
 
     /// A construction property's value, if it has it.
     pub fn prop(g: *const Group, name: []const u8) ?f64 {
-        for (g.props.items) |p| if (std.mem.eql(u8, p.name, name)) return p.value;
-        return null;
+        if (g.object.isNull()) return null;
+        const r = objects.reg();
+        const f = r.fieldOf(g.object.obj().?, name) orelse return null;
+        return r.number(f.ptr, f.type);
     }
 
     /// A parameter by its ID.
@@ -174,7 +264,7 @@ pub const Group = struct {
     }
 };
 
-pub const Error = Allocator.Error || error{ NoSuchGroup, NotSiblings, Sealed, NameTaken };
+pub const Error = Allocator.Error || error{ NoSuchGroup, NotSiblings, Sealed, NameTaken, NoSuchProperty };
 
 pub const Groups = struct {
     list: std.ArrayList(Group) = .empty,
@@ -244,8 +334,8 @@ pub const Groups = struct {
     }
 
     fn freeGroup(g: *Group, a: Allocator) void {
-        for (g.props.items) |p| a.free(p.name);
-        g.props.deinit(a);
+        if (!g.object.isNull()) objects.reg().destroy(a, g.object.obj().?);
+        g.object = .{};
         for (g.params.items) |p| a.free(p.name);
         g.params.deinit(a);
         a.free(g.type_name);
@@ -261,7 +351,10 @@ pub const Groups = struct {
         for (gs.list.items) |g| {
             try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .shift = g.shift, .pivot = g.pivot, .mat = g.mat });
             const at = &c.list.items[c.list.items.len - 1];
-            for (g.props.items) |p| try at.props.append(a, .{ .name = try a.dupe(u8, p.name), .value = p.value });
+            if (!g.object.isNull()) at.object = .of(objects.reg().clone(a, g.object.obj().?) catch |e| return switch (e) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => unreachable,
+            });
             at.type_name = try a.dupe(u8, g.type_name);
             at.next_param = g.next_param;
             for (g.params.items) |p| {
@@ -493,11 +586,7 @@ pub const Groups = struct {
 
     pub fn setProp(gs: *Groups, a: Allocator, id: GroupId, name: []const u8, value: f64) Error!void {
         const g = try gs.get(id);
-        for (g.props.items) |*p| if (std.mem.eql(u8, p.name, name)) {
-            p.value = value;
-            return;
-        };
-        try g.props.append(a, .{ .name = try a.dupe(u8, name), .value = value });
+        try g.putProp(a, name, value);
     }
 
     /// Names library object `id`'s type.
@@ -506,6 +595,7 @@ pub const Groups = struct {
         const copy = try a.dupe(u8, name);
         a.free(g.type_name);
         g.type_name = copy;
+        try g.recast(a);
     }
 
     /// Adds a parameter to group `id`, measuring `measure` (a dimension
