@@ -22,29 +22,29 @@ const Allocator = std.mem.Allocator;
 
 /// The base of every composite type: what all have.
 pub const Composite = struct {
-    pub const _class = .{};
+    pub const _class = .{ .scope = "zparades" };
     /// Its geometry construction (drawn as such, never inked).
     construction: bool = false,
 };
 
 /// A group made by hand, given a property (none of its own).
 pub const Plain = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
 pub const RegularPolygon = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     sides: u32 = 0,
 };
 
 pub const RectArray = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     columns: u32 = 0,
     rows: u32 = 0,
 };
 
 pub const PolarArray = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     columns: u32 = 0,
     rings: u32 = 0,
     /// Radians.
@@ -52,20 +52,20 @@ pub const PolarArray = struct {
 };
 
 pub const PolarGrid = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     columns: u32 = 0,
     rings: u32 = 0,
 };
 
 pub const Dial = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     large: u32 = 0,
     small: u32 = 0,
     clockwise: bool = false,
 };
 
 pub const Tessellation = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     sides: u32 = 0,
     whole: bool = false,
     grid: bool = false,
@@ -73,22 +73,22 @@ pub const Tessellation = struct {
 };
 
 pub const Connection = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
 pub const Caption = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
 /// A library object (`group.Kind.library`): its type still named by
 /// `Group.type_name` too, until each library type is a class of its own.
 pub const LibraryObject = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
 /// A picture slot (`library.picture_type`).
 pub const Picture = struct {
-    pub const _class = .{ .extends = LibraryObject };
+    pub const _class = .{ .scope = "zparades", .extends = LibraryObject };
     /// The image's width over its height.
     aspect: f64 = 1,
     /// How the image fits (`library.Fit`).
@@ -97,7 +97,7 @@ pub const Picture = struct {
 
 /// Geometry brought in from outside (a 3D reference's edges).
 pub const External = struct {
-    pub const _class = .{ .extends = Composite };
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
     /// The 3D reference's ID.
     reference: u64 = 0,
     face: u32 = 0,
