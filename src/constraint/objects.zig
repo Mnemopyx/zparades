@@ -183,20 +183,73 @@ pub const Caption = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
-/// A library object (`group.Kind.library`): its type still named by
-/// `Group.type_name` too, until each library type is a class of its own.
+/// A library object (`group.Kind.library`): made by one tool or one
+/// library call. Each library type is a class extending this one; its
+/// `library_name` is the name the tools and older files use
+/// (`Group.typeName`). A type this zparades does not know (a newer
+/// file's, or a name given at run time) is a class too, defined when met
+/// (`libraryClass`).
 pub const LibraryObject = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
 };
 
+fn Library(comptime class_name: []const u8, comptime name: []const u8) type {
+    return struct {
+        pub const _class = .{ .scope = "zparades", .name = class_name, .extends = LibraryObject };
+        pub const library_name = name;
+    };
+}
+
+pub const Rect = Library("Rect", "rect");
+pub const RoundRect = Library("RoundRect", "round-rect");
+pub const Circle = Library("Circle", "circle");
+pub const Arc = Library("Arc", "arc");
+pub const Arc3 = Library("ThreePointArc", "3-point arc");
+pub const TangentArc = Library("TangentArc", "tangent arc");
+pub const Ellipse = Library("Ellipse", "ellipse");
+pub const EllipticalArc = Library("EllipticalArc", "elliptical arc");
+pub const Slot = Library("Slot", "slot");
+pub const ArcSlot = Library("ArcSlot", "arc slot");
+pub const ArcSlotFlat = Library("ArcSlotFlatEnds", "arc slot, flat ends");
+pub const Fillet = Library("Fillet", "fillet");
+pub const Chamfer = Library("Chamfer", "chamfer");
+
 /// A picture slot (`library.picture_type`).
 pub const Picture = struct {
     pub const _class = .{ .scope = "zparades", .extends = LibraryObject };
+    pub const library_name = "picture";
     /// The image's width over its height.
     aspect: f64 = 1,
     /// How the image fits (`library.Fit`).
     fit: u8 = 0,
 };
+
+const library_classes = .{ Rect, RoundRect, Circle, Arc, Arc3, TangentArc, Ellipse, EllipticalArc, Slot, ArcSlot, ArcSlotFlat, Fillet, Chamfer, Picture };
+
+/// The class of library type `name`: a known one's, or one defined now
+/// (extending `LibraryObject`, named `name`, no fields of its own) for a
+/// type this zparades does not know.
+pub fn libraryClass(name: []const u8) Allocator.Error!gom.TypeId {
+    const r = reg();
+    inline for (library_classes) |C| if (std.mem.eql(u8, C.library_name, name)) return classId(C);
+    while (!lock.tryLock()) std.atomic.spinLoopHint();
+    defer lock.unlock();
+    const scope = r.lookup(.none, "zparades").?;
+    if (r.lookup(scope, name)) |t| return t;
+    const kept = try std.heap.page_allocator.dupe(u8, name);
+    return r.defineClass(std.heap.page_allocator, kept, scope, classId(LibraryObject), &.{}, 0, .@"1") catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => @panic("library class refused"),
+    };
+}
+
+/// The library type name of class `t` (`""`: not a library type).
+pub fn libraryName(t: gom.TypeId) []const u8 {
+    const r = reg();
+    if (!r.isA(t, classId(LibraryObject)) or t == classId(LibraryObject)) return "";
+    inline for (library_classes) |C| if (t == classId(C)) return C.library_name;
+    return r.get(t).?.name;
+}
 
 /// Geometry brought in from outside (a 3D reference's edges).
 pub const External = struct {
@@ -206,7 +259,7 @@ pub const External = struct {
     face: u32 = 0,
 };
 
-pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, Picture, External };
+pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External } ++ library_classes;
 
 /// The registry composite objects are made in (the host's).
 pub var registry: ?*gom.Registry = null;

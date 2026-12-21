@@ -65,7 +65,7 @@ pub const Kind = enum {
     connection,
     caption,
     /// A library object (the owner, 2026-11-28): made by one tool or one
-    /// library call, its type named by `Group.type_name` (a string, so an
+    /// library call, its type its object's class (`Group.typeName`: so an
     /// older Graven that does not know the type still loads it), its size
     /// and shape read and set through its parameters (`Group.params`).
     library,
@@ -126,7 +126,6 @@ pub const Group = struct {
     /// (`objects.zig`), made when a property is first set. Null: none.
     object: gom.Ref(objects.Composite) = .{},
     /// A library object's type (`round-rect`): empty for other kinds.
-    type_name: []const u8 = "",
     /// A library object's parameters, in the order shown.
     params: std.ArrayList(Param) = .empty,
     /// The ID the next parameter added takes.
@@ -159,6 +158,8 @@ pub const Group = struct {
     /// An older file's `props` (names and values) into an object of its
     /// kind's class.
     pub fn _upgrade(g: *Group, old: *const gom.serial.Old) !void {
+        // A library object's type, once a name beside it: now its class.
+        if (old.get("type_name")) |n| if (n == .string and n.string.len > 0) try g.setLibraryClass(old.data, n.string);
         const v = old.get("props") orelse return;
         if (v != .array) return;
         for (v.array.items) |item| {
@@ -191,7 +192,7 @@ pub const Group = struct {
             .tessellation => o.classId(o.Tessellation),
             .connection => o.classId(o.Connection),
             .caption => o.classId(o.Caption),
-            .library => if (std.mem.eql(u8, g.type_name, "picture")) o.classId(o.Picture) else o.classId(o.LibraryObject),
+            .library => if (!g.object.isNull() and objects.reg().isA(g.object.obj().?.type, o.classId(o.LibraryObject))) g.object.obj().?.type else o.classId(o.LibraryObject),
             .external => o.classId(o.External),
         };
     }
@@ -213,11 +214,33 @@ pub const Group = struct {
         if (!r.setNumber(f.ptr, f.type, value)) return error.NoSuchProperty;
     }
 
+    /// A library object's type name (`round-rect`): its class's
+    /// (`objects.libraryName`); empty for other kinds.
+    pub fn typeName(g: *const Group) []const u8 {
+        if (g.object.isNull()) return "";
+        return objects.libraryName(g.object.obj().?.type);
+    }
+
+    /// Makes it a library object of type `name` (its object of that class,
+    /// what it had carried over).
+    pub fn setLibraryClass(g: *Group, a: Allocator, name: []const u8) Allocator.Error!void {
+        const t = try objects.libraryClass(name);
+        if (g.object.isNull()) {
+            g.object = .of(objects.reg().create(a, t) catch |e| return switch (e) {
+                error.OutOfMemory => error.OutOfMemory,
+                else => unreachable,
+            });
+        } else try g.recastTo(a, t);
+    }
+
     /// Its object made again as its kind's class, the fields both have
     /// carried over by name.
     fn recast(g: *Group, a: Allocator) Allocator.Error!void {
+        try g.recastTo(a, g.classFor());
+    }
+
+    fn recastTo(g: *Group, a: Allocator, t: gom.TypeId) Allocator.Error!void {
         const r = objects.reg();
-        const t = g.classFor();
         if (g.object.isNull() or g.object.obj().?.type == t) return;
         const n = r.create(a, t) catch |e| return switch (e) {
             error.OutOfMemory => error.OutOfMemory,
@@ -338,7 +361,6 @@ pub const Groups = struct {
         g.object = .{};
         for (g.params.items) |p| a.free(p.name);
         g.params.deinit(a);
-        a.free(g.type_name);
         g.geometry.deinit(a);
         g.constraints.deinit(a);
         g.children.deinit(a);
@@ -355,7 +377,6 @@ pub const Groups = struct {
                 error.OutOfMemory => error.OutOfMemory,
                 else => unreachable,
             });
-            at.type_name = try a.dupe(u8, g.type_name);
             at.next_param = g.next_param;
             for (g.params.items) |p| {
                 var q = p;
@@ -591,11 +612,7 @@ pub const Groups = struct {
 
     /// Names library object `id`'s type.
     pub fn setTypeName(gs: *Groups, a: Allocator, id: GroupId, name: []const u8) Error!void {
-        const g = try gs.get(id);
-        const copy = try a.dupe(u8, name);
-        a.free(g.type_name);
-        g.type_name = copy;
-        try g.recast(a);
+        try (try gs.get(id)).setLibraryClass(a, name);
     }
 
     /// Adds a parameter to group `id`, measuring `measure` (a dimension

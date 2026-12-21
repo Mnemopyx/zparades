@@ -464,7 +464,7 @@ pub fn holdUntouched(s: *Sketch, a: Allocator, holds: []const Sketch.Hold) Error
 /// drags as any point does.
 pub fn dragParam(s: *const Sketch, id: GroupId, p: PointRef, to: Point) ?struct { param: u32, value: f64 } {
     const g = object(s, id) catch return null;
-    if (!std.mem.eql(u8, g.type_name, round_rect)) return null;
+    if (!std.mem.eql(u8, g.typeName(), round_rect)) return null;
     if (p.role != .centre) return null;
     const items = g.geometry.items;
     if (items.len < 8) return null;
@@ -719,7 +719,7 @@ pub fn setFit(s: *Sketch, a: Allocator, id: GroupId, fit: Fit) Error!void {
 /// a picture or has lost members.
 pub fn pictureFirst(s: *const Sketch, id: GroupId) ?GeomId {
     const g = s.groups.get(id) catch return null;
-    if (g.kind != .library or !std.mem.eql(u8, g.type_name, picture_type)) return null;
+    if (g.kind != .library or !std.mem.eql(u8, g.typeName(), picture_type)) return null;
     var first: ?GeomId = null;
     var n: usize = 0;
     for (s.geometry.items, 0..) |ge, i| if (ge.group == id) {
@@ -734,7 +734,7 @@ pub fn pictureFirst(s: *const Sketch, id: GroupId) ?GeomId {
 pub fn pictures(s: *const Sketch, a: Allocator) Allocator.Error![]GroupId {
     var out: std.ArrayList(GroupId) = .empty;
     for (s.groups.list.items, 0..) |g, i| {
-        if (g.removed or g.kind != .library or !std.mem.eql(u8, g.type_name, picture_type)) continue;
+        if (g.removed or g.kind != .library or !std.mem.eql(u8, g.typeName(), picture_type)) continue;
         try out.append(a, @intCast(i));
     }
     return out.items;
@@ -1168,7 +1168,7 @@ test "a round-rect: its contract leaves position, size and corner free; paramete
         try testing.expectEqual(@as(usize, 0), an.conflicting.len);
         // The level constraint is outside the object; its own inside.
         const g = try object(&s, id);
-        try testing.expectEqualStrings(round_rect, g.type_name);
+        try testing.expectEqualStrings(round_rect, g.typeName());
         try testing.expectEqual(group.none, s.constraints.items[s.constraints.items.len - 1].group);
         try testing.expectEqual(id, s.constraints.items[0].group);
         const w = try param(&s, id, "w");
@@ -1281,7 +1281,7 @@ test "a three-point arc stays one: its third point a handle on it, its end dragg
     // Through (10, 0), (0, 10) and (-10, 0): about the origin.
     const g = try addArcBy(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = -10, .y = 0 }, .three_points, .{ .x = 0, .y = 10 }, false);
     _ = try s.solve(gpa);
-    try testing.expectEqualStrings(arc3_type, (try object(&s, s.geometry.items[g].group)).type_name);
+    try testing.expectEqualStrings(arc3_type, (try object(&s, s.geometry.items[g].group)).typeName());
     const m: PointRef = .{ .geom = g, .role = .through };
     try testing.expectApproxEqAbs(10, (try s.point(m)).y, 1e-9);
     // Its end dragged: the arc still passes through its third point.
@@ -1310,7 +1310,7 @@ test "an arc as a library object: radius, start and end applied one at a time, a
     const g = try addArc(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 0, .y = 10 }, false);
     _ = try s.solve(gpa);
     const id = s.geometry.items[g].group;
-    try testing.expectEqualStrings(arc_type, (try object(&s, id)).type_name);
+    try testing.expectEqualStrings(arc_type, (try object(&s, id)).typeName());
     const r = try param(&s, id, "r");
     const start = try param(&s, id, "start");
     const end = try param(&s, id, "end");
@@ -1353,7 +1353,7 @@ test "a circle as a library object: its radius applied, its centre left free" {
     const g = try addCircle(&s, gpa, .{ .x = 3, .y = 4 }, 5, false);
     _ = try s.solve(gpa);
     const id = s.geometry.items[g].group;
-    try testing.expectEqualStrings(circle_type, (try object(&s, id)).type_name);
+    try testing.expectEqualStrings(circle_type, (try object(&s, id)).typeName());
     const r = try param(&s, id, "r");
     try testing.expectApproxEqAbs(5, try value(&s, id, r), 1e-9);
     try apply(&s, gpa, gpa, id, r, 8);
@@ -1388,7 +1388,7 @@ test "a rectangle: by corners or about its centre, its size free and applied, it
         // Free: x, y, w, h (its turn held by the level constraint).
         try testing.expectEqual(@as(usize, 4), an.dof);
         try testing.expectEqual(@as(usize, 0), an.redundant.len);
-        try testing.expectEqualStrings(rect_type, (try object(&s, id)).type_name);
+        try testing.expectEqualStrings(rect_type, (try object(&s, id)).typeName());
         const w = try param(&s, id, "w");
         const h = try param(&s, id, "h");
         try testing.expectApproxEqAbs(@as(f64, if (variant == .centre) 80 else 40), try value(&s, id, w), 1e-9);
@@ -1416,7 +1416,7 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     const g = try addEllipse(&s, gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, 4, null, false);
     _ = try s.solve(gpa);
     const id = s.geometry.items[g].group;
-    try testing.expectEqualStrings(ellipse_type, (try object(&s, id)).type_name);
+    try testing.expectEqualStrings(ellipse_type, (try object(&s, id)).typeName());
     try testing.expectEqual(@as(usize, 5), (try s.analyse(gpa, arena.allocator())).dof);
     const pa = try param(&s, id, "a");
     const pb = try param(&s, id, "b");
@@ -1448,7 +1448,7 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     _ = try s.solve(gpa);
     try testing.expectEqual(@as(usize, 12), (try s.analyse(gpa, arena.allocator())).dof);
     const ha = s.geometry.items[h].group;
-    try testing.expectEqualStrings(ellipse_arc_type, (try object(&s, ha)).type_name);
+    try testing.expectEqualStrings(ellipse_arc_type, (try object(&s, ha)).typeName());
     try apply(&s, gpa, gpa, ha, try param(&s, ha, "a"), 15);
     const e = s.geometry.items[h].kind.ellipse;
     for (e.ends.?) |q| {
@@ -1592,7 +1592,7 @@ test "a slot: centres, radius and turn free; parameters measure and apply, the e
     try testing.expectEqual(@as(usize, 5), an.dof);
     try testing.expectEqual(@as(usize, 0), an.redundant.len);
     try testing.expectEqual(@as(usize, 0), an.conflicting.len);
-    try testing.expectEqualStrings(slot_type, (try object(&s, id)).type_name);
+    try testing.expectEqualStrings(slot_type, (try object(&s, id)).typeName());
     const len = try param(&s, id, "length");
     const r = try param(&s, id, "r");
     const ang = try param(&s, id, "angle");

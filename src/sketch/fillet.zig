@@ -404,7 +404,7 @@ test "a fillet: edges trimmed, an arc tangent to both, the corner and its dimens
     // One freedom more: the fillet's radius.
     try testing.expectEqual(before.dof + 1, an.dof);
     const obj = try root.library.object(&s, m.object);
-    try testing.expectEqualStrings(fillet_type, obj.type_name);
+    try testing.expectEqualStrings(fillet_type, obj.typeName());
     try testing.expectApproxEqAbs(@as(f64, 2), try root.library.value(&s, m.object, 0), 1e-9);
     // Applied: the radius changes, the corner holds.
     try root.library.apply(&s, gpa, gpa, m.object, 0, 3);
