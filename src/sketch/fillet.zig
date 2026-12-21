@@ -47,7 +47,7 @@ pub const Kind = enum { fillet, chamfer };
 
 /// An edge, and a point on the side of the corner it keeps (a click on
 /// it, or its far end).
-pub const Edge = struct { g: GeomId, keep: Point };
+pub const Edge = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, keep: Point };
 
 /// A corner between two straight edges: where their lines meet (`k`),
 /// and for each edge (`a`, `b`) the end trimmed (`end`), the way from the
@@ -58,7 +58,7 @@ pub const Corner = struct {
     a: Side,
     b: Side,
 
-    pub const Side = struct { g: GeomId, end: Role, u: Point, reach: f64 };
+    pub const Side = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, end: Role, u: Point, reach: f64 };
 
     /// Half the angle between the edges at the corner (radians).
     pub fn half(c: Corner) f64 {
@@ -196,7 +196,7 @@ pub fn cornerAt(s: *const Sketch, p: PointRef) Error!Corner {
 
 /// What a fillet or chamfer made: its object, and how many constraints at
 /// the corner were dropped as meaningless once it is cut (smooth joins).
-pub const Made = struct { object: GroupId, dropped: usize };
+pub const Made = struct { pub const _fields = .{ .object = .{ .index_of = root.group.Group } }; object: GroupId, dropped: usize };
 
 /// Rounds (`fillet`, radius `size`) or cuts (`chamfer`, `size` from the
 /// corner along each edge) corner `c`, keeping the corner (see the file's

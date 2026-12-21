@@ -17,6 +17,7 @@ const ConstraintId = root.ConstraintId;
 pub const Result = cs.solve.Result;
 
 pub const Analysis = struct {
+    pub const _fields = .{ .redundant = .{ .index_of = root.Constraint }, .conflicting = .{ .index_of = root.Constraint }, .free = .{ .index_of = root.Geometry } };
     /// Degrees of freedom left.
     dof: usize,
     solved: bool,

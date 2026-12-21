@@ -73,7 +73,7 @@ pub fn curves(s: *const Sketch, a: Allocator) Allocator.Error![]bool {
         }
     }
     // Points held on curves, by curve.
-    var on: std.ArrayList(struct { curve: GeomId, p: PointRef }) = .empty;
+    var on: std.ArrayList(struct { pub const _fields = .{ .curve = .{ .index_of = root.Geometry } }; curve: GeomId, p: PointRef }) = .empty;
     for (s.constraints.items) |c| switch (c.kind) {
         .coincident => |pq| {
             const x = try node(ar, &ids, &parent, pq[0]);

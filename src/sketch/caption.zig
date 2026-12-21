@@ -19,6 +19,7 @@ pub const From = connector.From;
 pub const AddError = connector.AddError;
 
 pub const Leader = struct {
+    pub const _fields = .{ .radial = .{ .index_of = root.Geometry }, .across = .{ .index_of = root.Geometry } };
     /// Its connection, in `Sketch.connectors`.
     connector: usize,
     /// Out along the normal, then across (segments: its path's two).

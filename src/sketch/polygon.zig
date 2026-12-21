@@ -27,6 +27,7 @@ const Error = root.Error;
 
 /// A regular polygon's geometry, by ID.
 pub const Refs = struct {
+    pub const _fields = .{ .circle = .{ .index_of = root.Geometry }, .inner = .{ .index_of = root.Geometry }, .first = .{ .index_of = root.Geometry } };
     /// The construction circle through its corners.
     circle: GeomId,
     /// The construction circle touching its sides at their middles.
