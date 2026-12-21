@@ -1283,7 +1283,8 @@ const Live = struct {
     state: [64]enum(u2) { todo, parsing, done } = @splat(.todo),
     failed: ?expr.Error = null,
 
-    const live = @import("zparades").zliveval;
+    const zp = @import("zparades");
+    const live = zp.zliveval;
 
     fn init(s: *const Sketch, a: Allocator) Live {
         return .{ .s = s, .a = a, .b = .init(a), .p = .init(a) };
@@ -1301,22 +1302,32 @@ const Live = struct {
             const st = if (i < l.state.len) l.state[i] else .done;
             if (st == .todo and i < l.state.len) {
                 l.state[i] = .parsing;
-                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find }, null);
+                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null);
                 try param.reassign(e);
                 l.state[i] = .done;
             } else if (i >= l.state.len and b.isInput(param)) {
                 // Past the table (very many parameters): parsed each time named.
-                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find }, null);
+                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null);
                 try param.reassign(e);
             }
             return param.value();
+        };
+        // A named dimension: what it measures now (a reference
+        // dimension's value follows the geometry, external geometry's
+        // too), mm or degrees.
+        if (name.len > 0) for (l.s.constraints.items) |c| if (c.isDimension() and std.mem.eql(u8, c.name, name)) {
+            const v = l.s.measure(c) orelse return null;
+            return switch (c.kind) {
+                .angle, .joint_angle => b.deg(v * 180 / std.math.pi),
+                else => b.len(v),
+            };
         };
         if (l.s.outsideValue(name)) |v| return b.num(v);
         return null;
     }
 
     fn eval(l: *Live, text: []const u8) expr.Error!f64 {
-        const e = live.text.parse(&l.b, text, .{ .ctx = l, .find = find }, null) catch |err| return expr.mapError(err);
+        const e = live.text.parse(&l.b, text, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null) catch |err| return expr.mapError(err);
         l.p.lower(&l.b) catch |err| return expr.mapError(err);
         l.p.run() catch |err| return expr.mapError(err);
         const v = try expr.number(l.p.get(e) orelse return error.Domain);
@@ -1324,3 +1335,31 @@ const Live = struct {
         return v;
     }
 };
+
+test "sketch: parameters and dimensions take units (2in, 90°): worked in mm and degrees" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: Sketch = .{};
+    try s.setParam(a, "w", "1in + 2mm");
+    try s.setParam(a, "turn", "45deg * 2");
+    try t.expectApproxEqAbs(27.4, try s.paramValue("w"), 1e-9);
+    try t.expectApproxEqAbs(90, try s.paramValue("turn"), 1e-9);
+    try t.expectApproxEqAbs(54.8, try s.evalExpr("w * 2"), 1e-9);
+}
+
+test "sketch: a named dimension is a value expressions use (what it measures), with plain numbers" {
+    const t = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s: Sketch = .{};
+    try s.setParam(a, "w", "1in + 2");
+    try t.expectApproxEqAbs(27.4, try s.paramValue("w"), 1e-9);
+    const p = try s.addPoint(a, .{ .x = 0, .y = 0 }, false);
+    const q = try s.addPoint(a, .{ .x = 30, .y = 40 }, false);
+    _ = try s.addConstraint(a, .{ .kind = .{ .distance = .{ .a = .{ .geom = p }, .b = .{ .geom = q }, .value = 50 } }, .driving = false, .name = "span" });
+    try s.setParam(a, "half", "span / 2 + 1mm");
+    try t.expectApproxEqAbs(26, try s.paramValue("half"), 1e-9);
+}

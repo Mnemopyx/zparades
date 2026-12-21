@@ -37,7 +37,7 @@ pub fn eval(text: []const u8, lookup: Lookup) Error!f64 {
         }
     };
     var ctx: Ctx = .{ .lookup = lookup };
-    const e = live.text.parse(&b, text, .{ .ctx = &ctx, .find = Ctx.find }, null) catch |err| {
+    const e = live.text.parse(&b, text, .{ .ctx = &ctx, .find = Ctx.find, .unit = @import("zparades").litUnit }, null) catch |err| {
         if (ctx.err) |le| return le;
         return mapError(err);
     };

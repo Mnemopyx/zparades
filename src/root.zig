@@ -75,6 +75,18 @@ pub const units = @import("units.zig");
 /// graph over named parameters, evaluated in dependency order.
 /// Runtime expressions (zliveval: live values, live evaluation).
 pub const zliveval = @import("zliveval");
+
+/// A unit written after a number in an expression (`2in`, `30°`): its
+/// symbol and its size in working units (mm, degrees), from gom4z's
+/// units; null for one that is no length or angle. Hand it to zliveval's
+/// parser (`text.Names.unit`).
+pub fn litUnit(sym: []const u8) ?zliveval.LitUnit {
+    const gu = units.gu;
+    const u = gu.bySymbol(sym) catch return null;
+    if (u.implements(.length)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.mm) catch return null };
+    if (u.implements(.angle)) return .{ .symbol = u.symbol(), .base = gu.Quantity.of(1, u).in(gu.deg) catch return null, .angle = true };
+    return null;
+}
 /// Remote calls (MCP, extensions): wrappers generated from `block.api`,
 /// handles, domains checked per interface and client.
 pub const rpc = @import("rpc.zig");
