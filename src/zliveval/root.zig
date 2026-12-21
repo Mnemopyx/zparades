@@ -142,6 +142,9 @@ pub const Provider = struct {
         /// zliveval starts (`on`) or stops reading range `r`: `covering`
         /// reports only watched ranges.
         watch: *const fn (ctx: *anyopaque, r: Ref, on: bool) Allocator.Error!void,
+        /// The unit the value it holds is shown in (a formula's that keeps
+        /// one: `Builder.unitOf`), if any.
+        unitOf: ?*const fn (ctx: *anyopaque, r: Ref) ?LitUnit = null,
     };
 
     pub fn resolve(p: Provider, s: []const u8) ?Found {
@@ -173,6 +176,10 @@ pub const Provider = struct {
     }
     pub fn watch(p: Provider, r: Ref, on: bool) Allocator.Error!void {
         return p.vt.watch(p.ctx, r, on);
+    }
+    pub fn unitOf(p: Provider, r: Ref) ?LitUnit {
+        const f = p.vt.unitOf orelse return null;
+        return f(p.ctx, r);
     }
 };
 
@@ -690,10 +697,14 @@ pub const Builder = struct {
         }.f;
         const binaryUnit = struct {
             fn f(bb: *const Builder, op: Binary, a: NodeId, c: NodeId, dd: u8) ?LitUnit {
+                const ua = bb.unitAt(a, dd);
+                const uc = bb.unitAt(c, dd);
                 return switch (op) {
-                    .add, .sub, .min, .max, .mod => bb.unitAt(a, dd) orelse bb.unitAt(c, dd),
-                    .mul => if (measured(bb, a)) bb.unitAt(a, dd) else if (measured(bb, c)) bb.unitAt(c, dd) else null,
-                    .div => if (measured(bb, a) and !measured(bb, c)) bb.unitAt(a, dd) else null,
+                    .add, .sub, .min, .max, .mod => ua orelse uc,
+                    // By a plain number (a length times a length is no
+                    // length: no unit kept).
+                    .mul => if (ua != null and uc != null) null else if (ua != null and !measured(bb, c)) ua else if (uc != null and !measured(bb, a)) uc else null,
+                    .div => if (uc == null and !measured(bb, c)) ua else null,
                     else => null,
                 };
             }
@@ -714,7 +725,10 @@ pub const Builder = struct {
                 .binary => binaryUnit(b, @enumFromInt(el.op), el.x, el.y, d),
                 .select => b.unitAt(el.y, d) orelse b.unitAt(el.z, d),
             },
-            .param => |q| if (b.assignmentOf(q)) |a| b.unitAt(a, d) else null,
+            // A reference's unit from what it names (its program may be loaded
+            // without units), else from its assignment.
+            .param => |q| (if (b.refOf(q)) |r| (if (b.provider) |pv| pv.unitOf(r) else null) else null) orelse
+                (if (b.assignmentOf(q)) |a| b.unitAt(a, d) else null),
             else => null,
         };
     }
