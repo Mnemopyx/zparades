@@ -36,6 +36,9 @@ pub fn build(b: *std.Build) void {
     const topo = module(b, target, optimize, live, gom);
     const constraint = constraintModule(b, target, optimize, topo, gom);
     const sketch = sketchModule(b, target, optimize, topo, constraint, gom);
+    // Composite types (constraint/objects.zig) declare operations over a
+    // sketch: the two modules import each other.
+    constraint.addImport("zparades_sketch", sketch);
 
     const test_step = b.step("test", "Run the library tests (zliveval, zparades, constraint, sketch)");
     for ([_]*std.Build.Module{ live, topo, constraint, sketch }) |mod|

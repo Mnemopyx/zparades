@@ -19,6 +19,8 @@ const root = @import("root.zig");
 const polygon = @import("polygon.zig");
 const arrays = @import("arrays.zig");
 const connector = @import("connector.zig");
+const gom = @import("gom4z");
+const objects = root.group.objects;
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
@@ -393,36 +395,12 @@ pub const Placement = union(enum) {
 };
 
 fn placement(s: *const Sketch, g: *const group.Group) Error!Placement {
-    const m = g.geometry.items;
-    switch (g.kind) {
-        .regular_polygon => {
-            if (m.len < 2) return error.NotAnObject;
-            return .{ .polygon = .{ .c = try s.point(.{ .geom = m[0], .role = .centre }), .corner = try s.point(.{ .geom = m[1], .role = .start }) } };
-        },
-        .polar_array => {
-            if (m.len < 2) return error.NotAnObject;
-            const c = try s.point(.{ .geom = m[0] });
-            const e = try s.point(.{ .geom = m[1], .role = .end });
-            return .{ .polar = .{ .c = c, .r = std.math.hypot(e.x - c.x, e.y - c.y), .first = std.math.atan2(e.y - c.y, e.x - c.x) } };
-        },
-        .polar_grid, .dial => {
-            if (m.len < 1) return error.NotAnObject;
-            const pg = switch (s.geometry.items[m[0]].kind) {
-                .polar_grid => |x| x,
-                else => return error.NotAnObject,
-            };
-            const v = s.vars.items;
-            return .{ .grid = .{ .c = .{ .x = v[pg.c.x], .y = v[pg.c.y] }, .r = @max(v[pg.r[0]], v[pg.r[1]]), .first = v[pg.t[0]] } };
-        },
-        .rect_array => {
-            const cols = count(g, "columns");
-            if (m.len < cols + 1) return error.NotAnObject;
-            const tl = try s.point(.{ .geom = m[0], .role = .start });
-            const br = try s.point(.{ .geom = m[cols], .role = .end });
-            return .{ .rect = .{ .x0 = @min(tl.x, br.x), .x1 = @max(tl.x, br.x), .y0 = @min(tl.y, br.y), .y1 = @max(tl.y, br.y) } };
-        },
-        else => return error.NotAnObject,
-    }
+    // Each type's own (`objects.zig`), dispatched on its class.
+    const obj = g.object.obj() orelse return error.NotAnObject;
+    return gom.methods.callOn(objects.reg(), obj, objects.Composite, .placement, .{ s, g.geometry.items }) catch |e| switch (e) {
+        error.NoMethod, error.NotApplicable => error.NotAnObject,
+        else => |x| x,
+    };
 }
 
 /// Object `id`'s array parts by ID (for an array grid), as made.
@@ -753,7 +731,10 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (g.kind == .plain or g.kind == .connection or g.kind == .caption) return error.NotAnObject;
     if (g.kind == .polar_grid or g.kind == .dial) return setCount(s, a, id, name, value, remap);
     if (g.kind == .tessellation) return setTessellation(s, a, id, name, value);
-    const kind = g.kind;
+    // A type with no build routine (known only from a file) can't be made
+    // again: refused before anything changes.
+    const reg = objects.reg();
+    if (!gom.methods.respondsTo(reg, if (g.object.obj()) |o| o.type else g.classFor(), objects.Composite, .build)) return error.WrongKind;
     const where = try placement(s, g);
     const old_roles = try roles(s, a, g);
     defer a.free(old_roles);
@@ -773,26 +754,21 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     }
 
     try s.groups.setProp(a, id, name, value);
-    const gg = try s.groups.get(id);
-    // The new counts must make an object; else nothing changes.
-    const ok = switch (kind) {
-        .regular_polygon => count(gg, "sides") >= 3,
-        .rect_array => count(gg, "columns") >= 1 and count(gg, "rows") >= 1,
-        .polar_array => count(gg, "columns") >= 1 and count(gg, "rings") >= 1 and (gg.prop("sweep") orelse 0) > 0,
-        else => false,
-    };
-    if (!ok) return error.WrongKind;
+    // (Setting it may have made or recast the object.)
+    const obj = (try s.groups.get(id)).object.obj() orelse return error.NotAnObject;
+    // The new counts must make an object; else nothing changes. Each
+    // type says (`validate`) and makes itself again (`build`), dispatched
+    // on its class.
+    if (!(gom.methods.callOn(reg, obj, objects.Composite, .validate, .{}) catch return error.NotAnObject)) return error.WrongKind;
 
     try s.groups.release(s.geometry.items, id);
     for (old) |m| try s.removeGeometry(m);
 
     const first = s.geometry.items.len;
-    switch (where) {
-        .polygon => |p| _ = try polygon.addRegular(s, a, p.c, p.corner, count(gg, "sides"), (gg.prop("construction") orelse 0) != 0),
-        .polar => |p| _ = try arrays.addPolar(s, a, p.c, p.r, p.first, gg.prop("sweep").?, count(gg, "columns"), count(gg, "rings")),
-        .grid => unreachable,
-        .rect => |b| _ = try arrays.addRect(s, a, b, count(gg, "columns"), count(gg, "rows")),
-    }
+    gom.methods.callOn(reg, obj, objects.Composite, .build, .{ s, a, where }) catch |e| switch (e) {
+        error.NoMethod, error.NotApplicable => unreachable,
+        else => |x| return x,
+    };
     const made = try since(s, a, first);
     defer a.free(made);
     try s.groups.adopt(a, s.geometry.items, s.constraints.items, id, made);

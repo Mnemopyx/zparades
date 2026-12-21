@@ -17,14 +17,42 @@
 
 const std = @import("std");
 const gom = @import("gom4z");
+// The sketch module imports this one; this one names the sketch types its
+// operations work on (the two import each other).
+const sk = @import("zparades_sketch");
+
+/// Operations every composite type may implement (gom4z methods, Mnemopyx
+/// 2026-12-21: composites first): the per-type parts of making a composite
+/// again when a parameter changes (`composite.setProp`), the shared work
+/// around them staying in `composite.zig`.
+const Sketch = sk.Sketch;
+const GeomId = sk.GeomId;
+const Placement = sk.composite.Placement;
+const OpError = sk.composite.Error;
 
 const Allocator = std.mem.Allocator;
 
 /// The base of every composite type: what all have.
 pub const Composite = struct {
-    pub const _class = .{ .scope = "zparades" };
+    pub const _class = .{ .scope = "zparades", .generics = .{ "validate", "placement", "build" } };
     /// Its geometry construction (drawn as such, never inked).
     construction: bool = false,
+
+    /// Whether its parameters make an object (a polygon of 2 sides does
+    /// not): asked after a parameter is set, before it is made again.
+    pub fn validate(self: *const Composite) bool {
+        _ = self;
+        return true;
+    }
+
+    /// Where it sits, read from its members (in the order it made them).
+    pub const placement = fn (self: *const Composite, s: *const Sketch, members: []const GeomId) OpError!Placement;
+
+    /// Makes its members at `where`, from its parameters, adding them to
+    /// the sketch after its last geometry (the caller adopts them). A type
+    /// without one (known only from a file) can't be made again: its
+    /// count parameters are read-only.
+    pub const build = fn (self: *const Composite, s: *Sketch, a: Allocator, where: Placement) OpError!void;
 };
 
 /// A group made by hand, given a property (none of its own).
@@ -35,12 +63,45 @@ pub const Plain = struct {
 pub const RegularPolygon = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
     sides: u32 = 0,
+
+    pub fn validate(self: *const RegularPolygon) bool {
+        return self.sides >= 3;
+    }
+
+    /// Its centre and first corner (members: the circle through the
+    /// corners, then the sides).
+    pub fn placement(self: *const RegularPolygon, s: *const Sketch, m: []const GeomId) OpError!Placement {
+        _ = self;
+        if (m.len < 2) return error.NotAnObject;
+        return .{ .polygon = .{ .c = try s.point(.{ .geom = m[0], .role = .centre }), .corner = try s.point(.{ .geom = m[1], .role = .start }) } };
+    }
+
+    pub fn build(self: *const RegularPolygon, s: *Sketch, a: Allocator, where: Placement) OpError!void {
+        const p = where.polygon;
+        _ = try sk.polygon.addRegular(s, a, p.c, p.corner, self.sides, gom.methods.base(self, Composite).construction);
+    }
 };
 
 pub const RectArray = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
     columns: u32 = 0,
     rows: u32 = 0,
+
+    pub fn validate(self: *const RectArray) bool {
+        return self.columns >= 1 and self.rows >= 1;
+    }
+
+    /// Its box, from its first and last column lines.
+    pub fn placement(self: *const RectArray, s: *const Sketch, m: []const GeomId) OpError!Placement {
+        if (m.len < self.columns + 1) return error.NotAnObject;
+        const tl = try s.point(.{ .geom = m[0], .role = .start });
+        const br = try s.point(.{ .geom = m[self.columns], .role = .end });
+        return .{ .rect = .{ .x0 = @min(tl.x, br.x), .x1 = @max(tl.x, br.x), .y0 = @min(tl.y, br.y), .y1 = @max(tl.y, br.y) } };
+    }
+
+    pub fn build(self: *const RectArray, s: *Sketch, a: Allocator, where: Placement) OpError!void {
+        _ = try sk.arrays.addRect(s, a, where.rect, self.columns, self.rows);
+    }
 };
 
 pub const PolarArray = struct {
@@ -49,12 +110,49 @@ pub const PolarArray = struct {
     rings: u32 = 0,
     /// Radians.
     sweep: f64 = 0,
+
+    pub fn validate(self: *const PolarArray) bool {
+        return self.columns >= 1 and self.rings >= 1 and self.sweep > 0;
+    }
+
+    /// Its centre, outer radius and first angle (members: the centre,
+    /// then the first ray).
+    pub fn placement(self: *const PolarArray, s: *const Sketch, m: []const GeomId) OpError!Placement {
+        _ = self;
+        if (m.len < 2) return error.NotAnObject;
+        const c = try s.point(.{ .geom = m[0] });
+        const e = try s.point(.{ .geom = m[1], .role = .end });
+        return .{ .polar = .{ .c = c, .r = std.math.hypot(e.x - c.x, e.y - c.y), .first = std.math.atan2(e.y - c.y, e.x - c.x) } };
+    }
+
+    pub fn build(self: *const PolarArray, s: *Sketch, a: Allocator, where: Placement) OpError!void {
+        const p = where.polar;
+        _ = try sk.arrays.addPolar(s, a, p.c, p.r, p.first, self.sweep, self.columns, self.rings);
+    }
 };
+
+/// A polar grid's or a dial's place: its one member, the grid.
+fn gridPlacement(s: *const Sketch, m: []const GeomId) OpError!Placement {
+    if (m.len < 1) return error.NotAnObject;
+    const pg = switch (s.geometry.items[m[0]].kind) {
+        .polar_grid => |x| x,
+        else => return error.NotAnObject,
+    };
+    const v = s.vars.items;
+    return .{ .grid = .{ .c = .{ .x = v[pg.c.x], .y = v[pg.c.y] }, .r = @max(v[pg.r[0]], v[pg.r[1]]), .first = v[pg.t[0]] } };
+}
 
 pub const PolarGrid = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
     columns: u32 = 0,
     rings: u32 = 0,
+
+    /// (Its counts change in place, `composite.setCount`: it is never made
+    /// again, so it has no `build`.)
+    pub fn placement(self: *const PolarGrid, s: *const Sketch, m: []const GeomId) OpError!Placement {
+        _ = self;
+        return gridPlacement(s, m);
+    }
 };
 
 pub const Dial = struct {
@@ -62,6 +160,11 @@ pub const Dial = struct {
     large: u32 = 0,
     small: u32 = 0,
     clockwise: bool = false,
+
+    pub fn placement(self: *const Dial, s: *const Sketch, m: []const GeomId) OpError!Placement {
+        _ = self;
+        return gridPlacement(s, m);
+    }
 };
 
 pub const Tessellation = struct {
@@ -134,3 +237,4 @@ pub fn register(r: *gom.Registry) Allocator.Error!void {
 pub fn classId(comptime C: type) gom.TypeId {
     return reg().idOf(C).?;
 }
+
