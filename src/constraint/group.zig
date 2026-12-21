@@ -89,8 +89,6 @@ pub const Param = struct {
     name: []const u8,
     /// What it is: a length or an angle.
     dimension: units.Dimension = .length,
-    /// The unit it is shown in.
-    unit: units.Unit = .mm,
     /// What it measures: a dimension over the object's own points and
     /// edges (a distance from a point to a side, a radius, an angle), its
     /// value unused.
@@ -512,7 +510,7 @@ pub const Groups = struct {
 
     /// Adds a parameter to group `id`, measuring `measure` (a dimension
     /// over its geometry); returns its ID.
-    pub fn addParam(gs: *Groups, a: Allocator, id: GroupId, name: []const u8, dimension: units.Dimension, unit: units.Unit, measure: Constraint) Error!u32 {
+    pub fn addParam(gs: *Groups, a: Allocator, id: GroupId, name: []const u8, dimension: units.Dimension, measure: Constraint) Error!u32 {
         const g = try gs.get(id);
         if (g.paramNamed(name) != null) return error.NameTaken;
         const pid = g.next_param;
@@ -520,7 +518,7 @@ pub const Groups = struct {
         // its transform).
         var mc = measure;
         mc.group = id;
-        try g.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .unit = unit, .measure = mc });
+        try g.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .measure = mc });
         g.next_param += 1;
         return pid;
     }

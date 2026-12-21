@@ -419,9 +419,9 @@ pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom
     const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
     try s.groups.setTypeName(a, id, round_rect);
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
-    _ = try s.groups.addParam(a, id, "w", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.right), .role = .start }, .line = at(first, RoundRect.left), .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "h", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.top), .role = .start }, .line = at(first, RoundRect.bottom), .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = at(first, arcs[0]), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "w", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.right), .role = .start }, .line = at(first, RoundRect.left), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "h", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.top), .role = .start }, .line = at(first, RoundRect.bottom), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = at(first, arcs[0]), .value = 0 } } });
     // Level: outside the object (it names the sketch's axis), so it can
     // be removed to turn it.
     _ = try s.addConstraint(a, .{ .kind = .{ .parallel = .{ .a = at(first, RoundRect.bottom), .b = root.h_axis } } });
@@ -544,8 +544,8 @@ pub fn addRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box,
     const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
     try s.groups.setTypeName(a, id, rect_type);
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
-    _ = try s.groups.addParam(a, id, "w", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.right), .role = .start }, .line = at(first, Rect.left), .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "h", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.top), .role = .start }, .line = at(first, Rect.bottom), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "w", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.right), .role = .start }, .line = at(first, Rect.left), .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "h", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, Rect.top), .role = .start }, .line = at(first, Rect.bottom), .value = 0 } } });
     _ = try s.addConstraint(a, .{ .kind = .{ .parallel = .{ .a = at(first, Rect.bottom), .b = root.h_axis } } });
     return id;
 }
@@ -645,8 +645,8 @@ pub fn addPicture(s: *Sketch, a: Allocator, window: geom.Box, aspect: f64, fit: 
     try s.groups.setProp(a, id, "construction", 1);
     try s.groups.setProp(a, id, "aspect", r);
     try s.groups.setProp(a, id, "fit", @floatFromInt(@intFromEnum(fit)));
-    _ = try s.groups.addParam(a, id, "w", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_right, .role = .start }, .line = first + Picture.window_left, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "h", .length, .mm, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_top, .role = .start }, .line = first + Picture.window_bottom, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "w", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_right, .role = .start }, .line = first + Picture.window_left, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "h", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_top, .role = .start }, .line = first + Picture.window_bottom, .value = 0 } } });
     // Its proportions: the diagonal's angle from the bottom.
     if (fit != .stretch) _ = try s.addConstraint(a, .{ .kind = .{ .angle = .{ .a = first + Picture.bottom, .b = d, .value = std.math.atan2(1, r) } } });
     try addFit(s, a, first, fit, r, window.width() / window.height());
@@ -893,9 +893,9 @@ pub fn addArcBy(s: *Sketch, a: Allocator, c: Point, p0: Point, p1: Point, by: ro
     const g = try s.addArcBy(a, c, p0, p1, by, through, construction);
     const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
     try s.groups.setTypeName(a, id, arcType(by));
-    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "start", .angle, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "end", .angle, .{ .kind = .{ .direction = .{ .a = .{ .geom = g, .role = .centre }, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
     return g;
 }
 
@@ -923,7 +923,7 @@ pub fn addCircle(s: *Sketch, a: Allocator, c: Point, r: f64, construction: bool)
     const g = try s.addCircle(a, c, r, construction);
     const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
     try s.groups.setTypeName(a, id, circle_type);
-    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } });
     return g;
 }
 
@@ -953,12 +953,12 @@ pub fn addEllipse(s: *Sketch, a: Allocator, c: Point, major: Point, b: f64, ends
     const id = try s.makeGroup(a, &.{g}, &.{}, .library, true);
     try s.groups.setTypeName(a, id, if (ends == null) ellipse_type else ellipse_arc_type);
     const centre: PointRef = .{ .geom = g, .role = .centre };
-    _ = try s.groups.addParam(a, id, "a", .length, .mm, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "b", .length, .mm, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .minor }, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "angle", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "a", .length, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "b", .length, .{ .kind = .{ .distance = .{ .a = centre, .b = .{ .geom = g, .role = .minor }, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "angle", .angle, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .major }, .value = 0 } } });
     if (ends != null) {
-        _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
-        _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
+        _ = try s.groups.addParam(a, id, "start", .angle, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .start }, .value = 0 } } });
+        _ = try s.groups.addParam(a, id, "end", .angle, .{ .kind = .{ .direction = .{ .a = centre, .b = .{ .geom = g, .role = .end }, .value = 0 } } });
     }
     return g;
 }
@@ -1047,9 +1047,9 @@ pub fn addSlot(s: *Sketch, a: Allocator, c0: Point, c1: Point, r: f64, construct
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
     const p0 = memberRef(first, Slot.first, .centre);
     const p1 = memberRef(first, Slot.second, .centre);
-    _ = try s.groups.addParam(a, id, "length", .length, .mm, .{ .kind = .{ .distance = .{ .a = p0, .b = p1, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = g0, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "angle", .angle, .deg, .{ .kind = .{ .direction = .{ .a = p0, .b = p1, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "length", .length, .{ .kind = .{ .distance = .{ .a = p0, .b = p1, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = g0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "angle", .angle, .{ .kind = .{ .direction = .{ .a = p0, .b = p1, .value = 0 } } });
     return id;
 }
 
@@ -1131,13 +1131,13 @@ pub fn addArcSlot(s: *Sketch, a: Allocator, ends: ArcSlotEnds, c: Point, r: f64,
     const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
     try s.groups.setTypeName(a, id, if (ends == .round) arc_slot_type else arc_slot_flat_type);
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
-    _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .distance = .{ .a = outer, .b = mid0, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "width", .length, .mm, switch (ends) {
+    _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .distance = .{ .a = outer, .b = mid0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "width", .length, switch (ends) {
         .round => .{ .kind = .{ .diameter = .{ .g = @intCast(first + ArcSlot.start), .value = 0 } } },
         .flat => .{ .kind = .{ .distance = .{ .a = memberRef(first, ArcSlot.start, .start), .b = memberRef(first, ArcSlot.start, .end), .value = 0 } } },
     });
-    _ = try s.groups.addParam(a, id, "start", .angle, .deg, .{ .kind = .{ .direction = .{ .a = outer, .b = mid0, .value = 0 } } });
-    _ = try s.groups.addParam(a, id, "end", .angle, .deg, .{ .kind = .{ .direction = .{ .a = outer, .b = mid1, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "start", .angle, .{ .kind = .{ .direction = .{ .a = outer, .b = mid0, .value = 0 } } });
+    _ = try s.groups.addParam(a, id, "end", .angle, .{ .kind = .{ .direction = .{ .a = outer, .b = mid1, .value = 0 } } });
     return id;
 }
 
@@ -1260,8 +1260,8 @@ test "an object of a type this Graven does not know is still measured and applie
     const seg = try s.addSegment(gpa, .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, false);
     const id = try s.makeGroup(gpa, &.{seg}, &.{}, .library, true);
     try s.groups.setTypeName(gpa, id, "some-future-thing");
-    const len = try s.groups.addParam(gpa, id, "len", .length, .mm, .{ .kind = .{ .distance = .{ .a = .{ .geom = seg, .role = .start }, .b = .{ .geom = seg, .role = .end }, .value = 0 } } });
-    try testing.expectError(error.NameTaken, s.groups.addParam(gpa, id, "len", .length, .mm, .{ .kind = .{ .radius = .{ .g = seg, .value = 0 } } }));
+    const len = try s.groups.addParam(gpa, id, "len", .length, .{ .kind = .{ .distance = .{ .a = .{ .geom = seg, .role = .start }, .b = .{ .geom = seg, .role = .end }, .value = 0 } } });
+    try testing.expectError(error.NameTaken, s.groups.addParam(gpa, id, "len", .length, .{ .kind = .{ .radius = .{ .g = seg, .value = 0 } } }));
     try testing.expectApproxEqAbs(10, try value(&s, id, len), 1e-9);
     try apply(&s, gpa, gpa, id, len, 25);
     try testing.expectApproxEqAbs(25, try value(&s, id, len), 1e-6);

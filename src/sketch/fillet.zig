@@ -322,8 +322,8 @@ pub fn add(s: *Sketch, a: Allocator, c: Corner, kind: Kind, size: f64, construct
     try s.groups.setTypeName(a, id, if (kind == .fillet) fillet_type else chamfer_type);
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
     switch (kind) {
-        .fillet => _ = try s.groups.addParam(a, id, "r", .length, .mm, .{ .kind = .{ .radius = .{ .g = piece, .value = 0 } } }),
-        .chamfer => _ = try s.groups.addParam(a, id, "distance", .length, .mm, .{ .kind = .{ .distance = .{ .a = kr, .b = pa, .value = 0 } } }),
+        .fillet => _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = piece, .value = 0 } } }),
+        .chamfer => _ = try s.groups.addParam(a, id, "distance", .length, .{ .kind = .{ .distance = .{ .a = kr, .b = pa, .value = 0 } } }),
     }
     return .{ .object = id, .dropped = dropped };
 }

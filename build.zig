@@ -32,8 +32,8 @@ pub fn build(b: *std.Build) void {
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
 
     const live = zlivevalModule(b, target, optimize);
-    const topo = module(b, target, optimize, live);
     const gom = b.dependency("gom4z", .{ .target = target, .optimize = optimize }).module("gom4z");
+    const topo = module(b, target, optimize, live, gom);
     const constraint = constraintModule(b, target, optimize, topo, gom);
     const sketch = sketchModule(b, target, optimize, topo, constraint, gom);
 
@@ -82,12 +82,12 @@ pub fn zlivevalModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize:
 
 /// The topology module itself: it needs nothing but Zig's standard
 /// library and zliveval (its curves are its own, `curve.zig`).
-pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, live: *std.Build.Module) *std.Build.Module {
+pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, live: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades", .{
         .root_source_file = here(b, "root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zliveval", .module = live }},
+        .imports = &.{ .{ .name = "zliveval", .module = live }, .{ .name = "gom4z", .module = gom } },
     });
 }
 

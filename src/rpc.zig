@@ -350,10 +350,7 @@ pub const Session = struct {
                 .num => |n| n,
                 .word => |w| blk: {
                     const d = dim orelse return error.BadArgs;
-                    const base: units.Unit = if (d == .length) .mm else .deg;
-                    const q = units.Quantity.parse(w, base) orelse return error.BadArgs;
-                    if (q.needsReference() or q.unit == .u) return error.BadArgs;
-                    break :blk q.resolve(null) orelse error.BadArgs;
+                    break :blk units.toBase(w, d) orelse error.BadArgs;
                 },
                 else => error.BadArgs,
             },
