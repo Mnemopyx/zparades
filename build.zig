@@ -33,8 +33,9 @@ pub fn build(b: *std.Build) void {
 
     const live = zlivevalModule(b, target, optimize);
     const topo = module(b, target, optimize, live);
-    const constraint = constraintModule(b, target, optimize, topo);
-    const sketch = sketchModule(b, target, optimize, topo, constraint);
+    const gom = b.dependency("gom4z", .{ .target = target, .optimize = optimize }).module("gom4z");
+    const constraint = constraintModule(b, target, optimize, topo, gom);
+    const sketch = sketchModule(b, target, optimize, topo, constraint, gom);
 
     const test_step = b.step("test", "Run the library tests (zliveval, zparades, constraint, sketch)");
     for ([_]*std.Build.Module{ live, topo, constraint, sketch }) |mod|
@@ -94,19 +95,19 @@ pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bui
 /// `lib/constraint`, 2026-12-10): unknowns, the least-change solver and its
 /// analysis, dimensions, units and expressions, the geometry and every
 /// constraint kind over it. Needs only `topo`.
-pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module) *std.Build.Module {
+pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades_constraint", .{
         .root_source_file = here(b, "constraint/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "zparades", .module = topo }},
+        .imports = &.{ .{ .name = "zparades", .module = topo }, .{ .name = "gom4z", .module = gom } },
     });
 }
 
 /// Parametric sketches (`sketch/`, moved from Graven's `lib/sketch`,
 /// 2026-12-10): geometry held by constraints, solved together; composite
 /// and library objects, fillets, pieces, wires and faces from a sketch.
-pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, constraint: *std.Build.Module) *std.Build.Module {
+pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, constraint: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades_sketch", .{
         .root_source_file = here(b, "sketch/root.zig"),
         .target = target,
@@ -114,6 +115,7 @@ pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
         .imports = &.{
             .{ .name = "zparades", .module = topo },
             .{ .name = "zparades_constraint", .module = constraint },
+            .{ .name = "gom4z", .module = gom },
         },
     });
 }
