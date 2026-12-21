@@ -37,6 +37,13 @@ pub const Composite = struct {
     pub const _class = .{ .scope = "zparades", .generics = .{ "validate", "placement", "build" } };
     /// Its geometry construction (drawn as such, never inked).
     construction: bool = false,
+    /// Its parameters (`w`, `h`, `r` …), in the order shown: each a
+    /// measurement over its own geometry, read and applied by name in any
+    /// Graven, whether it knows the type or not (`library.value`,
+    /// `library.apply`).
+    params: std.ArrayList(@import("group.zig").Param) = .empty,
+    /// The ID the next parameter added takes (IDs are never reused).
+    next_param: u32 = 0,
 
     /// Whether its parameters make an object (a polygon of 2 sides does
     /// not): asked after a parameter is set, before it is made again.

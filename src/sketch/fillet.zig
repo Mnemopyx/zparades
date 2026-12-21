@@ -280,7 +280,7 @@ pub fn add(s: *Sketch, a: Allocator, c: Corner, kind: Kind, size: f64, construct
     // Library objects' parameters measured at the corner, likewise.
     for (s.groups.list.items) |*g| {
         if (g.removed) continue;
-        for (g.params.items) |*p| {
+        for (g.paramList()) |*p| {
             var buf: [8]*PointRef = undefined;
             for (root.geometry.pointRefs(&p.measure, &buf)) |r| {
                 if (sameRef(r.*, ra) or sameRef(r.*, rb)) r.* = kr;

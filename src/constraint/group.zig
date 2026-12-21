@@ -125,11 +125,9 @@ pub const Group = struct {
     /// …): an object of a class extending `objects.Composite`
     /// (`objects.zig`), made when a property is first set. Null: none.
     object: gom.Ref(objects.Composite) = .{},
-    /// A library object's type (`round-rect`): empty for other kinds.
-    /// A library object's parameters, in the order shown.
-    params: std.ArrayList(Param) = .empty,
-    /// The ID the next parameter added takes.
-    next_param: u32 = 0,
+    /// Parameters as older files held them, on the group: moved onto its
+    /// object on reading (`_upgrade`); always empty after.
+    legacy_params: std.ArrayList(Param) = .empty,
     frame: Frame = .{},
     /// Its transform (the owner, 2026-11-29): rotate, skew, scale (any 2D
     /// matrix) about its frame's origin, over its members as they are:
@@ -153,11 +151,44 @@ pub const Group = struct {
     /// its parents'. Made again from `xf` (`Groups.updateMatrices`).
     mat: geom.Affine = .{},
 
-    pub const _fields = .{ .geometry = .unsaved, .constraints = .unsaved, .children = .unsaved, .mat = .unsaved };
+    pub const _fields = .{ .geometry = .unsaved, .constraints = .unsaved, .children = .unsaved, .mat = .unsaved, .legacy_params = .{ .was = "params" } };
+
+    /// Its object's base part (`objects.Composite`): its parameters and
+    /// what every composite has. Null without an object.
+    pub fn base(g: *const Group) ?*objects.Composite {
+        if (g.object.isNull()) return null;
+        return objects.reg().partAs(objects.Composite, g.object.obj().?);
+    }
+
+    /// Its parameters, in the order shown (none without an object).
+    pub fn paramList(g: *const Group) []Param {
+        return if (g.base()) |b| b.params.items else &.{};
+    }
+
+    /// Its object, made as its kind's class if it has none.
+    pub fn ensureObject(g: *Group, a: Allocator) Allocator.Error!*objects.Composite {
+        if (g.object.isNull()) g.object = .of(objects.reg().create(a, g.classFor()) catch |e| return switch (e) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => unreachable,
+        });
+        return g.base().?;
+    }
 
     /// An older file's `props` (names and values) into an object of its
     /// kind's class.
     pub fn _upgrade(g: *Group, old: *const gom.serial.Old) !void {
+        // Parameters, once on the group: now on its object.
+        if (g.legacy_params.items.len > 0) {
+            const b = try g.ensureObject(old.data);
+            b.params = g.legacy_params;
+            var next: u32 = 0;
+            for (b.params.items) |p| next = @max(next, p.id + 1);
+            if (old.get("next_param")) |n| if (n == .integer) {
+                next = @max(next, @as(u32, @intCast(@max(0, n.integer))));
+            };
+            b.next_param = next;
+            g.legacy_params = .empty;
+        }
         // A library object's type, once a name beside it: now its class.
         if (old.get("type_name")) |n| if (n == .string and n.string.len > 0) try g.setLibraryClass(old.data, n.string);
         const v = old.get("props") orelse return;
@@ -257,6 +288,12 @@ pub const Group = struct {
             }
             at = c.parent;
         }
+        // The parameters move over (the list, not a copy).
+        const ob = r.partAs(objects.Composite, old).?;
+        const nb = r.partAs(objects.Composite, n).?;
+        nb.params = ob.params;
+        nb.next_param = ob.next_param;
+        ob.params = .empty;
         r.destroy(a, old);
         g.object = .of(n);
     }
@@ -276,13 +313,13 @@ pub const Group = struct {
 
     /// A parameter by its ID.
     pub fn param(g: *const Group, id: u32) ?*const Param {
-        for (g.params.items) |*p| if (p.id == id) return p;
+        for (g.paramList()) |*p| if (p.id == id) return p;
         return null;
     }
 
     /// A parameter by its name (to be held by its ID after).
     pub fn paramNamed(g: *const Group, name: []const u8) ?*const Param {
-        for (g.params.items) |*p| if (std.mem.eql(u8, p.name, name)) return p;
+        for (g.paramList()) |*p| if (std.mem.eql(u8, p.name, name)) return p;
         return null;
     }
 };
@@ -357,10 +394,14 @@ pub const Groups = struct {
     }
 
     fn freeGroup(g: *Group, a: Allocator) void {
+        if (g.base()) |b| {
+            for (b.params.items) |p| a.free(p.name);
+            b.params.deinit(a);
+        }
         if (!g.object.isNull()) objects.reg().destroy(a, g.object.obj().?);
         g.object = .{};
-        for (g.params.items) |p| a.free(p.name);
-        g.params.deinit(a);
+        for (g.legacy_params.items) |p| a.free(p.name);
+        g.legacy_params.deinit(a);
         g.geometry.deinit(a);
         g.constraints.deinit(a);
         g.children.deinit(a);
@@ -377,11 +418,15 @@ pub const Groups = struct {
                 error.OutOfMemory => error.OutOfMemory,
                 else => unreachable,
             });
-            at.next_param = g.next_param;
-            for (g.params.items) |p| {
-                var q = p;
-                q.name = try a.dupe(u8, p.name);
-                try at.params.append(a, q);
+            if (at.base()) |b| {
+                // The clone shares the original's list: a list of its own.
+                const src = b.params.items;
+                b.params = .empty;
+                for (src) |p| {
+                    var q = p;
+                    q.name = try a.dupe(u8, p.name);
+                    try b.params.append(a, q);
+                }
             }
             try at.geometry.appendSlice(a, g.geometry.items);
             try at.constraints.appendSlice(a, g.constraints.items);
@@ -620,13 +665,14 @@ pub const Groups = struct {
     pub fn addParam(gs: *Groups, a: Allocator, id: GroupId, name: []const u8, dimension: units.Dimension, measure: Constraint) Error!u32 {
         const g = try gs.get(id);
         if (g.paramNamed(name) != null) return error.NameTaken;
-        const pid = g.next_param;
+        const b = try g.ensureObject(a);
+        const pid = b.next_param;
         // It measures the object as it is in its own coordinates (before
         // its transform).
         var mc = measure;
         mc.group = id;
-        try g.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .measure = mc });
-        g.next_param += 1;
+        try b.params.append(a, .{ .id = pid, .name = try a.dupe(u8, name), .dimension = dimension, .measure = mc });
+        b.next_param += 1;
         return pid;
     }
 
@@ -687,7 +733,7 @@ pub const Groups = struct {
             if (g.parent != none and g.parent < n) try gs.list.items[g.parent].children.append(a, @intCast(i));
         }
         // Parameters measure in their object's own coordinates.
-        for (gs.list.items, 0..) |*g, i| for (g.params.items) |*p| {
+        for (gs.list.items, 0..) |*g, i| for (g.paramList()) |*p| {
             p.measure.group = @intCast(i);
         };
         for (geo, 0..) |*g, i| {

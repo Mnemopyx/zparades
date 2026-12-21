@@ -124,7 +124,7 @@ pub fn apply(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, pid: u32, v:
     defer gpa.free(saved);
     const n0 = s.constraints.items.len;
     defer s.constraints.shrinkRetainingCapacity(n0);
-    for (g.params.items) |q| {
+    for (g.paramList()) |q| {
         if (q.id == pid) continue;
         const now = measure(s, q.measure) orelse continue;
         try s.constraints.append(a, held(s, q.measure, now));
@@ -446,7 +446,7 @@ pub fn holdUntouched(s: *Sketch, a: Allocator, holds: []const Sketch.Hold) Error
             nd += 1;
         }
         const g = try object(s, at);
-        for (g.params.items) |q| {
+        for (g.paramList()) |q| {
             const touched = for (holds) |o| {
                 if (root.refersTo(q.measure, o.p.geom)) break true;
             } else false;
