@@ -46,6 +46,7 @@ pub const From = union(enum) {
 };
 
 pub const Connector = struct {
+    pub const _fields = .{ .start = .{ .index_of = root.Geometry }, .end = .{ .index_of = root.Geometry }, .normal = .{ .index_of = root.Geometry } };
     kind: Kind = .segments,
     from: From,
     /// Its attachment point (a point geometry held on `from`) and its end
@@ -493,7 +494,7 @@ fn buildDubins(s: *Sketch, a: Allocator, ci: usize, u: Point, arrive: f64) Error
     );
     var path: std.ArrayList(GeomId) = .empty;
     // Each piece's geometry, and its ends in path order.
-    var prev: ?struct { g: GeomId, end: PointRef, arc: bool } = null;
+    var prev: ?struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, end: PointRef, arc: bool } = null;
     var first = true;
     for (rt.items(), 0..) |pc, k| {
         if (pc.length() < 1e-6 and !(k == 0 or k + 1 == rt.n)) continue;

@@ -8,8 +8,8 @@
         // uses gom4z): sketch elements and constraints are its objects.
         // Pinned by commit; a package depending on both pins the same one.
         .gom4z = .{
-            .url = "git+https://github.com/Mnemopyx/gom4z#e445e954d06f726c369c7f1823b86a2116527aba",
-            .hash = "gom4z-0.1.0-EMBLUQ9cCACnNg2y3T82io5satfI4688TXBGHIQWvoE8",
+            .url = "git+https://github.com/Mnemopyx/gom4z#ec07b220ffac926db26ab1c348d62da24dd03e74",
+            .hash = "gom4z-0.1.0-EMBLUT9jCAAUc6e2XNyL3YXIPBkREolDpHSRQwJ6ezsg",
         },
         // Prebuilt OCCT 8.0.1, x86_64 Linux (glibc 2.28), baseline CPU,
         // built with zig 0.17.0 by the OCCT prebuilt workflow (a build

@@ -179,7 +179,7 @@ pub const Sketch = struct {
 
     pub const _fields = .{ .outside = .unsaved };
 
-    pub const PictureLink = struct { group: GroupId, name: []const u8 = "", image: u128 = 0 };
+    pub const PictureLink = struct { pub const _fields = .{ .group = .{ .index_of = group.Group } }; group: GroupId, name: []const u8 = "", image: u128 = 0 };
     pub const OutsideValue = struct { name: []const u8, value: f64 };
 
     /// The dotted names its parameters' and dimensions' expressions use

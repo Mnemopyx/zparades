@@ -33,7 +33,7 @@ pub const Error = root.Error || group.Error || error{ NotAnObject, TooFewBindPoi
 
 /// Old geometry to new, after an object is made again (`to` null: gone).
 pub const Remap = struct {
-    pairs: std.ArrayList(struct { from: GeomId, to: ?GeomId }) = .empty,
+    pairs: std.ArrayList(struct { pub const _fields = .{ .from = .{ .index_of = root.Geometry }, .to = .{ .index_of = root.Geometry } }; from: GeomId, to: ?GeomId }) = .empty,
     /// Constraints from outside dropped, their part being gone.
     dropped: usize = 0,
     /// In: pieces held outside the sketch on its geometry (a drawing's
@@ -45,7 +45,7 @@ pub const Remap = struct {
     /// `part`, `piece`).
     run: ?Run = null,
 
-    pub const Run = struct { geom: GeomId, cols: bool, from: []const u32, to: []const u32 };
+    pub const Run = struct { pub const _fields = .{ .geom = .{ .index_of = root.Geometry } }; geom: GeomId, cols: bool, from: []const u32, to: []const u32 };
 
     pub fn deinit(r: *Remap, a: Allocator) void {
         r.pairs.deinit(a);

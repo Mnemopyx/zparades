@@ -30,6 +30,7 @@ const Error = root.Error;
 /// An array's geometry, by ID: enough to find its cells as solved.
 pub const Refs = union(enum) {
     polar: struct {
+        pub const _fields = .{ .centre = .{ .index_of = root.Geometry }, .first = .{ .index_of = root.Geometry }, .second = .{ .index_of = root.Geometry }, .outer = .{ .index_of = root.Geometry } };
         centre: GeomId,
         /// The first radial border (column 0's anticlockwise side) and the
         /// next (clockwise from it).
@@ -38,7 +39,7 @@ pub const Refs = union(enum) {
         /// The outer ring (a circle, or an arc).
         outer: GeomId,
     },
-    rect: struct { left: GeomId, right: GeomId, top: GeomId, bottom: GeomId },
+    rect: struct { pub const _fields = .{ .left = .{ .index_of = root.Geometry }, .right = .{ .index_of = root.Geometry }, .top = .{ .index_of = root.Geometry }, .bottom = .{ .index_of = root.Geometry } }; left: GeomId, right: GeomId, top: GeomId, bottom: GeomId },
 };
 
 /// Its cells as solved: a polar array's centre, its first border's angle
