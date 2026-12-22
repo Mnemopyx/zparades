@@ -861,7 +861,7 @@ pub const Sketch = struct {
     /// space from `gpa`.
     pub fn solve(s: *Sketch, gpa: Allocator) Error!solver.Result {
         s.applyExpressions();
-        const res = try solver.solve(s, gpa);
+        const res = try solver.solveHolding(s, gpa);
         s.updateReferences();
         return res;
     }

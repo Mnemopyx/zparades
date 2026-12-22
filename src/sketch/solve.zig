@@ -45,6 +45,247 @@ fn problem(s: *Sketch) cs.solve.Problem {
     return .{ .vars = s.vars.items, .fixed = s.fixed.items };
 }
 
+/// A sketch's rows with extra constraints after its own (holds for one
+/// solve): an extra one is owned by its index past the sketch's.
+const RowsWith = struct {
+    s: *Sketch,
+    all: []const root.Constraint,
+
+    pub fn rows(ctx: RowsWith, out: *cs.solve.Rows) !void {
+        try ctx.s.store().rows(ctx.all, out);
+    }
+};
+
+/// A library object's parameter that gave in the last `solveHolding`: so
+/// it can be said (Mnemopyx 2026-12-21: report what gave).
+pub const Gave = struct { object: root.GroupId, param: u32 };
+
+/// What gave in the last `solveHolding` (the first few), and how many.
+pub var last_gave: [8]Gave = undefined;
+pub var last_gave_n: usize = 0;
+/// Whether the last `solveHolding` was refused for turning an object
+/// inside out (its values put back).
+pub var last_turned_over: bool = false;
+/// Whether the last `solveHolding` was refused for leaving an object's
+/// side no length (a round-rect's height down to twice its radius: the
+/// shape its own constraints describe is gone; its values put back).
+pub var last_no_room: bool = false;
+
+/// Solves the sketch as `solve` does, with every library object's
+/// parameters held where they are as soft values (Mnemopyx 2026-12-21: a
+/// round-rect's corner radius is a value nonetheless; it changes only when
+/// there is no other way). The constraints are required; the holds give,
+/// one at a time and only those that conflict, sizes before radii; then
+/// nothing moves that need not. A solve that turns an object inside out (a
+/// round-rect's side reversed or a corner flipped) is refused: its values
+/// are put back and it reads as not solved.
+pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
+    last_gave_n = 0;
+    last_turned_over = false;
+    last_no_room = false;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lib = root.library;
+    const Hold = struct { c: root.Constraint, object: root.GroupId, param: u32, keep: u8, m: root.Constraint, v: f64, limit: bool = false };
+    var holds: std.ArrayList(Hold) = .empty;
+    var dropped: std.ArrayList(Hold) = .empty;
+    var objects: std.ArrayList(root.GroupId) = .empty;
+    for (s.groups.list.items, 0..) |g, gi| {
+        if (g.removed or g.kind != .library) continue;
+        const id: root.GroupId = @intCast(gi);
+        try objects.append(a, id);
+        for (g.paramList()) |q| {
+            const now = lib.measure(s, q.measure) orelse continue;
+            // A radius keeps longest.
+            const keep: u8 = switch (q.measure.kind) {
+                .radius, .diameter => 1,
+                else => 0,
+            };
+            try holds.append(a, .{ .c = lib.heldAt(s, q.measure, now), .object = id, .param = q.id, .keep = keep, .m = q.measure, .v = now });
+        }
+    }
+    if (holds.items.len == 0) return solve(s, gpa);
+    const saved = try a.dupe(f64, s.vars.items);
+    const n0 = s.constraints.items.len;
+    var res: Result = undefined;
+    while (true) {
+        const all = try a.alloc(root.Constraint, n0 + holds.items.len);
+        @memcpy(all[0..n0], s.constraints.items);
+        for (holds.items, all[n0..]) |h, *c| c.* = h.c;
+        res = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+        if (res.solved or holds.items.len == 0) break;
+        // Which holds stand in the way: of those, the readiest gives.
+        @memcpy(s.vars.items, saved);
+        var an_arena: std.heap.ArenaAllocator = .init(gpa);
+        defer an_arena.deinit();
+        const an = cs.solve.analyse(gpa, an_arena.allocator(), problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+        // Those in the way, readiest first: the first whose giving alone
+        // lets it solve gives; when none alone does, the readiest gives and
+        // the rest are tried again.
+        var cands: std.ArrayList(usize) = .empty;
+        for (an.conflicting) |o| {
+            if (o.kind == cs.solve.Owner.internal or o.index < n0) continue;
+            const i = o.index - n0;
+            if (i < holds.items.len and std.mem.indexOfScalar(usize, cands.items, i) == null) try cands.append(a, i);
+        }
+        // None in the way by rank (a limit, not a dependency: a height
+        // under twice the radius): any of them may be.
+        const limit = cands.items.len == 0;
+        if (limit) for (0..holds.items.len) |i| try cands.append(a, i);
+        std.mem.sort(usize, cands.items, holds.items, struct {
+            fn lt(hs: []const Hold, x: usize, y: usize) bool {
+                return hs[x].keep < hs[y].keep;
+            }
+        }.lt);
+        var pick: ?usize = null;
+        for (cands.items) |i| {
+            const without = try a.alloc(root.Constraint, n0 + holds.items.len - 1);
+            @memcpy(without[0..n0], s.constraints.items);
+            var k: usize = n0;
+            for (holds.items, 0..) |h, j| if (j != i) {
+                without[k] = h.c;
+                k += 1;
+            };
+            const r = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = without }) catch |e| return @as(root.Error, @errorCast(e));
+            // Solved only by turning an object inside out is not solved.
+            const ok = r.solved and !turnedAny(s, objects.items, saved);
+            @memcpy(s.vars.items, saved);
+            if (ok) {
+                pick = i;
+                break;
+            }
+        }
+        if (pick == null and cands.items.len > 0) pick = cands.items[0];
+        if (pick) |i| {
+            // Said only when it gave at a limit: one a constraint sets
+            // outright (the height a new dimension gives) is what was asked.
+            if (limit and last_gave_n < last_gave.len) {
+                last_gave[last_gave_n] = .{ .object = holds.items[i].object, .param = holds.items[i].param };
+                last_gave_n += 1;
+            }
+            var d = holds.orderedRemove(i);
+            d.limit = limit;
+            try dropped.append(a, d);
+        } else {
+            // None of them in particular: solved as before, without holds.
+            res = cs.solve.solve(gpa, problem(s), Rows{ .s = s }) catch |e| return @as(root.Error, @errorCast(e));
+            break;
+        }
+    }
+    // Turned inside out (a side run backwards past its length; Mnemopyx
+    // 2026-12-21: a round-rect is by definition convex): the new values are
+    // walked to in steps, each from the last, and a side that goes past
+    // nothing at a step is held at (next to) nothing from there on, so the
+    // shape changes continuously: a radius shrinks with a height it no
+    // longer fits in, rather than a side turning over.
+    var stops: std.ArrayList(root.Constraint) = .empty;
+    if (res.solved and turnedAny(s, objects.items, saved)) {
+        @memcpy(s.vars.items, saved);
+        const from = try a.alloc(?f64, n0);
+        for (s.constraints.items, from) |c, *f| f.* = if (c.driving and c.isDimension()) lib.measure(s, c) else null;
+        const prev = try a.dupe(f64, saved);
+        const steps = 16;
+        step: for (1..steps + 1) |k| {
+            const t = @as(f64, @floatFromInt(k)) / steps;
+            var round: usize = 0;
+            while (round < 4) : (round += 1) {
+                const all = try a.alloc(root.Constraint, n0 + holds.items.len + stops.items.len);
+                for (s.constraints.items, all[0..n0], from) |c, *x, f| {
+                    x.* = c;
+                    const v0 = f orelse continue;
+                    switch (x.kind) {
+                        inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter, .angle, .path_length, .joint_angle => |*d| {
+                            const v1 = d.value;
+                            d.value = v0 + (v1 - v0) * t;
+                        },
+                        else => {},
+                    }
+                }
+                for (holds.items, all[n0 .. n0 + holds.items.len]) |h, *c| c.* = h.c;
+                @memcpy(all[n0 + holds.items.len ..], stops.items);
+                res = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+                if (!res.solved) break :step;
+                // A side gone past nothing at this step: held at (next to)
+                // nothing from here on, the step taken again.
+                var added = false;
+                for (objects.items) |id| {
+                    var buf: [16]root.GeomId = undefined;
+                    for (lib.reversedSides(s, id, saved, &buf)) |g| {
+                        // Next to nothing rather than nothing: a side of no
+                        // length has no direction for its corners to meet.
+                        const c: root.Constraint = .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = 1e-6 } } };
+                        const have = for (stops.items) |x| {
+                            if (std.meta.eql(x.kind, c.kind)) break true;
+                        } else false;
+                        if (!have) {
+                            try stops.append(a, c);
+                            added = true;
+                        }
+                    }
+                }
+                if (!added) break;
+                @memcpy(s.vars.items, prev);
+            }
+            @memcpy(prev, s.vars.items);
+        }
+    }
+    // Each that gave gives no more than it must: moved back toward its
+    // value as far as the rest still allow (a radius shrinks only to what
+    // the new height leaves room for), found by halving.
+    // Only those that gave at a limit: one that a constraint sets outright
+    // has nowhere to go back to.
+    if (res.solved and !turnedAny(s, objects.items, saved)) for (dropped.items) |d| {
+        if (!d.limit) continue;
+        const now = lib.measure(s, d.m) orelse continue;
+        if (@abs(now - d.v) < 1e-9) continue;
+        const best = try a.dupe(f64, s.vars.items);
+        var lo: f64 = 0;
+        var hi: f64 = 1;
+        for (0..36) |_| {
+            const mid = (lo + hi) / 2;
+            const all = try a.alloc(root.Constraint, n0 + holds.items.len + stops.items.len + 1);
+            @memcpy(all[0..n0], s.constraints.items);
+            for (holds.items, all[n0 .. n0 + holds.items.len]) |h, *c| c.* = h.c;
+            @memcpy(all[n0 + holds.items.len .. all.len - 1], stops.items);
+            all[all.len - 1] = lib.heldAt(s, d.m, now + (d.v - now) * mid);
+            @memcpy(s.vars.items, best);
+            const r = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+            if (r.solved and !turnedAny(s, objects.items, saved)) {
+                lo = mid;
+                @memcpy(best, s.vars.items);
+            } else hi = mid;
+        }
+        @memcpy(s.vars.items, best);
+        if (lo > 0) {
+            var h = d;
+            h.c = lib.heldAt(s, d.m, now + (d.v - now) * lo);
+            try holds.append(a, h);
+        }
+    };
+    if (res.solved) {
+        for (objects.items) |id| if (lib.sideOfNoLength(s, id)) {
+            @memcpy(s.vars.items, saved);
+            last_no_room = true;
+            last_gave_n = 0;
+            return .{ .solved = false, .residual = res.residual, .iterations = res.iterations };
+        };
+        for (objects.items) |id| if (lib.turnedOverSince(s, id, saved)) {
+            @memcpy(s.vars.items, saved);
+            last_turned_over = true;
+            last_gave_n = 0;
+            return .{ .solved = false, .residual = res.residual, .iterations = res.iterations };
+        };
+        try joinCoincident(s, gpa);
+    }
+    return res;
+}
+
+fn turnedAny(s: *const Sketch, objects: []const root.GroupId, before: []const f64) bool {
+    for (objects) |id| if (root.library.turnedOverSince(s, id, before)) return true;
+    return false;
+}
+
 /// Solves the sketch: changes its unknowns the least it can to make every
 /// residual zero. Not solved (with the least residual it found) when the
 /// constraints cannot all hold.

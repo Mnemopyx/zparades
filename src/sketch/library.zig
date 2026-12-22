@@ -80,6 +80,83 @@ pub fn value(s: *const Sketch, id: GroupId, pid: u32) Error!f64 {
     return measure(s, p.measure) orelse error.NoSuchGeometry;
 }
 
+/// The sides of object `id` (segments) now run backwards against the
+/// values `before`, into `buf`.
+pub fn reversedSides(s: *const Sketch, id: GroupId, before: []const f64, buf: []GeomId) []GeomId {
+    const g = object(s, id) catch return buf[0..0];
+    if (g.geometry.items.len < 2) return buf[0..0];
+    const v = s.vars.items;
+    var n: usize = 0;
+    for (g.geometry.items) |m| switch (s.geometry.items[m].kind) {
+        .segment => |sg| {
+            const nx = v[sg.b.x] - v[sg.a.x];
+            const ny = v[sg.b.y] - v[sg.a.y];
+            const ox = before[sg.b.x] - before[sg.a.x];
+            const oy = before[sg.b.y] - before[sg.a.y];
+            const ol = @sqrt(ox * ox + oy * oy);
+            if (ol > 0 and (nx * ox + ny * oy) / ol < -1e-7 and n < buf.len) {
+                buf[n] = m;
+                n += 1;
+            }
+        },
+        else => {},
+    };
+    return buf[0..n];
+}
+
+/// Whether a side (segment) of object `id` has (next to) no length: a
+/// round-rect whose height is twice its radius is not one its constraints
+/// can hold (its sides' directions are gone).
+pub fn sideOfNoLength(s: *const Sketch, id: GroupId) bool {
+    const g = object(s, id) catch return false;
+    if (g.geometry.items.len < 2) return false;
+    const v = s.vars.items;
+    for (g.geometry.items) |m| switch (s.geometry.items[m].kind) {
+        .segment => |sg| {
+            const dx = v[sg.b.x] - v[sg.a.x];
+            const dy = v[sg.b.y] - v[sg.a.y];
+            if (dx * dx + dy * dy < 1e-8) return true;
+        },
+        else => {},
+    };
+    return false;
+}
+
+/// `held` for other modules (the sketch's held solve).
+pub fn heldAt(s: *const Sketch, c: Constraint, v: f64) Constraint {
+    return held(s, c, v);
+}
+
+/// Whether object `id` is turned inside out against the values `before`
+/// (`turnedOver`), or, a round-rect, has a corner turned the other way (its
+/// arc's sweep across a half turn): not the object (Mnemopyx 2026-12-21: a
+/// round-rect is by definition convex).
+pub fn turnedOverSince(s: *const Sketch, id: GroupId, before: []const f64) bool {
+    const g = object(s, id) catch return false;
+    if (g.geometry.items.len < 2) return false;
+    if (turnedOver(s, g, before)) return true;
+    if (!std.mem.eql(u8, g.typeName(), round_rect)) return false;
+    const v = s.vars.items;
+    for (g.geometry.items) |m| switch (s.geometry.items[m].kind) {
+        .arc => |ar| {
+            const sw = struct {
+                fn f(x: []const f64, r: anytype) f64 {
+                    const ax = x[r.a.x] - x[r.c.x];
+                    const ay = x[r.a.y] - x[r.c.y];
+                    const bx = x[r.b.x] - x[r.c.x];
+                    const by = x[r.b.y] - x[r.c.y];
+                    var t = std.math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+                    if (t < 0) t += 2 * std.math.pi;
+                    return t;
+                }
+            }.f;
+            if ((sw(before, ar) < std.math.pi) != (sw(v, ar) < std.math.pi)) return true;
+        },
+        else => {},
+    };
+    return false;
+}
+
 /// Dimension `c` held at `v`: a driving constraint for one solve, on the
 /// side its points are on now (a distance to a line has one).
 fn held(s: *const Sketch, c: Constraint, v: f64) Constraint {
@@ -156,7 +233,11 @@ fn turnedOver(s: *const Sketch, g: *const group.Group, before: []const f64) bool
             const ny = v[sg.b.y] - v[sg.a.y];
             const ox = before[sg.b.x] - before[sg.a.x];
             const oy = before[sg.b.y] - before[sg.a.y];
-            if (nx * ox + ny * oy < -1e-12) return true;
+            // Along the old direction, past nothing by more than a hair (a
+            // side shrunk to nothing, as a round-rect's is at the height of
+            // its corners, is not turned over).
+            const ol = @sqrt(ox * ox + oy * oy);
+            if (ol > 0 and (nx * ox + ny * oy) / ol < -1e-7) return true;
         },
         else => {},
     };
@@ -1645,4 +1726,37 @@ test "an arc slot, round or flat ends: centre, radius, width and ends free; para
         try testing.expectApproxEqAbs(25, std.math.hypot(o.x - c.x, o.y - c.y), 1e-6);
         try testing.expectApproxEqAbs(15, std.math.hypot(i.x - c.x, i.y - c.y), 1e-6);
     }
+}
+
+test "a round-rect's height set by a dimension keeps its radius; too small for its corners, refused" {
+    const gpa = testing.allocator;
+    var s = try Sketch.init(gpa);
+    defer s.deinit(gpa);
+    const id = try addRoundRect(&s, gpa, .corners, .{ .x0 = 0, .y0 = 0, .x1 = 40, .y1 = 30 }, 6, false);
+    _ = try s.solve(gpa);
+    const first = (try object(&s, id)).geometry.items[0];
+    const ci: root.ConstraintId = @intCast(s.constraints.items.len);
+    _ = try s.addConstraint(gpa, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + RoundRect.top, .role = .start }, .line = first + RoundRect.bottom, .value = 20 } } });
+    var res = try s.solve(gpa);
+    try testing.expect(res.solved);
+    try testing.expectApproxEqAbs(20, try value(&s, id, try param(&s, id, "h")), 1e-6);
+    try testing.expectApproxEqAbs(40, try value(&s, id, try param(&s, id, "w")), 1e-6);
+    try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
+    // The height is what was asked: nothing gave to fit.
+    try testing.expectEqual(@as(usize, 0), root.solver.last_gave_n);
+    // Below twice the radius: the radius gives (and the solve holds no
+    // corner turned the other way), or the value is refused.
+    try s.setValue(ci, 8);
+    res = try s.solve(gpa);
+    // Its sides would have no length (a slot, not a round-rect): refused,
+    // nothing moved, its radius kept.
+    try testing.expect(!res.solved);
+    try testing.expect(root.solver.last_no_room);
+    try testing.expectApproxEqAbs(20, try value(&s, id, try param(&s, id, "h")), 1e-6);
+    try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
+    // 14: room for its corners, the radius kept.
+    try s.setValue(ci, 14);
+    res = try s.solve(gpa);
+    try testing.expect(res.solved);
+    try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
 }
