@@ -12,7 +12,7 @@
 //! caller drawing at a fixed size on screen divides its pixels by the zoom.
 
 const std = @import("std");
-const topo = @import("zparades");
+const topo = @import("zparades_2d");
 const geom = topo.curve;
 
 const Point = geom.Point;

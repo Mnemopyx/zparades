@@ -10,6 +10,7 @@ Zig 0.17.0. OCCT 8.0.1 comes as a prebuilt static archive per target (`occt_<arc
 
 ```sh
 zig build test                         # the library tests (-Dtest-filter=constraint: only those whose names hold it)
+zig build test-2d                      # the plane's alone: zparades_2d, zparades_constraint, zparades_sketch
 zig build occt-test                    # the OCCT side, checked against exact volumes and areas
 zig build occt-test -Docct=<prefix>    # against an OCCT built with scripts/build-occt.sh
 zig build install -Dtarget=x86_64-windows-gnu   # the OCCT test for Windows, in zig-out/bin (run it under Wine)
@@ -20,12 +21,14 @@ As a dependency (`zig fetch --save git+https://github.com/Mnemopyx/zparades#<com
 
 ```zig
 const zp = b.dependency("zparades", .{ .target = target, .optimize = optimize });
-mod.addImport("zparades", zp.module("zparades"));            // also zparades_constraint, zparades_sketch
+mod.addImport("zparades", zp.module("zparades"));            // also zparades_2d, zparades_constraint, zparades_sketch
 if (zp.builder.modules.get("zparades_occt")) |occt|           // links OCCT into whatever imports it
     mod.addImport("zparades_occt", occt)
 else
     step.dependOn(zp.builder.top_level_steps.get("occt").?.step);   // fetching, or no OCCT for the target: says why
 ```
+
+For 2D alone, pass `.solids = false` among the dependency's options and import `zparades_2d`, `zparades_constraint` and `zparades_sketch`: OCCT is then neither fetched nor linked.
 
 Pass `.occt = "<prefix>"` among the dependency's options for an OCCT install. To work on zparades and a package using it at once, build that package with `zig build --fork=<path to zparades>`.
 
@@ -36,26 +39,40 @@ Ideas recorded but not planned: [docs/potential-directions.md](docs/potential-di
 The OCCT archives are made by `.github/workflows/occt-prebuilt.yml` (dispatch it on `main`: Actions › OCCT prebuilt, or `gh api -X POST repos/Mnemopyx/zparades/actions/workflows/occt-prebuilt.yml/dispatches -f ref=main`), which builds with `scripts/build-occt.sh`, checks zparades against the result, packages it with `scripts/package-occt.sh` and publishes a release; record each archive with `zig fetch --save=occt_<arch>_<os>_<abi> <its URL>`. The two archives named today were published by Graven's repository before the split (the same recipe, `440d5892`).
 
 
+## The modules
+
+Each knows only of those above it, so the plane's three can be used, and later moved to a repository of their own, without the rest (Mnemopyx, 2026-12-23).
+
+| Module | What | Needs |
+| --- | --- | --- |
+| `zparades_2d` (`src/2d/`) | The plane's geometry: curves, wires, faces, exact booleans, planar operations, paths built step by step, units | gom4z (units) |
+| `zparades_constraint` (`src/constraint/`), `zparades_sketch` (`src/sketch/`) | Constraints and the solver; parametric sketches. The two import each other, so they go together | `zparades_2d`, gom4z (classes, references, saved form) |
+| `zparades` (`src/root.zig`, `block.zig`, `rpc.zig`) | The builder of solids and remote calls; names everything in `zparades_2d` again | `zparades_2d`; 3D through an engine passed in |
+| `zparades_occt` (`src/occt/`) | OCCT: the builder's 3D engine, solids, meshes, STEP, glTF, OBJ | `zparades`, OCCT 8.0.1 |
+
+The three 2D modules are kept apart rather than made one: they are separate roots, so a type keeps the name it has always had. A type or a function added to `zparades_2d`'s root is named in `src/root.zig` too (a test fails if one is missing).
+
 ## What is in it
 
 The library's sources are under `src/` (the paths below are relative to it); `build.zig`, the scripts, the docs and the examples are beside it.
 
 | File | What |
 | --- | --- |
-| `curve.zig` | The curves everything is made of: `Point`, `Segment` (line, quadratic and cubic Bézier, exact conic), `Wire` (from `wire.zig`), `Region` (wires and a fill rule; was `Outline`), `Box`, `Affine`, `Transform`, arcs and elliptical arcs as exact conics. Graven's `geom` re-exports them (moved from `lib/geom/root.zig`, 2026-12-07) |
-| `builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08); the expression table (`constraint/exprs.zig`) serves its `Resolver`, Wasm extensions draw through it (`path_*` imports) |
-| `wire.zig` | `Name`, `Edge`, `Vertex`, `Wire`, `Measure`: the one path type, segments with optional parallel names (Graven's contours and the topology's wires became one, 2026-12-07) |
-| `boolean.zig` | Exact booleans of outlines (sub-curves exact, arcs kept as arcs, results traced to their sources), point-in-outline, clipping (moved from `lib/geom`) |
-| `arclength.zig` | Lengths along curves and places at lengths along a path (moved from `lib/geom`) |
-| `root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
-| `fill.zig`, `earcut.zig`, `grow.zig`, `simplify.zig`, `dubins.zig`, `path.zig`, `stroke.zig`, `wrap.zig`, `trim.zig`, `tessellate.zig` | Planar operations (moved from Graven's `lib/geom`, 2026-12-10; `geom` re-exports them): overlap removal, triangulation with holes, outline growth, simplification to a tolerance, bounded-bend routes, polyline paths (nearest point, inside, area), strokes as outlines, wraps round points, open paths trimmed at their ends, tessellations |
-| `exact.zig`, `exact_tests.zig` | The exact backend: `Backend` over `boolean.zig`, each result edge named after its input edge (was Graven's `lib/topo_exact`, 2026-12-10) |
+| `2d/curve.zig` | The curves everything is made of: `Point`, `Segment` (line, quadratic and cubic Bézier, exact conic), `Wire` (from `wire.zig`), `Region` (wires and a fill rule; was `Outline`), `Box`, `Affine`, `Transform`, arcs and elliptical arcs as exact conics. Graven's `geom` re-exports them (moved from `lib/geom/root.zig`, 2026-12-07) |
+| `2d/builder.zig` | `Builder` and `Path`: paths built step by step (line, arc by centre, through three points, tangent, cubic), each number a constant or an expression reference resolved when evaluated; edges named after their steps (2026-12-08); the expression table (`constraint/exprs.zig`) serves its `Resolver`, Wasm extensions draw through it (`path_*` imports) |
+| `2d/wire.zig` | `Name`, `Edge`, `Vertex`, `Wire`, `Measure`: the one path type, segments with optional parallel names (Graven's contours and the topology's wires became one, 2026-12-07) |
+| `2d/boolean.zig` | Exact booleans of outlines (sub-curves exact, arcs kept as arcs, results traced to their sources), point-in-outline, clipping (moved from `lib/geom`) |
+| `2d/arclength.zig` | Lengths along curves and places at lengths along a path (moved from `lib/geom`) |
+| `2d/root.zig` | `Vertex`, `Edge` (line, quadratic or cubic Bézier, exact conic), `Wire`, `Face`; `Name` (the caller's key for a source curve and the part of it an edge covers, carried through every operation); `Backend` with `fuse`, `cut`, `common`; wires and faces from loose edges (`closedWires`, `facesOf`, `facesEvenOdd`), lengths and places along a wire |
+| `2d/`: `fill.zig`, `earcut.zig`, `grow.zig`, `simplify.zig`, `dubins.zig`, `path.zig`, `stroke.zig`, `wrap.zig`, `trim.zig`, `tessellate.zig` | Planar operations (moved from Graven's `lib/geom`, 2026-12-10; `geom` re-exports them): overlap removal, triangulation with holes, outline growth, simplification to a tolerance, bounded-bend routes, polyline paths (nearest point, inside, area), strokes as outlines, wraps round points, open paths trimmed at their ends, tessellations |
+| `2d/exact.zig`, `2d/exact_tests.zig` | The exact backend: `Backend` over `boolean.zig`, each result edge named after its input edge (was Graven's `lib/topo_exact`, 2026-12-10) |
 | `constraint/` | Constraints (was Graven's `lib/constraint`, 2026-12-10; module `zparades_constraint`, made by `constraintModule`): unknowns, the least-change solver and its analysis, dual numbers, expressions as text and their table (the program using zparades reads them: it sets `expr.reader`; Graven compiles them), dimensions as drawn, the geometry and every constraint kind over it, groups |
 | `sketch/block.zig` | Sketch blocks (2026-12-10, the owner: block-based construction): `Block` records steps (`rectangle`, `line` by length and angle, `circle`), every number a `Length` or an `Angle`: a plain one, an input (`b.length("w")`, given with `set`), or one a Zig function works out from others (`b.lengthOf(.{w}, half)`; Mnemopyx, 2026-12-23), each step returning a typed reference whose points the next steps use (`plate.corner(.top_right)`, `lever.end()`); `try b.end()` evaluates, makes the sketch with each step's constraints and solves it, `failure()` names the step and the line (`b.at(@src())`). Changing inputs is a block too: after `end`, `set` only records; reading the sketch (`physical`, `where`, `value`, `sync`) works out what the changes reach, gives every dimension its value and solves once, a change it cannot take undone whole (`rejected`), `generation` counting the solves |
 | `sketch/` | Parametric sketches (was Graven's `lib/sketch`, 2026-12-10; module `zparades_sketch`, made by `sketchModule`): geometry held by constraints and solved together, composite and library objects, fillets, pieces, wires and faces from a sketch, paths from the builder; `sketch/geom.zig` names the curves and planar operations it uses |
+| `root.zig` | The module `zparades`: `block`, `rpc`, and everything in `zparades_2d` named again |
 | `block.zig` | The library's builder (the owner, 2026-12-10: its interface is Zig, block-oriented): `Block` records operations (path, wire, face, fuse, cut, common in 2D; extrude, cut, sweep in 3D) and hands back lazy references typed by what they make (`Ref(.wire)`, `Ref(.faces)`, `Ref(.solid)`); `try b.end()` runs them, `b.eval(ref)` runs up to one, `b.failure()` names the operation, its source line (`b.at(@src())`) and the engine's reason. Operations are plain data with stable IDs, versions and input hashes: the saved action program for geometry. 3D runs through `Solids`, an engine the caller passes |
 | `rpc.zig` | Remote calls (MCP, extensions): wrappers generated at compile time from `block.api` (each parameter filled from the session or from an argument by its type), values on the host behind handles (index + generation), domains checked here only: one shared set, each `Interface` exposing some, each `Session` granted some of those; `block.Binding` names each function and its parameters; `callJson` and `writeTools` serve MCP; Graven's Wasm imports (`bridge/occt/wasm_geom.zig`) are adapters onto it |
-| `tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
+| `2d/tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/bind/spec.zig`, `occt/bind/gen.zig` | The direct-binding generator (2026-12-10): `zig build occt-bind -Dbind` reads, for Linux and Windows, clang's syntax tree of OCCT's headers (`zig c++ -Xclang -ast-dump=json`), its record and vtable layouts and every archive's symbol index, and writes `direct.zig` and `direct.cpp` for what `spec.zig` lists. OCCT 8 specific, not a general C++ binder |
 | `occt/direct.zig`, `occt/direct.cpp` | Generated. Classes as their C++ layouts (value classes with fields, others as blocks of their size); methods called by mangled symbol (Itanium ABI: `this` first, hidden return pointer for non-trivial returns), virtual ones through their vtable slot, only inline/implicit ones through a C++ thunk; template members instantiated in direct.cpp and called by symbol. Every throwing call runs in one C++ catch frame that maps the whole Standard_Failure hierarchy (110 classes) to a Zig error set. direct.cpp static_asserts every size, offset, base and triviality; `zparades_occt_check_slots` checks every vtable slot (occt-test) |
 | `occt/rt.zig` | The runtime under direct.zig: `guard` (the catch frame's Zig side), `Handle(T)` (OCCT's intrusive count done in Zig, `Delete()` through the vtable), base casts |
@@ -71,11 +88,12 @@ The library's sources are under `src/` (the paths below are relative to it); `bu
 
 ## What it depends on
 
-1. **Nothing of Graven's for its curves** (since 2026-12-07). The basic types, arc lengths and the exact booleans moved here from `lib/geom`, and `geom` now imports topo and re-exports them, so the rest of Graven is unchanged. The module needs only Zig's standard library. Fold step 2a (same day): `Contour` is now the named `Wire`, and every boolean carries names (`boolean.Source` and `combineTraced` are gone). Step 2b: `Outline` became `Region` (`wires`, `fill`). Step 2c: native arcs (`Segment.arc`, `curve.Arc`: an ellipse's arc kept whole, centre, conjugate semi-diameters, start angle and sweep, its ends exact); sketches and `Edge.arc` make one arc per arc drawn; the booleans cut arcs as arcs; SVG output still takes them as conics; the OCCT shim takes them whole (`OS_ARC`, built as OCCT circles and ellipses, read back so; 2026-12-08).
-2. **OCCT 8.0.1, as prebuilt static archives** (only the `zparades_occt` module and its test). Named in `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`.
-3. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
-4. ~~The OCCT test's second backend.~~ Since 2026-12-10 the exact backend is the library's own (`topo.exact`), so `occt/test.zig` needs nothing of Graven's (its STEP-in-a-block check reads the STEP file it wrote, not one of Graven's examples).
-5. ~~Two small Graven-isms in the shim.~~ The shim is gone (2026-12-10); glTF's generator name is the caller's.
+1. **Nothing of Graven's for its curves** (since 2026-12-07). The basic types, arc lengths and the exact booleans moved here from `lib/geom`, and `geom` now imports topo and re-exports them, so the rest of Graven is unchanged. The module needs only Zig's standard library and, for units, gom4z (2). Fold step 2a (same day): `Contour` is now the named `Wire`, and every boolean carries names (`boolean.Source` and `combineTraced` are gone). Step 2b: `Outline` became `Region` (`wires`, `fill`). Step 2c: native arcs (`Segment.arc`, `curve.Arc`: an ellipse's arc kept whole, centre, conjugate semi-diameters, start angle and sweep, its ends exact); sketches and `Edge.arc` make one arc per arc drawn; the booleans cut arcs as arcs; SVG output still takes them as conics; the OCCT shim takes them whole (`OS_ARC`, built as OCCT circles and ellipses, read back so; 2026-12-08).
+2. **gom4z** (the Graven Object Model, MIT; since 2026-12-20), pinned by commit in `build.zig.zon`: constraints and sketches use its classes, typed references, method dispatch and saved form; `2d/units.zig` its units. It depends on nothing itself.
+3. **OCCT 8.0.1, as prebuilt static archives** (only the `zparades_occt` module and its test). Named in `build.zig.zon`, made by `scripts/build-occt.sh` and `scripts/package-occt.sh`, published by `.github/workflows/occt-prebuilt.yml`.
+4. **Zig 0.17.0 and its libc++.** An archive is tied to the zig that built it (MANIFEST `zig=`).
+5. ~~The OCCT test's second backend.~~ Since 2026-12-10 the exact backend is the library's own (`topo.exact`), so `occt/test.zig` needs nothing of Graven's (its STEP-in-a-block check reads the STEP file it wrote, not one of Graven's examples).
+6. ~~Two small Graven-isms in the shim.~~ The shim is gone (2026-12-10); glTF's generator name is the caller's.
 
 Nothing else: no Graven document model, fonts, platform layer or GUI.
 

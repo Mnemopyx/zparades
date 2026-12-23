@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const expr = @import("expr.zig");
-const topo = @import("zparades");
+const topo = @import("zparades_2d");
 
 const Allocator = std.mem.Allocator;
 pub const ExprId = topo.builder.ExprId;

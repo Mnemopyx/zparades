@@ -1,5 +1,6 @@
-//! zparades' build: its modules (`zparades`, `zparades_constraint`,
-//! `zparades_sketch`, and `zparades_occt`, which links OCCT), the OCCT it
+//! zparades' build: its modules (`zparades_2d`, `zparades_constraint` and
+//! `zparades_sketch` for the plane; `zparades`, the builder of solids; and
+//! `zparades_occt`, which links OCCT), the OCCT it
 //! links (a prebuilt archive per target named in build.zig.zon, or an
 //! install prefix with `-Docct=<prefix>`), the generated direct bindings to
 //! OCCT (occt/direct.zig, .cpp) and the tests.
@@ -16,6 +17,10 @@
 //! `zparades_occt` is missing while the target's OCCT archive is being
 //! fetched (the build runs again once it is) and when the target has none;
 //! the `occt` step then fails, saying why and what to do.
+//!
+//! A package that needs only 2D passes `.solids = false`: OCCT is then
+//! neither fetched nor linked, and only the plane's modules and `zparades`
+//! are made.
 
 const std = @import("std");
 
@@ -28,26 +33,37 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const occt_prefix = b.option([]const u8, "occt", "OCCT install prefix, instead of the prebuilt archive for the target");
+    const solids = b.option(bool, "solids", "Make zparades_occt, fetching the target's OCCT (default); false for 2D alone") orelse true;
     const test_filter = b.option([]const u8, "test-filter", "Run only the tests whose names contain this");
     const filters: []const []const u8 = if (test_filter) |f| b.dupeStrings(&.{f}) else &.{};
 
     const gom = b.dependency("gom4z", .{ .target = target, .optimize = optimize }).module("gom4z");
-    const topo = module(b, target, optimize, gom);
-    const constraint = constraintModule(b, target, optimize, topo, gom);
-    const sketch = sketchModule(b, target, optimize, topo, constraint, gom);
+    const plane = planeModule(b, target, optimize, gom);
+    const constraint = constraintModule(b, target, optimize, plane, gom);
+    const sketch = sketchModule(b, target, optimize, plane, constraint, gom);
     // Composite types (constraint/objects.zig) declare operations over a
     // sketch: the two modules import each other.
     constraint.addImport("zparades_sketch", sketch);
+    const topo = module(b, target, optimize, plane);
 
-    const test_step = b.step("test", "Run the library tests (zparades, constraint, sketch)");
-    for ([_]*std.Build.Module{ topo, constraint, sketch }) |mod|
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
+    const test_step = b.step("test", "Run the library tests (2D, constraint, sketch, zparades)");
+    const test_2d_step = b.step("test-2d", "Run the plane's tests alone (2D, constraint, sketch)");
+    for ([_]*std.Build.Module{ plane, constraint, sketch }) |mod|
+        test_2d_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = mod })).step);
+    test_step.dependOn(test_2d_step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .filters = filters, .root_module = topo })).step);
 
     bindStep(b);
 
     // OCCT: zparades_occt and its test, or a step saying why not.
     const occt_step = b.step("occt", "Check that OCCT resolves for the target (fails, saying why, when it does not)");
     const occt_test_step = b.step("occt-test", "Build and run the OCCT test (solids, STEP, meshes, the OCCT backend against the exact one)");
+    if (!solids) {
+        const off = &b.addFail("OCCT is left out of this build (solids is false)").step;
+        occt_step.dependOn(off);
+        occt_test_step.dependOn(off);
+        return;
+    }
     switch (resolveOcct(b, target, occt_prefix)) {
         .ok => |occt| {
             const backend = occtBackend(b, target, optimize, topo);
@@ -70,40 +86,53 @@ pub fn build(b: *std.Build) void {
     }
 }
 
-/// The topology module itself: it needs nothing but Zig's standard
-/// library and gom4z (its curves are its own, `curve.zig`).
-pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gom: *std.Build.Module) *std.Build.Module {
-    return b.addModule("zparades", .{
-        .root_source_file = here(b, "root.zig"),
+/// The plane's geometry (`2d/`; a module of its own since 2026-12-23,
+/// Mnemopyx): curves, wires, faces, exact booleans, planar operations, paths
+/// built step by step, units. It needs nothing but Zig's standard library
+/// and gom4z, and never the builder of solids or OCCT.
+pub fn planeModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, gom: *std.Build.Module) *std.Build.Module {
+    return b.addModule("zparades_2d", .{
+        .root_source_file = here(b, "2d/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{.{ .name = "gom4z", .module = gom }},
     });
 }
 
+/// The builder of solids and remote calls (`block.zig`, `rpc.zig`), with
+/// everything in `plane` named again.
+pub fn module(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, plane: *std.Build.Module) *std.Build.Module {
+    return b.addModule("zparades", .{
+        .root_source_file = here(b, "root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "zparades_2d", .module = plane }},
+    });
+}
+
 /// The constraint library (`constraint/`, moved from Graven's
 /// `lib/constraint`, 2026-12-10): unknowns, the least-change solver and its
 /// analysis, dimensions, units and expressions, the geometry and every
-/// constraint kind over it. Needs only `topo`.
-pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
+/// constraint kind over it. Needs only `plane` and gom4z.
+pub fn constraintModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, plane: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades_constraint", .{
         .root_source_file = here(b, "constraint/root.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{ .{ .name = "zparades", .module = topo }, .{ .name = "gom4z", .module = gom } },
+        .imports = &.{ .{ .name = "zparades_2d", .module = plane }, .{ .name = "gom4z", .module = gom } },
     });
 }
 
 /// Parametric sketches (`sketch/`, moved from Graven's `lib/sketch`,
 /// 2026-12-10): geometry held by constraints, solved together; composite
 /// and library objects, fillets, pieces, wires and faces from a sketch.
-pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, constraint: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
+pub fn sketchModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, plane: *std.Build.Module, constraint: *std.Build.Module, gom: *std.Build.Module) *std.Build.Module {
     return b.addModule("zparades_sketch", .{
         .root_source_file = here(b, "sketch/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_2d", .module = plane },
             .{ .name = "zparades_constraint", .module = constraint },
             .{ .name = "gom4z", .module = gom },
         },

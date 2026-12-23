@@ -31,9 +31,9 @@
 
 const std = @import("std");
 const root = @import("root.zig");
-const builder = @import("builder.zig");
-const exact = @import("exact.zig");
-const units = @import("units.zig");
+const builder = root.builder;
+const exact = root.exact;
+const units = root.units;
 
 const Allocator = std.mem.Allocator;
 const Wire = root.Wire;

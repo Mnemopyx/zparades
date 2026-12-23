@@ -18,7 +18,7 @@
 //! A sketch knows nothing of what uses it (tiles, panels).
 
 const std = @import("std");
-const topo = @import("zparades");
+const topo = @import("zparades_2d");
 const geom = @import("geom.zig");
 pub const constraint = @import("zparades_constraint");
 pub const dual = constraint.dual;

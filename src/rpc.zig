@@ -18,8 +18,8 @@
 const std = @import("std");
 const root = @import("root.zig");
 const block = @import("block.zig");
-const units = @import("units.zig");
-const builder = @import("builder.zig");
+const units = root.units;
+const builder = root.builder;
 
 const Allocator = std.mem.Allocator;
 const Wire = root.Wire;

@@ -33,8 +33,8 @@ const std = @import("std");
 const geometry = @import("geometry.zig");
 const gom = @import("gom4z");
 pub const objects = @import("objects.zig");
-const units = @import("zparades").units;
-const topo = @import("zparades");
+const units = @import("zparades_2d").units;
+const topo = @import("zparades_2d");
 const geom = topo.curve;
 
 const Allocator = std.mem.Allocator;
