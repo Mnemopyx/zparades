@@ -36,7 +36,12 @@ pub const Piece = root.geometry.Piece;
 /// lying on it), or where another curve crosses it, near `at`.
 pub const Cut = union(enum) {
     point: PointRef,
-    cross: struct { pub const _fields = .{ .other = .{ .index_of = root.Geometry } }; other: GeomId, other_part: Part = .{}, at: Point },
+    cross: struct {
+        pub const _fields = .{ .other = .{ .index_of = root.Geometry } };
+        other: GeomId,
+        other_part: Part = .{},
+        at: Point,
+    },
 };
 
 /// A piece as chosen: its curve, and its cuts in the curve's direction
@@ -281,7 +286,11 @@ fn carrier(s: *const Sketch, g: Geometry) ?Carrier {
 
 /// A curve of the sketch: a geometry, or one of a macro's curves by its
 /// index (a polar grid's ring or border).
-pub const Curve = struct { pub const _fields = .{ .geom = .{ .index_of = root.Geometry } }; geom: GeomId, part: Part = .{} };
+pub const Curve = struct {
+    pub const _fields = .{ .geom = .{ .index_of = root.Geometry } };
+    geom: GeomId,
+    part: Part = .{},
+};
 
 /// Curve `c` as a carrier; null when it is none (now).
 fn curveCarrier(s: *const Sketch, c: Curve) ?Carrier {
@@ -902,6 +911,17 @@ pub fn appendSegments(s: *const Sketch, a: Allocator, p: Piece, out: *std.ArrayL
     try between(a, k, p0, p1, out);
 }
 
+/// How far along curve `g` point `r` is (its carrier's parameter, an open
+/// arc's from its start); null when it is not on it.
+pub fn onCurve(s: *const Sketch, g: GeomId, r: PointRef) ?f64 {
+    const k = curveCarrier(s, .{ .geom = g }) orelse return null;
+    const q = s.point(r) catch return null;
+    const t = k.param(q);
+    if (!(k.off(q) < eps) or !k.within(t, eps)) return null;
+    // Just short of the start is the start.
+    return if (k.turns() and !k.closed() and t > k.sweepOf() + 1e-9 and t > std.math.pi) 0 else t;
+}
+
 /// Whether point `r` is held on curve `c`: its own point, or a
 /// constraint holds it there.
 fn heldOn(s: *const Sketch, r: PointRef, c: Curve) bool {
@@ -954,7 +974,14 @@ fn attachCut(s: *Sketch, a: Allocator, g: Curve, c: Cut, make: bool) root.Error!
 
 /// Where two curves cross: a place a constraint can name (the owner,
 /// 2026-11-26), made a point when it does (`attachCrossing`).
-pub const Crossing = struct { pub const _fields = .{ .a = .{ .index_of = root.Geometry }, .b = .{ .index_of = root.Geometry } }; a: GeomId, a_part: Part = .{}, b: GeomId, b_part: Part = .{}, at: Point };
+pub const Crossing = struct {
+    pub const _fields = .{ .a = .{ .index_of = root.Geometry }, .b = .{ .index_of = root.Geometry } };
+    a: GeomId,
+    a_part: Part = .{},
+    b: GeomId,
+    b_part: Part = .{},
+    at: Point,
+};
 
 /// Crossing `x` as a point: a construction point held on both curves by
 /// point-on constraints (one already there is used). With `make` off,

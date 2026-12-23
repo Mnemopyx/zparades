@@ -41,6 +41,8 @@ pub const symmetry = @import("symmetry.zig");
 pub const offset = @import("offset.zig");
 /// Curves trimmed back to their crossings, and extended to the next.
 pub const trim = @import("trim.zig");
+/// Paths followed through edits to the curves they run along.
+pub const outline = @import("outline.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
 /// chosen for ink and fills.
 pub const pieces = @import("pieces.zig");
@@ -200,7 +202,12 @@ pub const Sketch = struct {
 
     pub const _fields = .{ .last = .unsaved, .stop = .unsaved, .outside = .unsaved, .follow = .unsaved, .image_ops = .unsaved, .joints = .unsaved };
 
-    pub const PictureLink = struct { pub const _fields = .{ .group = .{ .index_of = group.Group } }; group: GroupId, name: []const u8 = "", image: u128 = 0 };
+    pub const PictureLink = struct {
+        pub const _fields = .{ .group = .{ .index_of = group.Group } };
+        group: GroupId,
+        name: []const u8 = "",
+        image: u128 = 0,
+    };
     pub const OutsideValue = struct { name: []const u8, value: f64 };
 
     /// The dotted names its parameters' and dimensions' expressions use
@@ -1300,7 +1307,6 @@ pub const Sketch = struct {
     }
 };
 
-
 test {
     _ = dual;
     _ = solver;
@@ -1314,6 +1320,7 @@ test {
     _ = composite;
     _ = library;
     _ = fillet;
+    _ = outline;
     _ = trim;
     _ = symmetry;
     _ = offset;

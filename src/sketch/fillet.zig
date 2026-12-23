@@ -27,6 +27,7 @@
 const std = @import("std");
 const geom = @import("geom.zig");
 const root = @import("root.zig");
+const outline = @import("outline.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = geom.Point;
@@ -47,7 +48,11 @@ pub const Kind = enum { fillet, chamfer };
 
 /// An edge, and a point on the side of the corner it keeps (a click on
 /// it, or its far end).
-pub const Edge = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, keep: Point };
+pub const Edge = struct {
+    pub const _fields = .{ .g = .{ .index_of = root.Geometry } };
+    g: GeomId,
+    keep: Point,
+};
 
 /// A corner between two straight edges: where their lines meet (`k`),
 /// and for each edge (`a`, `b`) the end trimmed (`end`), the way from the
@@ -58,7 +63,13 @@ pub const Corner = struct {
     a: Side,
     b: Side,
 
-    pub const Side = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, end: Role, u: Point, reach: f64 };
+    pub const Side = struct {
+        pub const _fields = .{ .g = .{ .index_of = root.Geometry } };
+        g: GeomId,
+        end: Role,
+        u: Point,
+        reach: f64,
+    };
 
     /// Half the angle between the edges at the corner (radians).
     pub fn half(c: Corner) f64 {
@@ -195,8 +206,15 @@ pub fn cornerAt(s: *const Sketch, p: PointRef) Error!Corner {
 }
 
 /// What a fillet or chamfer made: its object, and how many constraints at
-/// the corner were dropped as meaningless once it is cut (smooth joins).
-pub const Made = struct { pub const _fields = .{ .object = .{ .index_of = root.group.Group } }; object: GroupId, dropped: usize };
+/// the corner were dropped as meaningless once it is cut (smooth joins);
+/// and what became of the corner, for paths that turned there (the
+/// sketch's own have followed it).
+pub const Made = struct {
+    pub const _fields = .{ .object = .{ .index_of = root.group.Group } };
+    object: GroupId,
+    dropped: usize,
+    change: outline.Change,
+};
 
 /// Rounds (`fillet`, radius `size`) or cuts (`chamfer`, `size` from the
 /// corner along each edge) corner `c`, keeping the corner (see the file's
@@ -325,7 +343,9 @@ pub fn add(s: *Sketch, a: Allocator, c: Corner, kind: Kind, size: f64, construct
         .fillet => _ = try s.groups.addParam(a, id, "r", .length, .{ .kind = .{ .radius = .{ .g = piece, .value = 0 } } }),
         .chamfer => _ = try s.groups.addParam(a, id, "distance", .length, .{ .kind = .{ .distance = .{ .a = kr, .b = pa, .value = 0 } } }),
     }
-    return .{ .object = id, .dropped = dropped };
+    const change: outline.Change = .{ .corner = .{ .at = kr, .a = ra, .b = rb, .piece = piece } };
+    try outline.followAll(s, a, change);
+    return .{ .object = id, .dropped = dropped, .change = change };
 }
 
 fn sameRef(x: PointRef, y: PointRef) bool {

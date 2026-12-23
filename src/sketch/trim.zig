@@ -25,6 +25,7 @@ const std = @import("std");
 const geom = @import("geom.zig");
 const root = @import("root.zig");
 const pieces = @import("pieces.zig");
+const outline = @import("outline.zig");
 const composite = @import("composite.zig");
 
 const Allocator = std.mem.Allocator;
@@ -40,14 +41,16 @@ pub const Error = root.Error || root.group.Error || pieces.Error || error{ Locke
 
 /// What a trim or an extension left: the curve (null: all of it was taken
 /// away), the second one when it was cut in its middle, how many
-/// constraints were dropped as meaningless, and whether an object was
-/// exploded for it.
+/// constraints were dropped as meaningless, whether an object was exploded
+/// for it, and what became of the curve, for paths that ran along it (the
+/// sketch's own have followed it).
 pub const Made = struct {
     pub const _fields = .{ .geom = .{ .index_of = root.Geometry }, .second = .{ .index_of = root.Geometry } };
     geom: ?GeomId = null,
     second: ?GeomId = null,
     dropped: usize = 0,
     exploded: bool = false,
+    change: ?outline.Change = null,
 };
 
 /// Whether curve `g` can be trimmed or extended: `error.Locked` for
@@ -103,7 +106,7 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
     const at_end = !closed and !f.whole() and isAt(s, f.to.?, e1);
     if (f.whole() or (at_start and at_end)) {
         try s.removeGeometry(g);
-        return made;
+        return followed(s, a, made, .{ .cut = .{ .g = g } });
     }
     made.geom = g;
     const p0 = pieces.cutPoint(s, f.from.?) orelse return error.NoSuchPoint;
@@ -115,10 +118,10 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
         try hold(s, a, e0, f.to.?);
         try hold(s, a, e1, f.from.?);
     } else if (at_start) {
-        try moveEnd(s, a, e0, p1, &made);
+        _ = try moveEnd(s, a, e0, p1, &made);
         try hold(s, a, e0, f.to.?);
     } else if (at_end) {
-        try moveEnd(s, a, e1, p0, &made);
+        _ = try moveEnd(s, a, e1, p0, &made);
         try hold(s, a, e1, f.from.?);
     } else {
         const g2 = try split(s, a, g, p0, p1, &made);
@@ -131,7 +134,14 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
             else => |x| return x,
         };
     }
-    return made;
+    return followed(s, a, made, .{ .cut = .{ .g = g, .second = made.second } });
+}
+
+fn followed(s: *Sketch, a: Allocator, made: Made, c: outline.Change) Error!Made {
+    try outline.followAll(s, a, c);
+    var out = made;
+    out.change = c;
+    return out;
 }
 
 /// Runs the end of curve `g` nearer `q` on to the next curve it meets.
@@ -142,9 +152,9 @@ pub fn extend(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
     var made: Made = .{ .geom = g };
     try free(s, a, g, &made);
     const e: PointRef = .{ .geom = g, .role = r.role };
-    try moveEnd(s, a, e, r.to.at, &made);
+    const was = try moveEnd(s, a, e, r.to.at, &made);
     try hold(s, a, e, r.to.cut);
-    return made;
+    return if (was) |k| followed(s, a, made, .{ .run_on = .{ .end = e, .was = k } }) else made;
 }
 
 fn dist(p: Point, q: Point) f64 {
@@ -221,8 +231,9 @@ fn runsOn(s: *const Sketch, g: GeomId) bool {
 }
 
 /// Moves end `e` of its curve along it to `to`, what was held at the old
-/// end staying there (see the file's comment).
-fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!void {
+/// end staying there (see the file's comment): the point that is there now,
+/// if there is one.
+fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!?PointRef {
     const g = e.geom;
     plainArc(s, a, g) catch |err| return err;
     const old = try s.point(e);
@@ -267,13 +278,13 @@ fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!
         try moved.append(a, c);
     }
     try setEnd(s, e, to);
-    if (!runsOn(s, g)) return;
+    if (!runsOn(s, g)) return null;
     // Objects' parameters measured to the old end count as measured too.
     for (s.groups.list.items) |*grp| if (!grp.removed) for (grp.paramList()) |*p| {
         var buf: [8]*PointRef = undefined;
         for (root.geometry.pointRefs(&p.measure, &buf)) |r| measured = measured or same(r.*, e);
     };
-    if (joined == null and !measured) return;
+    if (joined == null and !measured) return null;
     const k: PointRef = joined orelse .{ .geom = try s.addPoint(a, old, true), .role = .point };
     for (s.groups.list.items) |*grp| if (!grp.removed) for (grp.paramList()) |*p| {
         var buf: [8]*PointRef = undefined;
@@ -283,6 +294,7 @@ fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!
     };
     try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = k, .on = g } } });
     try putBack(s, a, moved.items, e, k, g, .{ .points = .{ other, k } });
+    return k;
 }
 
 /// Constraints `moved` (last first) added again, point `e` now `k`, and
