@@ -89,7 +89,7 @@ pub const Param = struct {
     expr: []const u8,
 };
 
-pub const Error = Allocator.Error || error{ NoSuchGeometry, NoSuchPoint, WrongKind, NotConstruction, NoSuchConstraint, BadName, NoSuchParameter, Negative, NotSimilar };
+pub const Error = Allocator.Error || error{ NoSuchGeometry, NoSuchPoint, WrongKind, NotConstruction, NoSuchConstraint, BadName, NoSuchParameter, Negative, NotSimilar, Canceled };
 
 pub const origin: GeomId = 0;
 pub const h_axis: GeomId = 1;
@@ -192,7 +192,13 @@ pub const Sketch = struct {
     /// again, never saved.
     outside: std.ArrayList(OutsideValue) = .empty,
 
-    pub const _fields = .{ .outside = .unsaved, .follow = .unsaved, .image_ops = .unsaved, .joints = .unsaved };
+    /// What the last solve has to say: what gave, or why it was refused.
+    last: solver.Report = .{},
+    /// Ends its solves early when it says so (`error.Canceled`), the sketch
+    /// left part way: set on a copy that is dropped when stopped.
+    stop: ?solver.Stop = null,
+
+    pub const _fields = .{ .last = .unsaved, .stop = .unsaved, .outside = .unsaved, .follow = .unsaved, .image_ops = .unsaved, .joints = .unsaved };
 
     pub const PictureLink = struct { pub const _fields = .{ .group = .{ .index_of = group.Group } }; group: GroupId, name: []const u8 = "", image: u128 = 0 };
     pub const OutsideValue = struct { name: []const u8, value: f64 };
@@ -280,7 +286,7 @@ pub const Sketch = struct {
     /// A copy in `a`, sharing nothing with this one (constraint names
     /// included).
     pub fn clone(s: *const Sketch, a: Allocator) Allocator.Error!Sketch {
-        var c: Sketch = .{};
+        var c: Sketch = .{ .stop = s.stop };
         try c.vars.appendSlice(a, s.vars.items);
         try c.fixed.appendSlice(a, s.fixed.items);
         try c.geometry.appendSlice(a, s.geometry.items);

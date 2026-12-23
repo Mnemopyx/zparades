@@ -36,6 +36,18 @@ pub const Owner = struct {
     }
 };
 
+/// Asked as a solve goes, on every pass and every try within one: true
+/// ends it with `error.Canceled` (Mnemopyx, 2026-12-23: long work checks
+/// for cancellation). Any thread may solve; `asked` is called on that one.
+pub const Stop = struct {
+    ctx: *anyopaque,
+    asked: *const fn (ctx: *anyopaque) bool,
+
+    pub fn check(s: ?Stop) error{Canceled}!void {
+        if (s) |x| if (x.asked(x.ctx)) return error.Canceled;
+    }
+};
+
 /// The unknowns: plain numbers, each fixed (a constant) or free.
 pub const Problem = struct {
     vars: []f64,
@@ -44,6 +56,9 @@ pub const Problem = struct {
     /// alike). A step moves each in proportion to its give, so of two ways
     /// to meet a constraint the one through readier unknowns is taken.
     give: ?[]const f64 = null,
+    /// Ends the work early when it says so; the unknowns are then left
+    /// part way, for the caller to put back or drop.
+    stop: ?Stop = null,
 };
 
 pub const Result = struct {
@@ -258,6 +273,7 @@ pub fn solve(gpa: Allocator, p: Problem, ctx: anytype) !Result {
         const y = try a.alloc(f64, m);
         var improved = false;
         while (lambda < 1e12) {
+            try Stop.check(p.stop);
             @memcpy(work, jgj);
             for (0..m) |i| work[i * m + i] += lambda * (1 + jgj[i * m + i]);
             @memcpy(y, r);
@@ -313,6 +329,7 @@ pub fn analyse(gpa: Allocator, out: Allocator, p: Problem, ctx: anytype) !Analys
     @memset(dependent, false);
     const support = try a.alloc([]f64, m);
     for (0..m) |i| {
+        try Stop.check(p.stop);
         const v = try a.dupe(f64, rows.row(i));
         const nv = @sqrt(dot(v, v));
         const c = try a.alloc(f64, m);
@@ -484,4 +501,37 @@ test "a long chain solves in a few passes and stops, whatever its rows' order" {
         prng.random().shuffle(u32, &order);
     }
     for (ends[0], ends[1]) |x, y| try testing.expectApproxEqAbs(x, y, 1e-8);
+}
+
+test "a solve asked to stop ends there, and one told nothing goes on" {
+    const Asked = struct {
+        left: usize,
+        fn asked(ctx: *anyopaque) bool {
+            const s: *@This() = @ptrCast(@alignCast(ctx));
+            if (s.left == 0) return true;
+            s.left -= 1;
+            return false;
+        }
+    };
+    // Bent well out of line, so it takes some passes.
+    var vars: [22]f64 = undefined;
+    const fixed: [22]bool = @splat(false);
+    var order: [10]u32 = undefined;
+    for (&order, 0..) |*o, i| o.* = @intCast(i);
+    for (0..11) |i| {
+        vars[2 * i] = @as(f64, @floatFromInt(i)) * 3;
+        vars[2 * i + 1] = if (i % 2 == 0) 0 else 2;
+    }
+    var made: usize = 0;
+    const ctx: TestChain = .{ .vars = &vars, .fixed = &fixed, .order = &order, .made = &made };
+    var one: Asked = .{ .left = 1 };
+    var p: Problem = .{ .vars = &vars, .fixed = &fixed, .stop = .{ .ctx = &one, .asked = Asked.asked } };
+    try testing.expectError(error.Canceled, solve(testing.allocator, p, ctx));
+    // Stopped in its first pass or as the second began.
+    try testing.expect(made <= 3);
+    try testing.expectError(error.Canceled, analyse(testing.allocator, testing.allocator, p, ctx));
+    one.left = 1000;
+    try testing.expect((try solve(testing.allocator, p, ctx)).solved);
+    p.stop = null;
+    try testing.expect((try solve(testing.allocator, p, ctx)).solved);
 }

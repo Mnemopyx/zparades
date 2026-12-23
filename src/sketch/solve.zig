@@ -15,6 +15,7 @@ const GeomId = root.GeomId;
 const ConstraintId = root.ConstraintId;
 
 pub const Result = cs.solve.Result;
+pub const Stop = cs.solve.Stop;
 
 pub const Analysis = struct {
     pub const _fields = .{ .redundant = .{ .index_of = root.Constraint }, .conflicting = .{ .index_of = root.Constraint }, .free = .{ .index_of = root.Geometry } };
@@ -42,7 +43,7 @@ const Rows = struct {
 };
 
 fn problem(s: *Sketch) cs.solve.Problem {
-    return .{ .vars = s.vars.items, .fixed = s.fixed.items };
+    return .{ .vars = s.vars.items, .fixed = s.fixed.items, .stop = s.stop };
 }
 
 /// Solves `rows` over sketch `s`, its images then put where their
@@ -68,16 +69,23 @@ const RowsWith = struct {
 /// it can be said (Mnemopyx 2026-12-21: report what gave).
 pub const Gave = struct { object: root.GroupId, param: u32 };
 
-/// What gave in the last `solveHolding` (the first few), and how many.
-pub var last_gave: [8]Gave = undefined;
-pub var last_gave_n: usize = 0;
-/// Whether the last `solveHolding` was refused for turning an object
-/// inside out (its values put back).
-pub var last_turned_over: bool = false;
-/// Whether the last `solveHolding` was refused for leaving an object's
-/// side no length (a round-rect's height down to twice its radius: the
-/// shape its own constraints describe is gone; its values put back).
-pub var last_no_room: bool = false;
+/// What the last `solveHolding` of a sketch has to say (`Sketch.last`):
+/// kept with the sketch, so sketches are solved on several threads at once.
+pub const Report = struct {
+    /// What gave (the first few), and how many.
+    gave: [8]Gave = @splat(.{ .object = 0, .param = 0 }),
+    gave_n: usize = 0,
+    /// Refused for turning an object inside out (its values put back).
+    turned_over: bool = false,
+    /// Refused for leaving an object's side no length (a round-rect's
+    /// height down to twice its radius: the shape its own constraints
+    /// describe is gone; its values put back).
+    no_room: bool = false,
+
+    pub fn whatGave(r: *const Report) []const Gave {
+        return r.gave[0..r.gave_n];
+    }
+};
 
 /// Solves the sketch as `solve` does, with every library object's
 /// parameters held where they are as soft values (Mnemopyx 2026-12-21: a
@@ -88,9 +96,7 @@ pub var last_no_room: bool = false;
 /// round-rect's side reversed or a corner flipped) is refused: its values
 /// are put back and it reads as not solved.
 pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
-    last_gave_n = 0;
-    last_turned_over = false;
-    last_no_room = false;
+    s.last = .{};
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
@@ -168,9 +174,9 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
         if (pick) |i| {
             // Said only when it gave at a limit: one a constraint sets
             // outright (the height a new dimension gives) is what was asked.
-            if (limit and last_gave_n < last_gave.len) {
-                last_gave[last_gave_n] = .{ .object = holds.items[i].object, .param = holds.items[i].param };
-                last_gave_n += 1;
+            if (limit and s.last.gave_n < s.last.gave.len) {
+                s.last.gave[s.last.gave_n] = .{ .object = holds.items[i].object, .param = holds.items[i].param };
+                s.last.gave_n += 1;
             }
             var d = holds.orderedRemove(i);
             d.limit = limit;
@@ -274,14 +280,14 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
     if (res.solved) {
         for (objects.items) |id| if (lib.sideOfNoLength(s, id)) {
             @memcpy(s.vars.items, saved);
-            last_no_room = true;
-            last_gave_n = 0;
+            s.last.no_room = true;
+            s.last.gave_n = 0;
             return .{ .solved = false, .residual = res.residual, .iterations = res.iterations };
         };
         for (objects.items) |id| if (lib.turnedOverSince(s, id, saved)) {
             @memcpy(s.vars.items, saved);
-            last_turned_over = true;
-            last_gave_n = 0;
+            s.last.turned_over = true;
+            s.last.gave_n = 0;
             return .{ .solved = false, .residual = res.residual, .iterations = res.iterations };
         };
         try joinCoincident(s, gpa);

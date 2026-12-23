@@ -1753,7 +1753,7 @@ test "a round-rect's height set by a dimension keeps its radius; too small for i
     try testing.expectApproxEqAbs(40, try value(&s, id, try param(&s, id, "w")), 1e-6);
     try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
     // The height is what was asked: nothing gave to fit.
-    try testing.expectEqual(@as(usize, 0), root.solver.last_gave_n);
+    try testing.expectEqual(@as(usize, 0), s.last.gave_n);
     // Below twice the radius: the radius gives (and the solve holds no
     // corner turned the other way), or the value is refused.
     try s.setValue(ci, 8);
@@ -1761,7 +1761,7 @@ test "a round-rect's height set by a dimension keeps its radius; too small for i
     // Its sides would have no length (a slot, not a round-rect): refused,
     // nothing moved, its radius kept.
     try testing.expect(!res.solved);
-    try testing.expect(root.solver.last_no_room);
+    try testing.expect(s.last.no_room);
     try testing.expectApproxEqAbs(20, try value(&s, id, try param(&s, id, "h")), 1e-6);
     try testing.expectApproxEqAbs(6, try value(&s, id, try param(&s, id, "r")), 1e-6);
     // 14: room for its corners, the radius kept.
