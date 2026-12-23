@@ -37,9 +37,17 @@ pub const Placement = struct {
     /// circle's 45°, an arc's middle). For them `text` is the value's
     /// distance from the centre along it (0: its default place).
     angle: ?f64 = null,
+    /// A sigil's place (a constraint drawn as a mark, not a dimension:
+    /// horizontal, vertical, tangent …): its centre's offset from its
+    /// natural point of contact with the geometry it binds, mm in the
+    /// sketch's frame, as the user moved it; null for its default place
+    /// beside that point. It moves with the geometry.
+    sigil: ?Offset = null,
+
+    pub const Offset = struct { x: f64 = 0, y: f64 = 0 };
 
     pub fn eql(a: Placement, b: Placement) bool {
-        return a.offset == b.offset and a.text == b.text and a.outside == b.outside and a.hidden == b.hidden and std.meta.eql(a.angle, b.angle);
+        return a.offset == b.offset and a.text == b.text and a.outside == b.outside and a.hidden == b.hidden and std.meta.eql(a.angle, b.angle) and std.meta.eql(a.sigil, b.sigil);
     }
 };
 
