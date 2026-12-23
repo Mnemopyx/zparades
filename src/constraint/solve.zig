@@ -133,7 +133,11 @@ pub const Local = struct {
     }
 };
 
+/// Solved: every residual within this.
 const tol = 1e-9;
+/// Refined enough: a solve stops here. Rounding keeps a large sketch from
+/// getting much nearer (coordinates of 100 mm are good to about 1e-14).
+const refined = 1e-12;
 
 const System = struct {
     rows: Rows,
@@ -171,30 +175,53 @@ fn dot(a: []const f64, b: []const f64) f64 {
     return sum;
 }
 
-/// Solves A y = b in place for symmetric positive definite A (k × k);
-/// false when it is not positive definite.
-fn cholesky(a: []f64, b: []f64, k: usize) bool {
+/// J G J^T (lower half, m × m), made from only the pairs of rows that
+/// share an unknown: `first[i]` is the earliest row that row i shares one
+/// with, and left of it row i of the product is zero.
+fn normal(a: Allocator, rows: Rows, g: []const f64, first: []usize) Allocator.Error![]f64 {
+    const m = rows.m();
+    const out = try a.alloc(f64, m * m);
+    @memset(out, 0);
+    for (first, 0..) |*f, i| f.* = i;
+    // The rows touching each unknown, in order.
+    const touching = try a.alloc(std.ArrayList(u32), rows.n);
+    @memset(touching, .empty);
+    for (0..m) |i| for (rows.row(i), touching) |x, *t| {
+        if (x != 0) try t.append(a, @intCast(i));
+    };
+    for (touching, g, 0..) |t, w, c| for (t.items, 0..) |i, k| {
+        const x = rows.row(i)[c] * w;
+        first[i] = @min(first[i], t.items[0]);
+        for (t.items[0 .. k + 1]) |j| out[i * m + j] += x * rows.row(j)[c];
+    };
+    return out;
+}
+
+/// Solves A y = b in place for symmetric positive definite A (k × k, its
+/// lower half read); false when it is not positive definite. Row i of A is
+/// zero left of `first[i]`, and so is its factor's: neither is visited.
+fn cholesky(a: []f64, b: []f64, k: usize, first: []const usize) bool {
     for (0..k) |i| {
-        for (0..i + 1) |jj| {
-            var sum = a[i * k + jj];
-            for (0..jj) |q| sum -= a[i * k + q] * a[jj * k + q];
-            if (i == jj) {
+        for (first[i]..i + 1) |j| {
+            var sum = a[i * k + j];
+            const from = @min(j, @max(first[i], first[j]));
+            for (a[i * k + from .. i * k + j], a[j * k + from .. j * k + j]) |x, y| sum -= x * y;
+            if (i == j) {
                 if (!(sum > 0)) return false;
                 a[i * k + i] = @sqrt(sum);
-            } else a[i * k + jj] = sum / a[jj * k + jj];
+            } else a[i * k + j] = sum / a[j * k + j];
         }
     }
     for (0..k) |i| {
         var sum = b[i];
-        for (0..i) |q| sum -= a[i * k + q] * b[q];
+        for (first[i]..i) |q| sum -= a[i * k + q] * b[q];
         b[i] = sum / a[i * k + i];
     }
     var i = k;
     while (i > 0) {
         i -= 1;
-        var sum = b[i];
-        for (i + 1..k) |q| sum -= a[q * k + i] * b[q];
-        b[i] = sum / a[i * k + i];
+        b[i] /= a[i * k + i];
+        for (first[i]..i) |q| b[q] -= a[i * k + q] * b[i];
     }
     return true;
 }
@@ -217,22 +244,15 @@ pub fn solve(gpa: Allocator, p: Problem, ctx: anytype) !Result {
         const m = r.len;
         const n = sys.vars.len;
         const worst = maxAbs(r);
-        // Refined to the limit of precision; solved within `tol`.
-        if (worst < 1e-14 or m == 0 or n == 0) return .{ .solved = worst < tol, .residual = worst, .iterations = iterations };
+        if (worst < refined or m == 0 or n == 0) return .{ .solved = worst < tol, .residual = worst, .iterations = iterations };
         const norm = sumSq(r);
         // Stalled: no further progress to make.
         if (norm >= last * (1 - 1e-12) and lambda > 1e6) return .{ .solved = worst < tol, .residual = worst, .iterations = iterations };
         last = norm;
         const g = try a.alloc(f64, n);
         for (sys.vars, g) |v, *x| x.* = if (p.give) |gv| gv[v] else 1;
-        // J G J^T.
-        const jgj = try a.alloc(f64, m * m);
-        for (0..m) |i| for (0..i + 1) |k| {
-            var sum: f64 = 0;
-            for (sys.rows.row(i), sys.rows.row(k), g) |x, y, w| sum += x * w * y;
-            jgj[i * m + k] = sum;
-            jgj[k * m + i] = sum;
-        };
+        const first = try a.alloc(usize, m);
+        const jgj = try normal(a, sys.rows, g, first);
         const saved = try a.dupe(f64, p.vars);
         const work = try a.alloc(f64, m * m);
         const y = try a.alloc(f64, m);
@@ -241,7 +261,7 @@ pub fn solve(gpa: Allocator, p: Problem, ctx: anytype) !Result {
             @memcpy(work, jgj);
             for (0..m) |i| work[i * m + i] += lambda * (1 + jgj[i * m + i]);
             @memcpy(y, r);
-            if (cholesky(work, y, m)) {
+            if (cholesky(work, y, m, first)) {
                 // dx = -G J^T y.
                 for (sys.vars, 0..) |v, c| {
                     var d: f64 = 0;
@@ -258,6 +278,9 @@ pub fn solve(gpa: Allocator, p: Problem, ctx: anytype) !Result {
                 }
             }
             @memcpy(p.vars, saved);
+            // Solved, and as near as rounding lets it: more damping would
+            // only take smaller steps to nowhere.
+            if (worst < tol) break;
             lambda *= 10;
         }
         if (!improved) return .{ .solved = worst < tol, .residual = worst, .iterations = iterations };
@@ -405,4 +428,60 @@ test "a weighted least-change solve: the readier unknown gives" {
     const an = try analyse(testing.allocator, arena.allocator(), .{ .vars = &vars, .fixed = &fixed }, ctx);
     try testing.expectEqual(1, an.dof);
     try testing.expect(an.free[0] and an.free[1]);
+}
+
+/// A chain for the tests: points in a row, each a unit from the next.
+const TestChain = struct {
+    vars: []f64,
+    fixed: []const bool,
+    /// The order its rows are made in.
+    order: []const u32,
+    made: *usize,
+
+    fn rows(s: @This(), r: *Rows) !void {
+        s.made.* += 1;
+        for (s.order) |i| {
+            var l: Local = .{ .vars = s.vars, .fixed = s.fixed };
+            const dx = l.get(2 * i + 2).sub(l.get(2 * i));
+            const dy = l.get(2 * i + 3).sub(l.get(2 * i + 1));
+            try r.add(.{ .index = i }, dx.mul(dx).add(dy.mul(dy)).sqrt().sub(dual.D.c(1)), l.used());
+        }
+    }
+};
+
+test "a long chain solves in a few passes and stops, whatever its rows' order" {
+    const links = 120;
+    var prng: std.Random.DefaultPrng = .init(1);
+    var order: [links]u32 = undefined;
+    for (&order, 0..) |*o, i| o.* = @intCast(i);
+    var ends: [2][2 * links + 2]f64 = undefined;
+    for (&ends) |*vars| {
+        for (0..links + 1) |i| {
+            const t = @as(f64, @floatFromInt(i));
+            vars[2 * i] = 300 + t * 0.9;
+            vars[2 * i + 1] = 200 + 0.3 * @sin(t);
+        }
+        // Its ends held.
+        var fixed: [2 * links + 2]bool = @splat(false);
+        fixed[0] = true;
+        fixed[1] = true;
+        fixed[2 * links] = true;
+        fixed[2 * links + 1] = true;
+        var made: usize = 0;
+        const ctx: TestChain = .{ .vars = vars, .fixed = &fixed, .order = &order, .made = &made };
+        const res = try solve(testing.allocator, .{ .vars = vars, .fixed = &fixed }, ctx);
+        try testing.expect(res.solved);
+        // Each pass makes the rows twice (where it is, where it tries); one
+        // that went on after it had solved made them dozens of times.
+        try testing.expect(made < 40);
+        // Solved already: nothing moves.
+        const before = vars.*;
+        made = 0;
+        const again = try solve(testing.allocator, .{ .vars = vars, .fixed = &fixed }, ctx);
+        try testing.expect(again.solved);
+        try testing.expect(made <= 2);
+        for (before, vars) |x, y| try testing.expectApproxEqAbs(x, y, 1e-11);
+        prng.random().shuffle(u32, &order);
+    }
+    for (ends[0], ends[1]) |x, y| try testing.expectApproxEqAbs(x, y, 1e-8);
 }
