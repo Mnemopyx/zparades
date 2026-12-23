@@ -1,0 +1,616 @@
+//! Trim and extend (Mnemopyx, 2026-12-23): the piece of a curve between
+//! two of its crossings taken away, and a curve run on to the next curve
+//! it meets.
+//!
+//! What was specified is kept, as a fillet keeps its corner. An end that
+//! moves leaves behind whatever was measured or held there: another
+//! curve's end joined to it now lies on the curve instead (a rectangle's
+//! side still ends in line with the trimmed one), and takes over its
+//! dimensions; with nothing joined there, a construction point on the
+//! curve stands in for the old end when something was measured to it. The
+//! new end is held on what it was cut at. A curve cut in its middle
+//! becomes two, in line (or about one centre, of one radius) with each
+//! other. A constraint that would only repeat what already holds is not
+//! added.
+//!
+//! What has no meaning once an end is gone is dropped and counted
+//! (`Made.dropped`): a smooth join there, or anything on the trimmed end
+//! of a Bézier curve, whose shape does not run on past it.
+//!
+//! A curve of an object (a rectangle, a circle about its centre) is cut as
+//! ordinary geometry: the object is exploded first (its geometry and
+//! constraints stay), and `Made.exploded` says so.
+
+const std = @import("std");
+const geom = @import("geom.zig");
+const root = @import("root.zig");
+const pieces = @import("pieces.zig");
+const composite = @import("composite.zig");
+
+const Allocator = std.mem.Allocator;
+const Point = geom.Point;
+const Sketch = root.Sketch;
+const GeomId = root.GeomId;
+const Constraint = root.Constraint;
+const PointRef = root.PointRef;
+const Role = @FieldType(PointRef, "role");
+const Cut = pieces.Cut;
+
+pub const Error = root.Error || root.group.Error || pieces.Error || error{ Locked, NothingAhead };
+
+/// What a trim or an extension left: the curve (null: all of it was taken
+/// away), the second one when it was cut in its middle, how many
+/// constraints were dropped as meaningless, and whether an object was
+/// exploded for it.
+pub const Made = struct {
+    pub const _fields = .{ .geom = .{ .index_of = root.Geometry }, .second = .{ .index_of = root.Geometry } };
+    geom: ?GeomId = null,
+    second: ?GeomId = null,
+    dropped: usize = 0,
+    exploded: bool = false,
+};
+
+/// Whether curve `g` can be trimmed or extended: `error.Locked` for
+/// external geometry, a macro's curves (an array's rings, a dial's ticks)
+/// and geometry under a transform.
+pub fn check(s: *const Sketch, g: GeomId) Error!void {
+    if (g >= s.geometry.items.len or s.geometry.items[g].removed) return error.NoSuchGeometry;
+    const geo = s.geometry.items[g];
+    if (geo.reference) return error.Locked;
+    switch (geo.kind) {
+        .segment, .circle, .arc, .ellipse, .bezier => {},
+        .polar_grid, .tessellation => return error.Locked,
+        else => return error.NotACurve,
+    }
+    if (composite.objectOf(s, g)) |o| if ((try s.groups.get(o)).kind == .external) return error.Locked;
+    if (!std.meta.eql(s.groups.matrix(geo.group), geom.Affine.identity)) return error.Locked;
+}
+
+/// The piece of curve `g` at `q` that a trim there takes away.
+pub fn target(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!pieces.Found {
+    try check(s, g);
+    return pieces.pieceAt(s, a, g, q);
+}
+
+/// The end of curve `g` an extension from `q` runs on (the nearer one),
+/// where it is now, and what it reaches. `NothingAhead` when it meets
+/// nothing.
+pub const Reach = struct { role: Role, from: Point, to: pieces.CutAt };
+
+pub fn reach(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!Reach {
+    try check(s, g);
+    const p0 = s.point(.{ .geom = g, .role = .start }) catch return error.NotACurve;
+    const p1 = s.point(.{ .geom = g, .role = .end }) catch return error.NotACurve;
+    const at_end = dist(q, p1) <= dist(q, p0);
+    const c = (try pieces.beyond(s, a, g, at_end)) orelse return error.NothingAhead;
+    return .{ .role = if (at_end) .end else .start, .from = if (at_end) p1 else p0, .to = c };
+}
+
+/// Takes away the piece of curve `g` at `q`, between its cuts either side
+/// (its ends, points on it, other curves' crossings); all of it when
+/// nothing cuts it.
+pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
+    const f = try target(s, a, g, q);
+    var made: Made = .{};
+    try free(s, a, g, &made);
+    const e0: PointRef = .{ .geom = g, .role = .start };
+    const e1: PointRef = .{ .geom = g, .role = .end };
+    const closed = s.pointOf(e0) == error.NoSuchPoint;
+    const at_start = !closed and !f.whole() and isAt(s, f.from.?, e0);
+    const at_end = !closed and !f.whole() and isAt(s, f.to.?, e1);
+    if (f.whole() or (at_start and at_end)) {
+        try s.removeGeometry(g);
+        return made;
+    }
+    made.geom = g;
+    const p0 = pieces.cutPoint(s, f.from.?) orelse return error.NoSuchPoint;
+    const p1 = pieces.cutPoint(s, f.to.?) orelse return error.NoSuchPoint;
+    if (closed) {
+        // Opened: what is left runs from the piece's far cut round to its
+        // near one.
+        try open(s, a, g, p1, p0);
+        try hold(s, a, e0, f.to.?);
+        try hold(s, a, e1, f.from.?);
+    } else if (at_start) {
+        try moveEnd(s, a, e0, p1, &made);
+        try hold(s, a, e0, f.to.?);
+    } else if (at_end) {
+        try moveEnd(s, a, e1, p0, &made);
+        try hold(s, a, e1, f.from.?);
+    } else {
+        const g2 = try split(s, a, g, p0, p1, &made);
+        made.second = g2;
+        try hold(s, a, e1, f.from.?);
+        try hold(s, a, .{ .geom = g2, .role = .start }, f.to.?);
+    }
+    return made;
+}
+
+/// Runs the end of curve `g` nearer `q` on to the next curve it meets.
+pub fn extend(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
+    const r = try reach(s, a, g, q);
+    var made: Made = .{ .geom = g };
+    try free(s, a, g, &made);
+    const e: PointRef = .{ .geom = g, .role = r.role };
+    try moveEnd(s, a, e, r.to.at, &made);
+    try hold(s, a, e, r.to.cut);
+    return made;
+}
+
+fn dist(p: Point, q: Point) f64 {
+    return std.math.hypot(p.x - q.x, p.y - q.y);
+}
+
+fn same(x: PointRef, y: PointRef) bool {
+    return x.geom == y.geom and x.role == y.role and x.i == y.i and x.j == y.j;
+}
+
+/// Whether cut `c` is at point `r`.
+fn isAt(s: *const Sketch, c: Cut, r: PointRef) bool {
+    const p = pieces.cutPoint(s, c) orelse return false;
+    const q = s.point(r) catch return false;
+    return dist(p, q) < pieces.eps;
+}
+
+/// Curve `g` made ordinary: every object holding it exploded.
+fn free(s: *Sketch, a: Allocator, g: GeomId, made: *Made) Error!void {
+    while (composite.objectOf(s, g)) |o| {
+        try s.ungroup(a, o);
+        made.exploded = true;
+    }
+}
+
+/// Adds constraint `c` unless what holds already makes it so (then it
+/// would only be flagged as redundant). Everything is at its place when
+/// this is called, so nothing moves.
+fn addNew(s: *Sketch, a: Allocator, c: Constraint) Error!void {
+    var arena: std.heap.ArenaAllocator = .init(a);
+    defer arena.deinit();
+    const before = try s.analyse(arena.allocator(), arena.allocator());
+    const id = try s.addConstraint(a, c);
+    const after = try s.analyse(arena.allocator(), arena.allocator());
+    if (after.redundant.len + after.conflicting.len > before.redundant.len + before.conflicting.len) try s.removeConstraint(id);
+}
+
+/// Holds end `e`, now at cut `c`, on what cut it: joined to a point, or
+/// on the curve that crosses there.
+fn hold(s: *Sketch, a: Allocator, e: PointRef, c: Cut) Error!void {
+    switch (c) {
+        .point => |r| {
+            // Joined, it is on the curve by that alone.
+            var i: usize = s.constraints.items.len;
+            while (i > 0) {
+                i -= 1;
+                switch (s.constraints.items[i].kind) {
+                    .point_on => |po| if (po.on == e.geom and same(po.p, r)) s.dropConstraint(@intCast(i)),
+                    else => {},
+                }
+            }
+            try addNew(s, a, .{ .kind = .{ .coincident = .{ e, r } } });
+        },
+        .cross => |x| try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = e, .on = x.other, .part = x.other_part } } }),
+    }
+}
+
+/// Puts point `r` at `p`.
+fn setPoint(s: *Sketch, r: PointRef, p: Point) Error!void {
+    const v = try s.pointOf(r);
+    s.vars.items[v.x] = p.x;
+    s.vars.items[v.y] = p.y;
+}
+
+/// Whether curve `g` goes on past its ends in a way that is known (a
+/// segment's line, an arc's circle), so a point can be held on it there.
+fn runsOn(s: *const Sketch, g: GeomId) bool {
+    return s.geometry.items[g].kind != .bezier;
+}
+
+/// Moves end `e` of its curve along it to `to`, what was held at the old
+/// end staying there (see the file's comment).
+fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!void {
+    const g = e.geom;
+    plainArc(s, a, g) catch |err| return err;
+    const old = try s.point(e);
+    const other: PointRef = .{ .geom = g, .role = if (e.role == .start) .end else .start };
+    // What is taken off the old end, to be put back on its stand-in.
+    var moved: std.ArrayList(Constraint) = .empty;
+    defer moved.deinit(a);
+    var joined: ?PointRef = null;
+    var measured = false;
+    const is_segment = s.geometry.items[g].kind == .segment;
+    var i: usize = s.constraints.items.len;
+    while (i > 0) {
+        i -= 1;
+        var c = s.constraints.items[i];
+        var buf: [8]*PointRef = undefined;
+        var touches = false;
+        for (root.geometry.pointRefs(&c, &buf)) |r| touches = touches or same(r.*, e) or (!runsOn(s, g) and r.geom == g and (r.role == .control1 or r.role == .control2));
+        const equal_length = is_segment and c.kind == .equal and (c.kind.equal.a == g or c.kind.equal.b == g);
+        if (!touches and !equal_length) continue;
+        s.dropConstraint(@intCast(i));
+        switch (c.kind) {
+            .coincident => |ps| {
+                const p = if (same(ps[0], e)) ps[1] else ps[0];
+                if (p.geom == g) continue;
+                if (joined == null) {
+                    joined = p;
+                    continue;
+                }
+            },
+            // On another curve there: the new end is held elsewhere.
+            .point_on => |po| if (same(po.p, e)) continue,
+            .joint_angle => {
+                made.dropped += 1;
+                continue;
+            },
+            else => measured = true,
+        }
+        if (!runsOn(s, g)) {
+            if (c.kind != .coincident) made.dropped += 1;
+            continue;
+        }
+        try moved.append(a, c);
+    }
+    try setEnd(s, e, to);
+    if (!runsOn(s, g)) return;
+    // Objects' parameters measured to the old end count as measured too.
+    for (s.groups.list.items) |*grp| if (!grp.removed) for (grp.paramList()) |*p| {
+        var buf: [8]*PointRef = undefined;
+        for (root.geometry.pointRefs(&p.measure, &buf)) |r| measured = measured or same(r.*, e);
+    };
+    if (joined == null and !measured) return;
+    const k: PointRef = joined orelse .{ .geom = try s.addPoint(a, old, true), .role = .point };
+    for (s.groups.list.items) |*grp| if (!grp.removed) for (grp.paramList()) |*p| {
+        var buf: [8]*PointRef = undefined;
+        for (root.geometry.pointRefs(&p.measure, &buf)) |r| if (same(r.*, e)) {
+            r.* = k;
+        };
+    };
+    try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = k, .on = g } } });
+    try putBack(s, a, moved.items, e, k, g, .{ .points = .{ other, k } });
+}
+
+/// Constraints `moved` (last first) added again, point `e` now `k`, and
+/// segment `g`'s length now `span`.
+fn putBack(s: *Sketch, a: Allocator, moved: []const Constraint, e: PointRef, k: PointRef, g: GeomId, span: root.Span) Error!void {
+    var j: usize = moved.len;
+    while (j > 0) {
+        j -= 1;
+        var c = moved[j];
+        if (c.kind == .equal) {
+            const eq = c.kind.equal;
+            const h = if (eq.a == g) eq.b else eq.a;
+            c.kind = .{ .equal_distance = .{ .a = span, .b = .{ .points = .{ .{ .geom = h, .role = .start }, .{ .geom = h, .role = .end } } } } };
+        }
+        var buf: [8]*PointRef = undefined;
+        for (root.geometry.pointRefs(&c, &buf)) |r| if (same(r.*, e)) {
+            r.* = k;
+        };
+        _ = try s.addConstraint(a, c);
+    }
+}
+
+/// End `e` put at `to`, on its curve (or it run on): a Bézier curve's
+/// handles shortened with it, so what is left keeps its shape.
+fn setEnd(s: *Sketch, e: PointRef, to: Point) Error!void {
+    switch (s.geometry.items[e.geom].kind) {
+        .bezier => |bz| {
+            const p = s.bezierPoints(bz);
+            const t = geom.cubicNearest(p, to);
+            const q = if (e.role == .start) geom.cubicPart(p, t, 1) else geom.cubicPart(p, 0, t);
+            for ([4]root.Pt{ bz.a, bz.c1, bz.c2, bz.b }, q) |v, w| {
+                s.vars.items[v.x] = w.x;
+                s.vars.items[v.y] = w.y;
+            }
+        },
+        else => try setPoint(s, e, to),
+    }
+}
+
+/// Arc `g` shown by its centre and ends from now on: how it was drawn (a
+/// point it passes through, a tangent start) may not be on what is left.
+/// A third point something holds stays, as a construction point on it.
+fn plainArc(s: *Sketch, a: Allocator, g: GeomId) Error!void {
+    const arc = switch (s.geometry.items[g].kind) {
+        .arc => |x| x,
+        else => return,
+    };
+    const th = arc.through orelse {
+        s.geometry.items[g].kind.arc.by = .centre;
+        return;
+    };
+    const r: PointRef = .{ .geom = g, .role = .through };
+    const at = try s.point(r);
+    var k: ?PointRef = null;
+    for (0..s.constraints.items.len) |i| {
+        var buf: [8]*PointRef = undefined;
+        for (root.geometry.pointRefs(&s.constraints.items[i], &buf)) |x| if (same(x.*, r)) {
+            if (k == null) k = .{ .geom = try s.addPoint(a, at, true), .role = .point };
+            x.* = k.?;
+        };
+    }
+    const kind = &s.geometry.items[g].kind.arc;
+    kind.by = .centre;
+    kind.through = null;
+    s.fixed.items[th.x] = true;
+    s.fixed.items[th.y] = true;
+    if (k) |p| _ = try s.addConstraint(a, .{ .kind = .{ .point_on = .{ .p = p, .on = g } } });
+}
+
+/// Circle or ellipse `g` opened into an arc of itself, counter-clockwise
+/// from `p0` to `p1`: the same geometry, so all that holds it still does.
+fn open(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point) Error!void {
+    const pa = try s.pt(a, p0, false);
+    const pb = try s.pt(a, p1, false);
+    const geo = &s.geometry.items[g];
+    switch (geo.kind) {
+        .circle => |c| {
+            s.fixed.items[c.r] = true;
+            geo.kind = .{ .arc = .{ .c = c.c, .a = pa, .b = pb } };
+        },
+        .ellipse => |*e| e.ends = .{ pa, pb },
+        else => return error.WrongKind,
+    }
+}
+
+/// Curve `g` cut into two at `p0` and `p1`, what is between them gone: `g`
+/// keeps its start, and the curve returned has its end and all that was
+/// held there.
+fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made) Error!GeomId {
+    try plainArc(s, a, g);
+    const geo = s.geometry.items[g];
+    const e: PointRef = .{ .geom = g, .role = .end };
+    const end = try s.point(e);
+    var tail: [4]Point = undefined;
+    const g2 = switch (geo.kind) {
+        .segment => try s.addSegment(a, p1, end, geo.construction),
+        .arc => |arc| try s.addArc(a, s.val(arc.c), p1, end, geo.construction),
+        .ellipse => |el| blk: {
+            const v = s.val(el.minor);
+            const c = s.val(el.c);
+            const n = try s.addEllipse(a, c, s.val(el.major), dist(c, v), .{ 0, 1 }, geo.construction);
+            const en = s.geometry.items[n].kind.ellipse;
+            const pairs = [_]struct { root.Pt, Point }{ .{ en.minor, v }, .{ en.ends.?[0], p1 }, .{ en.ends.?[1], end } };
+            for (pairs) |x| {
+                s.vars.items[x[0].x] = x[1].x;
+                s.vars.items[x[0].y] = x[1].y;
+            }
+            break :blk n;
+        },
+        .bezier => |bz| blk: {
+            const p = s.bezierPoints(bz);
+            tail = geom.cubicPart(p, geom.cubicNearest(p, p1), 1);
+            break :blk try s.addBezier(a, tail[0], tail[1], tail[2], tail[3], geo.construction);
+        },
+        else => return error.WrongKind,
+    };
+    s.geometry.items[g2].physical_when = try a.dupe(u8, geo.physical_when);
+    const e2: PointRef = .{ .geom = g2, .role = .end };
+    // The end's constraints go with it; a length is from end to end still.
+    var moved: std.ArrayList(Constraint) = .empty;
+    defer moved.deinit(a);
+    var i: usize = s.constraints.items.len;
+    while (i > 0) {
+        i -= 1;
+        var c = s.constraints.items[i];
+        var buf: [8]*PointRef = undefined;
+        var touches = false;
+        var handle = false;
+        for (root.geometry.pointRefs(&c, &buf)) |r| {
+            touches = touches or same(r.*, e);
+            handle = handle or (r.geom == g and (r.role == .control1 or r.role == .control2));
+        }
+        const equal_length = geo.kind == .segment and c.kind == .equal and (c.kind.equal.a == g or c.kind.equal.b == g);
+        if (handle) {
+            s.dropConstraint(@intCast(i));
+            made.dropped += 1;
+        } else if (touches or equal_length) {
+            s.dropConstraint(@intCast(i));
+            try moved.append(a, c);
+        }
+    }
+    try setEnd(s, e, p0);
+    // The two in line, or about one centre at one radius.
+    const s2: PointRef = .{ .geom = g2, .role = .start };
+    switch (geo.kind) {
+        .segment => {
+            try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = s2, .on = g } } });
+            try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = e2, .on = g } } });
+        },
+        .arc => {
+            try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .centre }, .{ .geom = g2, .role = .centre } } } });
+            try addNew(s, a, .{ .kind = .{ .equal = .{ .a = g, .b = g2 } } });
+        },
+        .ellipse => {
+            for ([_]Role{ .centre, .major }) |r| try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = r }, .{ .geom = g2, .role = r } } } });
+            const semi = struct {
+                fn f(x: GeomId) root.Span {
+                    return .{ .points = .{ .{ .geom = x, .role = .centre }, .{ .geom = x, .role = .minor } } };
+                }
+            }.f;
+            try addNew(s, a, .{ .kind = .{ .equal_distance = .{ .a = semi(g), .b = semi(g2) } } });
+        },
+        else => {},
+    }
+    try putBack(s, a, moved.items, e, e2, g, .{ .points = .{ .{ .geom = g, .role = .start }, e2 } });
+    return g2;
+}
+
+// Tests -------------------------------------------------------------------------
+
+const testing = std.testing;
+
+fn near(p: Point, x: f64, y: f64) !void {
+    try testing.expectApproxEqAbs(x, p.x, 1e-7);
+    try testing.expectApproxEqAbs(y, p.y, 1e-7);
+}
+
+const Bench = struct {
+    arena: std.heap.ArenaAllocator,
+    s: Sketch,
+
+    fn init() !Bench {
+        var b: Bench = .{ .arena = .init(testing.allocator), .s = undefined };
+        b.s = try Sketch.init(b.arena.allocator());
+        return b;
+    }
+
+    fn a(b: *Bench) Allocator {
+        return b.arena.allocator();
+    }
+
+    /// Solved, nothing redundant or conflicting, and the freedom left.
+    fn dof(b: *Bench) !usize {
+        const r = try b.s.solve(b.a());
+        try testing.expect(r.solved);
+        const an = try b.s.analyse(b.a(), b.a());
+        try testing.expectEqual(0, an.conflicting.len);
+        try testing.expectEqual(0, an.redundant.len);
+        return an.dof;
+    }
+
+    fn end(b: *Bench, g: GeomId, role: Role) !Point {
+        return b.s.point(.{ .geom = g, .role = role });
+    }
+};
+
+test "trim a segment's end: held on the curve that cut it, its length still measured to where it ended" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const g = try s.addSegment(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, false);
+    const h = try s.addSegment(b.a(), .{ .x = 6, .y = -3 }, .{ .x = 6, .y = 3 }, false);
+    _ = try s.addConstraint(b.a(), .{ .kind = .{ .horizontal = .{ .geom = g } } });
+    _ = try s.addConstraint(b.a(), .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = 10 } } });
+    const m = try trim(s, b.a(), g, .{ .x = 8, .y = 0 });
+    try testing.expectEqual(g, m.geom.?);
+    try testing.expectEqual(null, m.second);
+    try near(try b.end(g, .end), 6, 0);
+    // g: 4 - 1 level, its end on h: 2; the old end on it, 10 away: 0; h: 4.
+    try testing.expectEqual(6, try b.dof());
+    // The crossing curve carries the end with it.
+    _ = try s.drag(b.a(), b.a(), .{ .geom = h, .role = .start }, .{ .x = 5, .y = -3 });
+    const e = try b.end(g, .end);
+    const h0 = try b.end(h, .start);
+    const h1 = try b.end(h, .end);
+    try testing.expectApproxEqAbs(0, (h1.x - h0.x) * (e.y - h0.y) - (h1.y - h0.y) * (e.x - h0.x), 1e-6);
+}
+
+test "trim a rectangle's corner: the object exploded, the joined side still in line and its width kept" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const o = try root.library.addRect(s, b.a(), .corners, .{ .x0 = 0, .y0 = 0, .x1 = 20, .y1 = 10 }, false);
+    const before = try b.dof();
+    const members = try b.a().dupe(GeomId, (try s.groups.get(o)).geometry.items);
+    const c = try s.addCircle(b.a(), .{ .x = 20, .y = 10 }, 4, false);
+    // The bottom... the side along y = 10, near its right end.
+    const top = for (members) |g| {
+        if (s.geometry.items[g].kind != .segment) continue;
+        const p = try b.end(g, .start);
+        const q = try b.end(g, .end);
+        if (@abs(p.y - 10) < 1e-9 and @abs(q.y - 10) < 1e-9) break g;
+    } else return error.TestUnexpectedResult;
+    const m = try trim(s, b.a(), top, .{ .x = 18, .y = 10 });
+    try testing.expect(m.exploded);
+    // As free as before, and the circle.
+    try testing.expectEqual(before + 3, try b.dof());
+    const p = try b.end(top, .start);
+    const q = try b.end(top, .end);
+    try testing.expectApproxEqAbs(16, @max(p.x, q.x), 1e-7);
+    // And the piece of the circle inside, cut at both sides, goes.
+    const m2 = try trim(s, b.a(), c, .{ .x = 20 - 4 * @sqrt(0.5), .y = 10 - 4 * @sqrt(0.5) });
+    try testing.expectEqual(c, m2.geom.?);
+    try testing.expect(s.geometry.items[c].kind == .arc);
+    _ = try b.dof();
+}
+
+test "trim a segment's middle: two in line, the length over both" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const g = try s.addSegment(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, false);
+    const twin = try s.addSegment(b.a(), .{ .x = 0, .y = 8 }, .{ .x = 10, .y = 8 }, false);
+    const c = try s.addCircle(b.a(), .{ .x = 5, .y = 0 }, 2, false);
+    _ = try s.addConstraint(b.a(), .{ .kind = .{ .equal = .{ .a = g, .b = twin } } });
+    const m = try trim(s, b.a(), g, .{ .x = 5, .y = 0 });
+    const g2 = m.second.?;
+    try near(try b.end(g, .end), 3, 0);
+    try near(try b.end(g2, .start), 7, 0);
+    try near(try b.end(g2, .end), 10, 0);
+    // The line's 4, twin's 4 - 1, the circle's 3: cut ends add none.
+    try testing.expectEqual(10, try b.dof());
+    // And the circle's top half goes, between the two ends that touch it.
+    _ = try trim(s, b.a(), c, .{ .x = 5, .y = 2 });
+    try near(try b.end(c, .start), 3, 0);
+    try near(try b.end(c, .end), 7, 0);
+    try testing.expectEqual(10, try b.dof());
+}
+
+test "trim arcs, an ellipse and a Bezier curve; an uncut curve goes whole" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    // A half circle cut in its middle by a slot of two lines.
+    const g = try s.addArc(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = -10, .y = 0 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = -2, .y = 5 }, .{ .x = -2, .y = 15 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 2, .y = 5 }, .{ .x = 2, .y = 15 }, false);
+    const free0 = try b.dof();
+    const m = try trim(s, b.a(), g, .{ .x = 0, .y = 10 });
+    try near(try b.end(g, .end), 2, @sqrt(96.0));
+    try near(try b.end(m.second.?, .start), -2, @sqrt(96.0));
+    try testing.expectEqual(free0, try b.dof());
+    // An ellipse, opened, then its arc cut in two.
+    const e = try s.addEllipse(b.a(), .{ .x = 100, .y = 0 }, .{ .x = 110, .y = 0 }, 5, null, false);
+    _ = try s.addSegment(b.a(), .{ .x = 100, .y = -9 }, .{ .x = 100, .y = 9 }, false);
+    const free1 = try b.dof();
+    _ = try trim(s, b.a(), e, .{ .x = 90, .y = 0 });
+    try near(try b.end(e, .start), 100, -5);
+    try near(try b.end(e, .end), 100, 5);
+    try testing.expectEqual(free1, try b.dof());
+    _ = try s.addSegment(b.a(), .{ .x = 100, .y = -2 }, .{ .x = 120, .y = -2 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 100, .y = 2 }, .{ .x = 120, .y = 2 }, false);
+    const free2 = try b.dof();
+    const m2 = try trim(s, b.a(), e, .{ .x = 110, .y = 0 });
+    try testing.expect(m2.second != null);
+    try testing.expectEqual(free2, try b.dof());
+    // A Bézier curve keeps the shape of what is left.
+    const z = try s.addBezier(b.a(), .{ .x = 200, .y = 0 }, .{ .x = 210, .y = 20 }, .{ .x = 220, .y = -20 }, .{ .x = 230, .y = 0 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 215, .y = -9 }, .{ .x = 215, .y = 9 }, false);
+    const was = geom.cubicAt(s.bezierPoints(s.geometry.items[z].kind.bezier), 0.25);
+    _ = try trim(s, b.a(), z, .{ .x = 225, .y = -5 });
+    try near(try b.end(z, .end), 215, 0);
+    try near(geom.cubicAt(s.bezierPoints(s.geometry.items[z].kind.bezier), 0.5), was.x, was.y);
+    _ = try b.dof();
+    // Alone, a curve goes whole.
+    const lone = try s.addBezier(b.a(), .{ .x = 300, .y = 0 }, .{ .x = 310, .y = 20 }, .{ .x = 320, .y = -20 }, .{ .x = 330, .y = 0 }, false);
+    const m3 = try trim(s, b.a(), lone, .{ .x = 315, .y = 0 });
+    try testing.expectEqual(null, m3.geom);
+    try testing.expect(s.geometry.items[lone].removed);
+}
+
+test "extend a segment and an arc to the next curve, and nothing ahead" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const g = try s.addSegment(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 5, .y = 0 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 8, .y = -5 }, .{ .x = 8, .y = 5 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 12, .y = -5 }, .{ .x = 12, .y = 5 }, false);
+    const free0 = try b.dof();
+    _ = try extend(s, b.a(), g, .{ .x = 4, .y = 0 });
+    try near(try b.end(g, .end), 8, 0);
+    try testing.expectEqual(free0 - 1, try b.dof());
+    // On again, to the next: no point left behind, nothing measured there.
+    const n = s.geometry.items.len;
+    _ = try extend(s, b.a(), g, .{ .x = 7, .y = 0 });
+    try near(try b.end(g, .end), 12, 0);
+    try testing.expectEqual(n, s.geometry.items.len);
+    try testing.expectEqual(free0 - 1, try b.dof());
+    try testing.expectError(error.NothingAhead, extend(s, b.a(), g, .{ .x = 1, .y = 0 }));
+    // An arc backwards round its circle.
+    const r = try s.addArc(b.a(), .{ .x = 100, .y = 0 }, .{ .x = 100, .y = 10 }, .{ .x = 90, .y = 0 }, false);
+    _ = try s.addSegment(b.a(), .{ .x = 105, .y = 0 }, .{ .x = 115, .y = 0 }, false);
+    _ = try extend(s, b.a(), r, .{ .x = 100, .y = 10 });
+    try near(try b.end(r, .start), 110, 0);
+    _ = try b.dof();
+}

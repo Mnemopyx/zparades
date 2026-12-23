@@ -36,6 +36,8 @@ pub const composite = @import("composite.zig");
 pub const library = @import("library.zig");
 /// Fillets and chamfers: corners rounded or cut, the corner kept.
 pub const fillet = @import("fillet.zig");
+/// Curves trimmed back to their crossings, and extended to the next.
+pub const trim = @import("trim.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
 /// chosen for ink and fills.
 pub const pieces = @import("pieces.zig");
@@ -1251,6 +1253,7 @@ test {
     _ = composite;
     _ = library;
     _ = fillet;
+    _ = trim;
     _ = pieces;
     _ = enclosed;
     _ = tessellation;

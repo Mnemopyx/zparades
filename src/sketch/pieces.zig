@@ -635,23 +635,7 @@ pub fn cutsOnCurve(s: *const Sketch, a: Allocator, cv: Curve) Allocator.Error![]
         list.items[0].t = 0;
         list.items[1].t = k.sweepOf();
     }
-    for (s.geometry.items, 0..) |o, oi| {
-        if (oi == g or o.removed or o.reference) continue;
-        for (endsOf(o, @intCast(oi), &buf)) |r| {
-            const p = s.point(r) catch continue;
-            if (k.off(p) > eps) continue;
-            const t = k.param(p);
-            if (!k.within(t, eps)) continue;
-            try list.append(a, .{ .t = t, .at = p, .cut = .{ .point = r } });
-        }
-    }
-    for (try curves(s, a)) |o| {
-        // A macro's own curves meet at its bind points, cuts already.
-        if (o.geom == g) continue;
-        const ko = curveCarrier(s, o) orelse continue;
-        var pts: [4]Point = undefined;
-        for (pts[0..meet(k, ko, &pts)]) |p| try list.append(a, .{ .t = k.param(p), .at = p, .cut = .{ .cross = .{ .other = o.geom, .other_part = o.part, .at = p } } });
-    }
+    try othersOn(s, a, g, k, &list);
     // In order along it, then one cut per place (the first: an end, a
     // point, before a crossing).
     const items = list.items;
@@ -676,6 +660,80 @@ pub fn cutsOnCurve(s: *const Sketch, a: Allocator, cv: Curve) Allocator.Error![]
     }
     _ = &order;
     return out.items;
+}
+
+/// Where the sketch's other curves and points lie on or cross carrier `k`
+/// (curve `g`'s, or its line or circle run on past its ends), into `list`.
+fn othersOn(s: *const Sketch, a: Allocator, g: GeomId, k: Carrier, list: *std.ArrayList(CutAt)) Allocator.Error!void {
+    var buf: [2]PointRef = undefined;
+    for (s.geometry.items, 0..) |o, oi| {
+        if (oi == g or o.removed or o.reference) continue;
+        for (endsOf(o, @intCast(oi), &buf)) |r| {
+            const p = s.point(r) catch continue;
+            if (k.off(p) > eps) continue;
+            const t = k.param(p);
+            if (!k.within(t, eps)) continue;
+            try list.append(a, .{ .t = t, .at = p, .cut = .{ .point = r } });
+        }
+    }
+    for (try curves(s, a)) |o| {
+        // A macro's own curves meet at its bind points, cuts already.
+        if (o.geom == g) continue;
+        const ko = curveCarrier(s, o) orelse continue;
+        var pts: [4]Point = undefined;
+        for (pts[0..meet(k, ko, &pts)]) |p| try list.append(a, .{ .t = k.param(p), .at = p, .cut = .{ .cross = .{ .other = o.geom, .other_part = o.part, .at = p } } });
+    }
+}
+
+/// The next place past an end of curve `g` (`from_end`: its end, else its
+/// start) where another curve crosses it, or a point lies on it, were it
+/// run on: a segment along its line, an arc round its circle or ellipse.
+/// Null when nothing is met. `error.NotACurve` for what has no ends to
+/// run on (a circle, a line, a Bézier curve: its shape past its ends is
+/// not given).
+pub fn beyond(s: *const Sketch, a: Allocator, g: GeomId, from_end: bool) Error!?CutAt {
+    if (g >= s.geometry.items.len or !isCurve(s.geometry.items[g])) return error.NotACurve;
+    const inf = std.math.inf(f64);
+    const own = carrier(s, s.geometry.items[g]) orelse return error.NotACurve;
+    if (own.closed()) return error.NotACurve;
+    var k = own;
+    switch (k) {
+        .straight => |*st| {
+            if (s.geometry.items[g].kind != .segment) return error.NotACurve;
+            st.t0 = -inf;
+            st.t1 = inf;
+        },
+        inline .round, .oval => |*r| r.closed = true,
+        .bez => return error.NotACurve,
+    }
+    var list: std.ArrayList(CutAt) = .empty;
+    try othersOn(s, a, g, k, &list);
+    var best: ?CutAt = null;
+    var best_d = inf;
+    const tip = own.at(if (own == .straight and !from_end) 0 else if (own == .straight) own.straight.t1 else if (from_end) own.sweepOf() else 0);
+    for (list.items) |c| {
+        const d = switch (own) {
+            .straight => |st| if (from_end) c.t - st.t1 else -c.t,
+            else => if (c.t <= own.sweepOf()) -1 else if (from_end) c.t - own.sweepOf() else 2 * std.math.pi - c.t,
+        };
+        if (!(d > 0) or std.math.hypot(c.at.x - tip.x, c.at.y - tip.y) < eps) continue;
+        // A point before a crossing at the same place.
+        const same = if (best) |b| std.math.hypot(c.at.x - b.at.x, c.at.y - b.at.y) < eps else false;
+        if (same and !(best.?.cut == .cross and c.cut == .point)) continue;
+        if (same or d < best_d) {
+            best = c;
+            best_d = d;
+        }
+    }
+    return best;
+}
+
+/// Curve `g`'s segments from `p0` to `p1`, both on it or on it run on
+/// past its ends (what extending it would add).
+pub fn runSegments(s: *const Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, out: *std.ArrayList(geom.Segment)) Allocator.Error!void {
+    if (g >= s.geometry.items.len) return;
+    const k = carrier(s, s.geometry.items[g]) orelse return;
+    try between(a, k, p0, p1, out);
 }
 
 pub const Error = Allocator.Error || error{ NotACurve, Unbounded };
@@ -727,7 +785,7 @@ pub fn pieceOn(s: *const Sketch, a: Allocator, cv: Curve, q: Point) Error!Found 
 fn bounded(s: *const Sketch, cv: Curve) bool {
     if (!cv.part.isWhole()) return true;
     const kind = s.geometry.items[cv.geom].kind;
-    return kind == .segment or kind == .arc;
+    return kind == .segment or kind == .arc or kind == .bezier or kind == .ellipse;
 }
 
 /// Where cut `c` is now.
