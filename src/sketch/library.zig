@@ -1412,6 +1412,9 @@ test "an arc as a library object: radius, start and end applied one at a time, a
     try testing.expect(!root.composite.sealedConstraint(&s, dim));
     try testing.expect(!root.composite.sealsConstraint(&s, s.constraints.items[dim]));
     try testing.expectError(error.Conflict, apply(&s, gpa, gpa, id, r, 6));
+    // It stays so when another object is made beside it.
+    _ = try addRect(&s, gpa, .corners, .{ .x0 = 40, .y0 = 0, .x1 = 60, .y1 = 10 }, false);
+    try testing.expect(!root.composite.sealedConstraint(&s, dim));
 }
 
 test "a tangent arc leaves a line's end along it, turning either way" {

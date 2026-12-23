@@ -551,13 +551,17 @@ pub const Groups = struct {
             gs.list.items[g].parent = id;
             try me.children.append(a, g);
         }
-        // Constraints at the parent's level that are now wholly inside.
+        // Constraints at the parent's level that are now wholly inside. One
+        // on another group's geometry alone (a dimension the user put on a
+        // library object, `userHome`) stays; on a child's, it comes along
+        // at this level, not into the child.
         for (cons, 0..) |*c, ci| if (c.group == up) {
-            const h = gs.home(geo, c.*);
-            if (h != up) {
+            var h = gs.home(geo, c.*);
+            while (h != none and h != id) h = gs.parentOf(h);
+            if (h == id) {
                 if (gs.listOf(up)) |p| take(&p.constraints, @as(ConstraintId, @intCast(ci)));
-                c.group = h;
-                try gs.list.items[h].constraints.append(a, @intCast(ci));
+                c.group = id;
+                try gs.list.items[id].constraints.append(a, @intCast(ci));
             }
         };
         return id;
