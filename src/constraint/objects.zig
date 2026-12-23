@@ -286,6 +286,12 @@ pub const External = struct {
 /// and the unknown that is the distance).
 pub const Offset = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
+    /// How many parallels, each the distance on from the last.
+    copies: u32 = 1,
+
+    pub fn validate(self: *const Offset) bool {
+        return self.copies >= 1 and self.copies <= 100;
+    }
 };
 
 pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset } ++ library_classes;

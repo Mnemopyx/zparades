@@ -13,6 +13,11 @@
 //! typing it sets it; a dimension from a curve to its parallel, or a
 //! parallel's radius, holds it, as any dimension does.
 //!
+//! There may be several (`copies`; Mnemopyx, 2026-12-23: used
+//! stylistically), each the distance on from the last: concentric
+//! outlines. No more are made than fit: they stop before one in which a
+//! line or arc would vanish.
+//!
 //! The parallels are a macro object (`group.Kind.offset`). A member
 //! removed takes its parallel with it; exploded, they stay where they are,
 //! ordinary, their corners joined.
@@ -36,22 +41,26 @@ const VarId = root.VarId;
 const Joint = root.geometry.Joint;
 const Role = @FieldType(PointRef, "role");
 
+/// The most parallels one offset has.
+pub const max_copies = 100;
+
 pub const Error = composite.Error || error{ TooFar, NotACurve };
 
 /// A curve of a run, and whether it is run from its end to its start.
 pub const Step = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, back: bool = false };
 
-/// A curve offset (`of`) and its parallel (`g`).
+/// A curve offset (`of`) and its parallel (`g`), the `ring`th from it.
 pub const Member = struct {
     pub const _fields = .{ .g = .{ .index_of = root.Geometry }, .of = .{ .index_of = root.Geometry } };
     g: GeomId,
     of: GeomId,
     back: bool,
+    ring: u32 = 1,
 };
 
 pub const Offset = struct {
     pub const _fields = .{ .distance = .{ .index_of = f64 }, .group = .{ .index_of = root.group.Group } };
-    /// In the order run.
+    /// In the order run, the nearest parallels first.
     members: std.ArrayList(Member) = .empty,
     /// How far to the left of the run, mm.
     distance: VarId,
@@ -205,9 +214,11 @@ fn curveOf(s: *const Sketch, x: Step) ?Curve {
 }
 
 /// Offsets run `path` by `distance` to its left (to its right, less than
-/// 0). Returns the object its parallels are. Refused, nothing made, when a
-/// side would vanish.
-pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64) Error!GroupId {
+/// 0), `copies` times or as many as fit (`copiesOf`). Returns the object
+/// its parallels are. Refused, nothing made, when not one does: a side
+/// would vanish.
+pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64, copies: u32) Error!GroupId {
+    if (copies < 1 or copies > max_copies) return error.WrongKind;
     if (path.len == 0) return error.NotACurve;
     if (!std.math.isFinite(distance) or @abs(distance) < 1e-9) return error.TooFar;
     for (path) |x| if (!canOffset(s, x.g)) return error.NotACurve;
@@ -222,9 +233,10 @@ pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64) Error!Gr
         try y.members.append(a, .{ .g = g, .of = x.g, .back = x.back });
     }
     y.group = try s.makeGroup(a, ids.items, &.{}, .offset, true);
+    try s.groups.setProp(a, y.group, "copies", @floatFromInt(copies));
     try s.offsets.append(a, y);
     try root.symmetry.sync(s, a);
-    if (!fits(s, y)) {
+    if (!try keepFitting(s, a, y.group)) {
         // As it was.
         try composite.removeObject(s, a, y.group);
         try root.symmetry.sync(s, a);
@@ -233,22 +245,54 @@ pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64) Error!Gr
     return y.group;
 }
 
-/// Whether every parallel runs the way its original does, none having
-/// vanished: a line turned back, a radius gone, an arc gone round.
+/// Leaves offset object `id` as many parallels as fit; false when none
+/// does.
+fn keepFitting(s: *Sketch, a: Allocator, id: GroupId) composite.Error!bool {
+    const n = fitting(s, ofGroup(s, id).?.*);
+    if (n == 0) return false;
+    if (n < copiesOf(s, id)) {
+        try s.groups.setProp(a, id, "copies", @floatFromInt(n));
+        try root.symmetry.sync(s, a);
+    }
+    return true;
+}
+
+/// How many parallels offset object `id` has.
+pub fn copiesOf(s: *const Sketch, id: GroupId) u32 {
+    const g = s.groups.get(id) catch return 1;
+    return @intFromFloat(@max(1, g.prop("copies") orelse 1));
+}
+
+/// Whether all of `y`'s parallels fit.
 pub fn fits(s: *const Sketch, y: Offset) bool {
-    for (y.members.items) |m| {
-        const o = curveOf(s, .{ .g = m.of, .back = m.back }) orelse continue;
-        const p = curveOf(s, .{ .g = m.g, .back = m.back }) orelse continue;
+    return fitting(s, y) >= copiesOf(s, y.group);
+}
+
+/// How many of `y`'s parallels, from the nearest, run the way their
+/// originals do, nothing in them having vanished: a line turned back, a
+/// radius gone, an arc gone round.
+pub fn fitting(s: *const Sketch, y: Offset) u32 {
+    var n = copiesOf(s, y.group);
+    for (y.members.items) |m| if (m.ring <= n and !fitsOne(s, y, m)) {
+        n = m.ring - 1;
+    };
+    return n;
+}
+
+fn fitsOne(s: *const Sketch, y: Offset, m: Member) bool {
+    {
+        const o = curveOf(s, .{ .g = m.of, .back = m.back }) orelse return true;
+        const p = curveOf(s, .{ .g = m.g, .back = m.back }) orelse return true;
         switch (o) {
             .line => |l| {
                 const q = p.line;
                 if (!((l[1].x - l[0].x) * (q[1].x - q[0].x) + (l[1].y - l[0].y) * (q[1].y - q[0].y) > 1e-9)) return false;
             },
             .arc => |r| {
-                const want = r.r - r.turn * s.vars.items[y.distance];
+                const want = r.r - r.turn * s.vars.items[y.distance] * @as(f64, @floatFromInt(m.ring));
                 if (!(want > 1e-9)) return false;
                 const q = p.arc;
-                if (r.a == null) continue;
+                if (r.a == null) return true;
                 // Its ends on the radius it should have (they met), and
                 // its sweep not wrapped.
                 for ([_]Point{ q.a.?, q.b.? }) |e| if (@abs(std.math.hypot(e.x - q.c.x, e.y - q.c.y) - want) > 1e-6 * @max(1, want)) return false;
@@ -283,10 +327,23 @@ pub fn follows(s: *const Sketch, id: GroupId) bool {
 }
 
 /// Sets property `name` of offset object `id`: `distance` (mm, on the side
-/// it is now), `to` (mm to the left of the run), or `side` (any value:
-/// over to the other).
+/// it is now), `side` (any value: over to the other), `copies`: with no
+/// more parallels than fit; or `to` (mm to the left of the run), as far
+/// that way as they all fit.
 pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f64) composite.Error!void {
     const y = (ofGroup(s, id) orelse return error.NotAnObject).*;
+    if (std.mem.eql(u8, name, "copies")) {
+        if (!(value >= 1) or value > max_copies) return error.WrongKind;
+        const had = copiesOf(s, id);
+        try s.groups.setProp(a, id, "copies", @round(value));
+        try root.symmetry.sync(s, a);
+        if (!try keepFitting(s, a, id)) {
+            try s.groups.setProp(a, id, "copies", @floatFromInt(had));
+            try root.symmetry.sync(s, a);
+            return error.WrongKind;
+        }
+        return;
+    }
     const v = &s.vars.items[y.distance];
     const was = v.*;
     if (std.mem.eql(u8, name, "distance")) {
@@ -295,11 +352,23 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     } else if (std.mem.eql(u8, name, "to")) {
         if (!std.math.isFinite(value) or @abs(value) < 1e-9) return error.WrongKind;
         v.* = value;
+        s.refreshImages();
+        if (!fits(s, y)) {
+            var good = was;
+            var bad = value;
+            for (0..40) |_| {
+                v.* = (good + bad) / 2;
+                s.refreshImages();
+                if (fits(s, y)) good = v.* else bad = v.*;
+            }
+            v.* = good;
+        }
+        return root.symmetry.sync(s, a);
     } else if (std.mem.eql(u8, name, "side")) {
         v.* = -was;
     } else return error.WrongKind;
     try root.symmetry.sync(s, a);
-    if (!fits(s, y)) {
+    if (!try keepFitting(s, a, id)) {
         s.vars.items[y.distance] = was;
         s.refreshImages();
         return error.WrongKind;
@@ -314,11 +383,17 @@ pub fn originalOf(s: *const Sketch, g: GeomId) ?GeomId {
     return null;
 }
 
+/// Which parallel of its original `g` is, from the nearest (1).
+pub fn ringOf(y: Offset, g: GeomId) u32 {
+    for (y.members.items) |m| if (m.g == g) return m.ring;
+    return 1;
+}
+
 /// The run offset `y` is of. From `a`.
 pub fn pathOf(y: Offset, a: Allocator) Allocator.Error![]Step {
-    const out = try a.alloc(Step, y.members.items.len);
-    for (out, y.members.items) |*x, m| x.* = .{ .g = m.of, .back = m.back };
-    return out;
+    var out: std.ArrayList(Step) = .empty;
+    for (y.members.items) |m| if (m.ring == 1) try out.append(a, .{ .g = m.of, .back = m.back });
+    return out.items;
 }
 
 /// Point `p`, when it is a parallel's, led to `to`: the distance set so
@@ -366,13 +441,15 @@ pub fn lead(s: *Sketch, p: PointRef, to: Point, whole: bool) bool {
 pub fn also(s: *Sketch, a: Allocator, g: GeomId, g2: GeomId) composite.Error!void {
     for (s.offsets.items) |*y| {
         if (y.removed) continue;
-        const i = for (y.members.items, 0..) |m, k| {
-            if (m.of == g) break k;
-        } else continue;
-        const back = y.members.items[i].back;
-        const n = try blank(s, a, g2);
-        try s.groups.addGeometry(a, s.geometry.items, n, y.group);
-        try y.members.insert(a, if (back) i else i + 1, .{ .g = n, .of = g2, .back = back });
+        var i: usize = 0;
+        while (i < y.members.items.len) : (i += 1) {
+            const m = y.members.items[i];
+            if (m.of != g) continue;
+            const n = try blank(s, a, g2);
+            try s.groups.addGeometry(a, s.geometry.items, n, y.group);
+            try y.members.insert(a, if (m.back) i else i + 1, .{ .g = n, .of = g2, .back = m.back, .ring = m.ring });
+            i += 1;
+        }
     }
 }
 
@@ -386,13 +463,29 @@ pub fn followRemap(s: *Sketch, remap: *const composite.Remap) void {
 
 /// The parallel that member `i`'s runs on into, when their originals meet.
 pub fn joined(s: *const Sketch, y: Offset, i: usize) ?Member {
-    const n = y.members.items.len;
-    if (n < 2) return null;
-    const x = y.members.items[i];
-    const z = y.members.items[(i + 1) % n];
+    const all = y.members.items;
+    const x = all[i];
+    // The next of its ring, round to the ring's first.
+    const j = if (i + 1 < all.len and all[i + 1].ring == x.ring) i + 1 else firstOf(y, i);
+    if (j == i) return null;
+    const z = all[j];
     const p = endOf(s, .{ .g = x.of, .back = x.back }, true) orelse return null;
     const q = endOf(s, .{ .g = z.of, .back = z.back }, false) orelse return null;
     return if (meets(p, q)) z else null;
+}
+
+fn firstOf(y: Offset, i: usize) usize {
+    var j = i;
+    while (j > 0 and y.members.items[j - 1].ring == y.members.items[i].ring) j -= 1;
+    return j;
+}
+
+/// The one of its ring before member `i`, round to the ring's last.
+fn before(y: Offset, i: usize) usize {
+    if (i > firstOf(y, i)) return i - 1;
+    var j = i;
+    while (j + 1 < y.members.items.len and y.members.items[j + 1].ring == y.members.items[i].ring) j += 1;
+    return j;
 }
 
 /// New geometry of `of`'s kind, its vars fixed (they follow).
@@ -439,7 +532,7 @@ pub fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
         var k: usize = 0;
         while (k < y.members.items.len) {
             const m = y.members.items[k];
-            if (canOffset(s, m.of) and !s.geometry.items[m.g].removed) {
+            if (m.ring <= copiesOf(s, y.group) and canOffset(s, m.of) and !s.geometry.items[m.g].removed) {
                 k += 1;
                 continue;
             }
@@ -454,6 +547,17 @@ pub fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
             y.removed = true;
             continue;
         }
+        // Parallels further on, as many as there should be.
+        var ring = y.members.items[y.members.items.len - 1].ring + 1;
+        const run_len = for (y.members.items, 0..) |m, i| {
+            if (m.ring != y.members.items[0].ring) break i;
+        } else y.members.items.len;
+        while (ring <= copiesOf(s, y.group)) : (ring += 1) for (0..run_len) |i| {
+            const m = y.members.items[i];
+            const g = try blank(s, a, m.of);
+            try s.groups.addGeometry(a, s.geometry.items, g, y.group);
+            try y.members.append(a, .{ .g = g, .of = m.of, .back = m.back, .ring = ring });
+        };
         for (y.members.items) |m| {
             const from = s.geometry.items[m.of];
             if (std.meta.activeTag(from.kind) != std.meta.activeTag(s.geometry.items[m.g].kind)) s.geometry.items[m.g].kind = try blankKind(s, a, from);
@@ -493,8 +597,8 @@ pub fn link(s: *Sketch, a: Allocator) Allocator.Error!void {
                 return if (n > 0) .{ .x = v.x / n, .y = v.y / n } else null;
             }
         };
-        const n = y.members.items.len;
         for (y.members.items, 0..) |m, i| {
+            const times: f64 = @floatFromInt(m.ring);
             const by: u32 = @intCast(s.joints.items.len);
             const from = s.geometry.items[m.of];
             const to = s.geometry.items[m.g];
@@ -509,21 +613,21 @@ pub fn link(s: *Sketch, a: Allocator) Allocator.Error!void {
             }
             if (from.kind == .circle) {
                 const r = from.kind.circle;
-                try s.joints.append(a, .{ .d = y.distance, .in = .{ .mat = mat, .of = .{ .arc = .{ .c = r.c, .p = r.c, .turn = 1 } } } });
+                try s.joints.append(a, .{ .d = y.distance, .times = times, .in = .{ .mat = mat, .of = .{ .arc = .{ .c = r.c, .p = r.c, .turn = 1 } } } });
                 L.put(s, to.kind.circle.r, .{ .by = by, .src = .{ .x = r.r, .y = r.r }, .what = .grown });
                 continue;
             }
             // Its start, as run, and its end.
             for ([_]bool{ false, true }) |last| {
                 const j: u32 = @intCast(s.joints.items.len);
-                const other: ?Member = if (last) joined(s, y, i) else if (joined(s, y, (i + n - 1) % n) != null) y.members.items[(i + n - 1) % n] else null;
+                const other: ?Member = if (last) joined(s, y, i) else if (joined(s, y, before(y, i)) != null) y.members.items[before(y, i)] else null;
                 const mine = L.side(s, m, last);
                 const its: ?Joint.Side = if (other) |o| L.side(s, o, !last) else null;
                 var smooth = false;
                 if (other) |o| if (L.way(s, m, last)) |t| if (L.way(s, o, !last)) |u| {
                     smooth = @abs(t.x * u.y - t.y * u.x) < 1e-5 and t.x * u.x + t.y * u.y > 0;
                 };
-                try s.joints.append(a, .{ .d = y.distance, .in = if (last) mine else its, .out = if (last) its else mine, .smooth = smooth });
+                try s.joints.append(a, .{ .d = y.distance, .times = times, .in = if (last) mine else its, .out = if (last) its else mine, .smooth = smooth });
                 const at_b = last != m.back;
                 const p = switch (to.kind) {
                     .segment => |x| if (at_b) x.b else x.a,
@@ -570,9 +674,9 @@ test "an outline offset inwards: corners sharp, one unknown added, held by a dim
     try testing.expectEqual(4, path.len);
     const d = reach(&s, path, .{ .x = 5, .y = 15 });
     try testing.expectApproxEqAbs(5, d, 1e-9);
-    try testing.expectError(error.TooFar, add(&s, a, path, 16));
+    try testing.expectError(error.TooFar, add(&s, a, path, 16, 1));
     try testing.expectEqual(free, (try s.analyse(a, a)).dof);
-    const id = try add(&s, a, path, d);
+    const id = try add(&s, a, path, d, 1);
     const bottom = try parallel(&s, id, g[0]);
     const right = try parallel(&s, id, g[1]);
     try near(try at(&s, bottom, .start), 5, 5);
@@ -616,7 +720,7 @@ test "lines and arcs offset: a slot's smooth joins, arcs cut by lines and by arc
     const slot = try run(&s, a, l0, null);
     try testing.expectEqual(4, slot.len);
     // Outside, 2 off.
-    const id = try add(&s, a, slot, reach(&s, slot, .{ .x = 10, .y = -7 }));
+    const id = try add(&s, a, slot, reach(&s, slot, .{ .x = 10, .y = -7 }), 1);
     const q = try parallel(&s, id, r1);
     try near(try at(&s, q, .start), 20, -7);
     try near(try at(&s, q, .end), 20, 7);
@@ -624,20 +728,20 @@ test "lines and arcs offset: a slot's smooth joins, arcs cut by lines and by arc
     const l2 = try s.addSegment(a, .{ .x = 90, .y = 0 }, .{ .x = 110, .y = 0 }, false);
     const r2 = try s.addArc(a, .{ .x = 100, .y = 0 }, .{ .x = 110, .y = 0 }, .{ .x = 90, .y = 0 }, false);
     const half = try run(&s, a, r2, null);
-    const id2 = try add(&s, a, half, reach(&s, half, .{ .x = 100, .y = 3 }));
+    const id2 = try add(&s, a, half, reach(&s, half, .{ .x = 100, .y = 3 }), 1);
     const w = @sqrt(49.0 - 9.0);
     try near(try at(&s, try parallel(&s, id2, l2), .end), 100 + w, 3);
     try near(try at(&s, try parallel(&s, id2, r2), .end), 100 - w, 3);
-    try testing.expectError(error.TooFar, add(&s, a, half, 6));
+    try testing.expectError(error.TooFar, add(&s, a, half, 6, 1));
     // A lens of two arcs.
     const u = try s.addArc(a, .{ .x = 200, .y = -6 }, .{ .x = 208, .y = 0 }, .{ .x = 192, .y = 0 }, false);
     _ = try s.addArc(a, .{ .x = 200, .y = 6 }, .{ .x = 192, .y = 0 }, .{ .x = 208, .y = 0 }, false);
     const lens = try run(&s, a, u, null);
-    const id3 = try add(&s, a, lens, 1);
+    const id3 = try add(&s, a, lens, 1, 1);
     try near(try at(&s, try parallel(&s, id3, u), .start), 200 + @sqrt(81.0 - 36.0), 0);
     // A circle, grown; its parallel's radius held holds the distance.
     const c = try s.addCircle(a, .{ .x = 0, .y = 50 }, 4, false);
-    const id4 = try add(&s, a, try run(&s, a, c, null), -3);
+    const id4 = try add(&s, a, try run(&s, a, c, null), -3, 1);
     const big = try parallel(&s, id4, c);
     _ = try s.addConstraint(a, .{ .kind = .{ .fixed = .{ .p = .{ .geom = c, .role = .centre }, .at = .{ .x = 1, .y = 50 } } } });
     try testing.expect((try s.solve(a)).solved);
@@ -665,7 +769,7 @@ test "a parallel mirrored, and a mirrored run given a parallel: all follow" {
     _ = try root.symmetry.add(&s, a, &.{ g, h }, .{ .line = 2, .mirrored = true });
     const path = try run(&s, a, g, null);
     try testing.expectEqual(4, path.len);
-    const id = try add(&s, a, path, reach(&s, path, .{ .x = 5, .y = 12 }));
+    const id = try add(&s, a, path, reach(&s, path, .{ .x = 5, .y = 12 }), 1);
     const over = try parallel(&s, id, h);
     try near(try at(&s, over, .start), 17, 5);
     // And that parallel mirrored across the x axis.
@@ -684,4 +788,49 @@ test "a parallel mirrored, and a mirrored run given a parallel: all follow" {
     try root.symmetry.sync(&s, a);
     try testing.expect(s.geometry.items[over].removed and s.geometry.items[low].removed);
     try testing.expect((try s.solve(a)).solved);
+}
+
+test "several parallels, evenly spaced: as many as fit, more or fewer after, the inner dragged" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const P = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 0 }, .{ .x = 40, .y = 30 }, .{ .x = 0, .y = 30 } };
+    var g: [4]GeomId = undefined;
+    for (0..4) |i| g[i] = try s.addSegment(a, P[i], P[(i + 1) % 4], false);
+    const path = try run(&s, a, g[0], null);
+    // Inwards, 4 apart: three fit in 30.
+    const id = try add(&s, a, path, 4, 6);
+    try testing.expectEqual(3, copiesOf(&s, id));
+    const y = struct {
+        fn f(sk: *const Sketch, o: GroupId) Offset {
+            return ofGroup(sk, o).?.*;
+        }
+    }.f;
+    try testing.expectEqual(12, y(&s, id).members.items.len);
+    const third = for (y(&s, id).members.items) |m| {
+        if (m.of == g[0] and m.ring == 3) break m.g;
+    } else unreachable;
+    try near(try at(&s, third, .start), 12, 12);
+    try near(try at(&s, third, .end), 28, 12);
+    try testing.expectEqual(4, (try s.profiles(a)).wires.len);
+    // Closer, and more of them: those there keep their IDs.
+    try setProp(&s, a, id, "distance", 2);
+    try setProp(&s, a, id, "copies", 5);
+    try near(try at(&s, third, .start), 6, 6);
+    try testing.expectEqual(20, y(&s, id).members.items.len);
+    // The third led: all move, evenly, no further than all fit.
+    _ = try s.dragSegment(a, a, third, .{ .x = 0, .y = 1.5 });
+    try testing.expectApproxEqAbs(2.5, distanceOf(&s, y(&s, id)), 1e-6);
+    try setProp(&s, a, id, "to", 9);
+    try testing.expectApproxEqAbs(3, distanceOf(&s, y(&s, id)), 1e-6);
+    try testing.expectEqual(5, copiesOf(&s, id));
+    // Further off: fewer fit; outside, any number.
+    try setProp(&s, a, id, "distance", 7);
+    try testing.expectEqual(2, copiesOf(&s, id));
+    try setProp(&s, a, id, "side", 0);
+    try setProp(&s, a, id, "copies", 9);
+    try testing.expectEqual(9, copiesOf(&s, id));
+    try testing.expect((try s.solve(a)).solved);
+    try testing.expectEqual(0, (try s.analyse(a, a)).redundant.len);
 }

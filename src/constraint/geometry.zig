@@ -560,6 +560,8 @@ pub const Follow = struct {
 pub const Joint = struct {
     pub const _fields = .{ .d = .{ .index_of = f64 } };
     d: VarId,
+    /// How many times that: a second parallel is twice as far, and so on.
+    times: f64 = 1,
     /// The curve run up to it, and the one run on from it.
     in: ?Side = null,
     out: ?Side = null,
@@ -1141,7 +1143,7 @@ pub const Local = struct {
                 // A circle, run counter-clockwise: its left is inside.
                 const j = l.s.joints[f.by];
                 const m = if (j.in) |x| x.mat else geom.Affine.identity;
-                return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c))).sub(l.get(j.d));
+                return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c))).sub(l.get(j.d).scale(j.times));
             },
             else => {},
         }
@@ -1252,7 +1254,7 @@ pub const Local = struct {
                 return along(m, u, if (side < 0) h.scale(-1) else h);
             }
         };
-        const d = l.get(j.d);
+        const d = l.get(j.d).scale(j.times);
         const in: ?R = if (j.in) |x| R.on(l, x, 1, d) else null;
         const out: ?R = if (j.out) |x| R.on(l, x, 0, d) else null;
         const a = in orelse {
