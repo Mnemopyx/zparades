@@ -277,6 +277,7 @@ test "symmetric about a line and about a point" {
 }
 
 test "a reference dimension reports and does not drive; parameters drive by expression" {
+    @import("zparades_constraint").test_reader.use();
     // Its strings live in an arena, as the model's do.
     var ar: std.heap.ArenaAllocator = .init(ga);
     defer ar.deinit();
@@ -358,6 +359,7 @@ test "output joins into closed profiles; a parameter switches construction geome
 }
 
 test "a distance is never negative and has no start or end: the side is kept as drawn" {
+    @import("zparades_constraint").test_reader.use();
     var arena: std.heap.ArenaAllocator = .init(ga);
     defer arena.deinit();
     const al = arena.allocator();

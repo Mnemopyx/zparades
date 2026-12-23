@@ -4,12 +4,11 @@
 //! each returning a reference the next can use, no `try` until `end`. Each
 //! step adds the constraints that make it what it says (coincident corners,
 //! level and upright sides, distances, an angle, radii), and every
-//! dimension is a zliveval expression (built with the block's expression
-//! builder, no formula strings) over two input parameters:
+//! dimension is one of two inputs or a Zig function of them:
 //!
 //!     w   the plate's width (mm)          Left / Right, or w=<mm> to start
 //!     a   the lever's angle (degrees)     Up / Down, a drag of the lever's tip, or a=<deg>
-//!     h, assigned w / 2                   the plate's height and the lever's length
+//!     h, a function: w / 2               the plate's height and the lever's length
 //!
 //! The hole sits at the plate's middle with radius h / 4; the lever starts
 //! at the plate's top-right corner, h long, at a to the horizontal, with a
@@ -34,14 +33,22 @@ const c = @import("sdl");
 
 const Point = zp.Point;
 
-/// The sketch, written as a block, and what the window needs of it. Made
-/// in place (`init`): the block's parameters point at its expressions.
+/// Division by `n`.
+fn over(comptime n: f64) fn (f64) f64 {
+    return struct {
+        fn f(x: f64) f64 {
+            return x / n;
+        }
+    }.f;
+}
+
+/// The sketch, written as a block, and what the window needs of it.
 const Model = struct {
     b: sk.Block,
     lever: sk.block.Line,
-    /// The inputs (named parameters; the values come with `set`).
-    width: sk.block.Param,
-    angle: sk.block.Param,
+    /// The inputs (their values come with `set`).
+    width: sk.block.Length,
+    angle: sk.block.Angle,
     /// Degrees of freedom left, as of `seen`, the block's generation.
     dof: usize = 0,
     seen: u64 = std.math.maxInt(u64),
@@ -49,24 +56,22 @@ const Model = struct {
     fn init(m: *Model, gpa: std.mem.Allocator, w0: f64, a0: f64) !void {
         m.* = .{ .b = .init(gpa), .lever = undefined, .width = undefined, .angle = undefined };
         const b = &m.b;
-        const e = &b.ex;
 
-        // The parameters: w and a are inputs, h is assigned from w. Every
-        // dimension below is an expression over them, built, not parsed.
-        const w = e.length("w");
-        const a = e.angle("a");
-        const h = e.length("h");
+        // The parameters: w and a are inputs, h is worked out from
+        // w, and the other dimensions from h.
+        const w = b.length("w");
+        const a = b.angle("a");
         m.width = w;
         m.angle = a;
         m.drive(w0, a0);
-        h.assign(e.div(w.value(), 2));
+        const h = b.lengthOf(.{w}, over(2));
 
         // A plate, a hole at its middle, and a lever from its top-right
         // corner with a boss at its tip.
         const plate = b.rectangle(.origin, w, h);
-        _ = b.circle(.xy(e.div(w.value(), 2), e.div(h.value(), 2)), e.div(h.value(), 4));
+        _ = b.circle(.xy(h, b.lengthOf(.{h}, over(2))), b.lengthOf(.{h}, over(4)));
         m.lever = b.line(plate.corner(.top_right), h, a);
-        _ = b.circle(m.lever.end(), e.div(h.value(), 6));
+        _ = b.circle(m.lever.end(), b.lengthOf(.{h}, over(6)));
 
         b.end() catch |err| {
             if (b.failure()) |f| std.debug.print("the sketch failed: {f}\n", .{f});
@@ -184,12 +189,18 @@ const Snapshot = struct {
     a: f64 = 0,
     corner: Point = .{ .x = 0, .y = 0 },
     dof: usize = 0,
-    /// Instructions the last change recomputed, of the program's.
+    /// Functions the last change ran, of the block's.
     ran: usize = 0,
     code: usize = 0,
     rejected: ?anyerror = null,
     generation: u64 = 0,
 };
+
+fn functions(b: *const sk.Block) usize {
+    var n: usize = 0;
+    for (b.numbers.items) |x| n += @intFromBool(x.of != null);
+    return n;
+}
 
 /// The display: a thread of its own, handed what to show at start-up. The
 /// example keeps the thread it started on; it shows snapshots of its model
@@ -251,8 +262,8 @@ const Display = struct {
             .a = m.angleNow(),
             .corner = m.corner(),
             .dof = m.freedom(d.gpa),
-            .ran = m.b.program.?.last_ran,
-            .code = m.b.program.?.code.items.len,
+            .ran = m.b.last_ran,
+            .code = functions(&m.b),
             .rejected = m.b.rejected,
             .generation = m.b.generation,
         };
@@ -415,7 +426,7 @@ const Display = struct {
             text(ren.?, @floatCast(20 * density), @floatCast(48 * density), ts, "Left/Right: w   Up/Down or drag: a   Shift: finer   R: reset", .{});
             if (snap.rejected == null) {
                 _ = c.SDL_SetRenderDrawColor(ren, 40, 130, 60, 255);
-                text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left; {d}/{d} ops recomputed", .{ snap.dof, snap.ran, snap.code });
+                text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "solved, {d} degrees of freedom left; {d} of {d} functions run", .{ snap.dof, snap.ran, snap.code });
             } else {
                 _ = c.SDL_SetRenderDrawColor(ren, 180, 40, 40, 255);
                 text(ren.?, @floatCast(20 * density), @floatCast(68 * density), ts, "change undone: {s}", .{@errorName(snap.rejected.?)});

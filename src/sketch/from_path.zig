@@ -125,6 +125,7 @@ fn join(s: *Sketch, a: Allocator, p: PointRef, q: PointRef, smooth: bool) Error!
 }
 
 test "from path: a builder's path drawn into a sketch, its recorded constraints and expressions held by the solver" {
+    @import("zparades_constraint").test_reader.use();
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();

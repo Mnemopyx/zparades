@@ -1,14 +1,55 @@
-//! Expressions for dimensions and parameters, as text: parsed by
-//! zliveval's formula text front end (`zliveval.text`) into its graph and
-//! evaluated there (2026-12-11; this file's own interpreter is gone).
-//! Numbers, names, + - * / ^, comparisons, IF, the functions zliveval's
-//! text knows (sqrt, abs, min, max, sin, cos, tan in degrees …). Lengths
-//! are mm and angles degrees, as the sketch keeps them.
+//! Expressions for dimensions and parameters, as text. zparades holds the
+//! texts and the names in them, and gives a plain number its value; any
+//! other text is worked out by whoever uses the library, who sets `reader`
+//! (Mnemopyx, 2026-12-23: Graven compiles them with Castle and hands
+//! zparades the values). On its own, zparades drives dimensions with Zig
+//! functions (`zparades_sketch.Block`), not text.
+//!
+//! Lengths are mm and angles degrees, as the sketch keeps them.
 
 const std = @import("std");
-const live = @import("zparades").zliveval;
 
 pub const Error = error{ Syntax, UnknownName, Cycle, Domain };
+
+/// What an expression, or a name in one, gives.
+pub const Value = union(enum) {
+    num: f64,
+    /// Millimetres.
+    len: f64,
+    /// Degrees.
+    ang: f64,
+    bool: bool,
+    /// Good until the reader's next call.
+    text: []const u8,
+    /// A value that is an error: other expressions may still handle it.
+    err: Fault,
+};
+
+pub const Fault = enum { div0, value, num, ref, na };
+
+/// What the names in a text mean: `get` gives a name's value, or null when
+/// it is nothing. It may call the reader again, for another text.
+pub const Names = struct {
+    ctx: *anyopaque,
+    get: *const fn (ctx: *anyopaque, name: []const u8) Error!?Value,
+};
+
+/// Works out texts. `eval` may be called on any thread.
+pub const Reader = struct {
+    ctx: ?*anyopaque = null,
+    eval: *const fn (ctx: ?*anyopaque, text: []const u8, names: Names) Error!Value,
+};
+
+/// The program's. Set it before any text is evaluated; without one, a text
+/// that is not a plain number is `error.Syntax`.
+pub var reader: ?Reader = null;
+
+/// The value of `text`, its names' from `names`.
+pub fn value(text: []const u8, names: Names) Error!Value {
+    if (plain(text)) |x| return .{ .num = x };
+    const r = reader orelse return error.Syntax;
+    return r.eval(r.ctx, text, names);
+}
 
 /// Looks a name up: its value, or null when there is none.
 pub const Lookup = struct {
@@ -17,52 +58,37 @@ pub const Lookup = struct {
     depth: u8 = 0,
 };
 
-/// The value of `text`, its names' values from `lookup`.
+/// The number `text` gives, its names plain numbers from `lookup`.
 pub fn eval(text: []const u8, lookup: Lookup) Error!f64 {
-    var buf: [16 * 1024]u8 = undefined;
-    var bfa: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);
-    const a = bfa.allocator();
-    var b: live.Builder = .init(a);
-    defer b.deinit();
     const Ctx = struct {
-        lookup: Lookup,
-        err: ?Error = null,
-        fn find(ctx: *anyopaque, bb: *live.Builder, name: []const u8) live.text.Error!?live.Expr {
+        l: Lookup,
+        fn get(ctx: *anyopaque, name: []const u8) Error!?Value {
             const c: *@This() = @ptrCast(@alignCast(ctx));
-            const v = c.lookup.get(c.lookup.ctx, name, c.lookup.depth) catch |e| {
-                c.err = e;
-                return error.UnknownName;
-            };
-            return if (v) |x| bb.num(x) else null;
+            return if (try c.l.get(c.l.ctx, name, c.l.depth)) |x| .{ .num = x } else null;
         }
     };
-    var ctx: Ctx = .{ .lookup = lookup };
-    const e = live.text.parse(&b, text, .{ .ctx = &ctx, .find = Ctx.find, .unit = @import("zparades").litUnit }, null) catch |err| {
-        if (ctx.err) |le| return le;
-        return mapError(err);
-    };
-    var p = b.evaluate(a, &.{}) catch |err| return mapError(err);
-    defer p.deinit();
-    return number(p.get(e) orelse return error.Domain);
+    var ctx: Ctx = .{ .l = lookup };
+    return number(try value(text, .{ .ctx = &ctx, .get = Ctx.get }));
 }
 
-/// A value as a dimension's number: a boolean as 1 or 0; text or an error
-/// value is out of the domain.
-pub fn number(v: live.Value) Error!f64 {
+/// A value as a dimension's number: a truth as 1 or 0; a text, an error
+/// value and what is not finite are out of the domain.
+pub fn number(v: Value) Error!f64 {
     return switch (v) {
-        .num, .len, .ang => |x| x,
+        .num, .len, .ang => |x| if (std.math.isFinite(x)) x else error.Domain,
         .bool => |t| if (t) 1 else 0,
-        else => error.Domain,
+        .text, .err => error.Domain,
     };
 }
 
-pub fn mapError(err: live.text.Error) Error {
-    return switch (err) {
-        error.Syntax => error.Syntax,
-        error.UnknownName, error.Unassigned => error.UnknownName,
-        error.Cycle => error.Cycle,
-        else => error.Domain,
+/// The number `text` is, if it is one written plainly (`-12.5`, `1e3`).
+fn plain(text: []const u8) ?f64 {
+    const t = std.mem.trim(u8, text, " ");
+    for (t) |c| switch (c) {
+        '0'...'9', '.', '-', '+', 'e', 'E' => {},
+        else => return null,
     };
+    return std.fmt.parseFloat(f64, t) catch null;
 }
 
 /// Whether `text` is a plain number (no names or operators but a sign).
@@ -100,6 +126,11 @@ test "expressions evaluate with names, precedence and functions" {
         }
     };
     const l: Lookup = .{ .ctx = undefined, .get = Ctx.get };
+    // On its own: plain numbers only.
+    reader = null;
+    try std.testing.expectEqual(-12.5, try eval(" -12.5 ", l));
+    try std.testing.expectError(error.Syntax, eval("w / 2", l));
+    @import("test_reader.zig").use();
     try std.testing.expectApproxEqAbs(@as(f64, 19.05 / 2.0 - 2.0), try eval("w / 2 - 2*r", l), 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, -7), try eval("-(3 + 4)", l), 1e-12);
     try std.testing.expectApproxEqAbs(@as(f64, 0.5), try eval("sin(30)", l), 1e-12);

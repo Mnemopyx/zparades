@@ -783,8 +783,7 @@ pub const Sketch = struct {
     /// Sets each driving dimension with an expression to its value (angles
     /// from degrees).
     pub fn applyExpressions(s: *Sketch) void {
-        // One zliveval program for them all: each parameter lowered once,
-        // each expression evaluated with the values already computed.
+        // Together: each parameter is worked out once.
         var buf: [16 * 1024]u8 = undefined;
         var bfa: std.heap.BufferFirstAllocator = .init(&buf, std.heap.page_allocator);
         var l: Live = .init(s, bfa.allocator());
@@ -1268,75 +1267,82 @@ pub fn ellipseParam(c: Point, u: Point, v: Point, q: Point) f64 {
     return std.math.atan2(y, x);
 }
 
-/// A sketch's parameters and expressions as one zliveval program
-/// (2026-12-11): each parameter a zliveval parameter whose assignment is
-/// its text, parsed once (`zliveval.text`) when first named; a name from
-/// outside the sketch (a sheet cell) a number; expressions evaluated by the
-/// program, which computes each node once and, as more text is evaluated,
-/// lowers and runs only what is new.
+/// A sketch's parameters and expressions being worked out (`expr.reader`):
+/// each parameter once, when first named.
 const Live = struct {
     s: *const Sketch,
     a: Allocator,
-    b: live.Builder,
-    p: live.Program,
-    /// Per sketch parameter: not yet named, being parsed, or parsed.
-    state: [64]enum(u2) { todo, parsing, done } = @splat(.todo),
-    failed: ?expr.Error = null,
+    params: []State = &.{},
+    /// Texts the values above hold: the reader's go with its next call.
+    kept: std.ArrayList([]const u8) = .empty,
 
-    const zp = @import("zparades");
-    const live = zp.zliveval;
+    const State = union(enum) { todo, working, done: expr.Error!expr.Value };
 
     fn init(s: *const Sketch, a: Allocator) Live {
-        return .{ .s = s, .a = a, .b = .init(a), .p = .init(a) };
+        return .{ .s = s, .a = a };
     }
 
     fn deinit(l: *Live) void {
-        l.p.deinit();
-        l.b.deinit();
+        for (l.kept.items) |t| l.a.free(t);
+        l.kept.deinit(l.a);
+        l.a.free(l.params);
     }
 
-    fn find(ctx: *anyopaque, b: *live.Builder, name: []const u8) live.text.Error!?live.Expr {
+    fn names(l: *Live) expr.Names {
+        return .{ .ctx = l, .get = get };
+    }
+
+    fn get(ctx: *anyopaque, name: []const u8) expr.Error!?expr.Value {
         const l: *Live = @ptrCast(@alignCast(ctx));
-        for (l.s.params.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) {
-            const param = b.param(name);
-            const st = if (i < l.state.len) l.state[i] else .done;
-            if (st == .todo and i < l.state.len) {
-                l.state[i] = .parsing;
-                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null);
-                try param.reassign(e);
-                l.state[i] = .done;
-            } else if (i >= l.state.len and b.isInput(param)) {
-                // Past the table (very many parameters): parsed each time named.
-                const e = try live.text.parse(b, p.expr, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null);
-                try param.reassign(e);
-            }
-            return param.value();
-        };
+        for (l.s.params.items, 0..) |p, i| if (std.mem.eql(u8, p.name, name)) return try l.param(i, p.expr);
         // A named dimension: what it measures now (a reference
         // dimension's value follows the geometry, external geometry's
         // too), mm or degrees.
         if (name.len > 0) for (l.s.constraints.items) |c| if (c.isDimension() and std.mem.eql(u8, c.name, name)) {
             const v = l.s.measure(c) orelse return null;
             return switch (c.kind) {
-                .angle, .joint_angle => b.deg(v * 180 / std.math.pi),
-                else => b.len(v),
+                .angle, .joint_angle => .{ .ang = v * 180 / std.math.pi },
+                else => .{ .len = v },
             };
         };
-        if (l.s.outsideValue(name)) |v| return b.num(v);
-        return null;
+        return if (l.s.outsideValue(name)) |v| .{ .num = v } else null;
+    }
+
+    /// Parameter `i`'s value, its text `text`.
+    fn param(l: *Live, i: usize, text: []const u8) expr.Error!expr.Value {
+        if (l.params.len == 0) {
+            l.params = l.a.alloc(State, l.s.params.items.len) catch return error.Domain;
+            @memset(l.params, .todo);
+        }
+        switch (l.params[i]) {
+            .done => |v| return v,
+            .working => return error.Cycle,
+            .todo => {},
+        }
+        l.params[i] = .working;
+        var v = expr.value(text, l.names());
+        if (v) |x| switch (x) {
+            .text => |t| v = if (l.keep(t)) |k| .{ .text = k } else |_| error.Domain,
+            else => {},
+        } else |_| {}
+        l.params[i] = .{ .done = v };
+        return v;
+    }
+
+    fn keep(l: *Live, text: []const u8) Allocator.Error![]const u8 {
+        const t = try l.a.dupe(u8, text);
+        errdefer l.a.free(t);
+        try l.kept.append(l.a, t);
+        return t;
     }
 
     fn eval(l: *Live, text: []const u8) expr.Error!f64 {
-        const e = live.text.parse(&l.b, text, .{ .ctx = l, .find = find, .unit = zp.litUnit }, null) catch |err| return expr.mapError(err);
-        l.p.lower(&l.b) catch |err| return expr.mapError(err);
-        l.p.run() catch |err| return expr.mapError(err);
-        const v = try expr.number(l.p.get(e) orelse return error.Domain);
-        if (!std.math.isFinite(v)) return error.Domain;
-        return v;
+        return expr.number(try expr.value(text, l.names()));
     }
 };
 
 test "sketch: parameters and dimensions take units (2in, 90°): worked in mm and degrees" {
+    constraint.test_reader.use();
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();
@@ -1350,6 +1356,7 @@ test "sketch: parameters and dimensions take units (2in, 90°): worked in mm and
 }
 
 test "sketch: a named dimension is a value expressions use (what it measures), with plain numbers" {
+    constraint.test_reader.use();
     const t = std.testing;
     var arena: std.heap.ArenaAllocator = .init(t.allocator);
     defer arena.deinit();

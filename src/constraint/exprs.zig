@@ -135,7 +135,7 @@ pub const Table = struct {
                 r.* = .{ .outside = f(out.ctx, nm) orelse return error.UnknownName };
             } else return error.UnknownName;
         }
-        // The text must parse (its names are known now).
+        // The text must read (its names are known now).
         _ = expr.eval(text, .{ .ctx = undefined, .get = struct {
             fn g(_: *const anyopaque, _: []const u8, _: u8) expr.Error!?f64 {
                 return 1;
@@ -260,6 +260,7 @@ fn namesIn(a: Allocator, s: []const u8, out: *std.ArrayList([]const u8)) Allocat
 const testing = std.testing;
 
 test "exprs: entries by name and ID, pulled and memoised per revision, cycles refused" {
+    @import("test_reader.zig").use();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -299,6 +300,7 @@ test "exprs: entries by name and ID, pulled and memoised per revision, cycles re
 }
 
 test "exprs: the topology builder's values come from the table" {
+    @import("test_reader.zig").use();
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();

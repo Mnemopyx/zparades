@@ -9,6 +9,8 @@ pub const dual = @import("dual.zig");
 pub const solve = @import("solve.zig");
 pub const expr = @import("expr.zig");
 pub const exprs = @import("exprs.zig");
+/// Reads expressions in zparades' own tests.
+pub const test_reader = @import("test_reader.zig");
 pub const units = @import("zparades").units;
 pub const dimension = @import("dimension.zig");
 pub const geometry = @import("geometry.zig");
