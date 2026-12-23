@@ -3560,6 +3560,9 @@ test "zliveval: array formulas element by element" {
         "=SUM(A1:A3*B1:B2)",
         "=AVERAGE(A1:A3*$B$4)",
         "=A1:A3*2",
+        // Two arguments, one a range: one number, as with any more.
+        "=MAX(2, B1:B3)",
+        "=MIN(A1:A3, 5)",
     };
     var cells: [formulas.len]Param = undefined;
     for (formulas, 0..) |f, i| {
@@ -3578,6 +3581,8 @@ test "zliveval: array formulas element by element" {
     // An array by itself (no spilling yet).
     try std.testing.expectEqual(Value{ .err = .value }, p.of(cells[7]).?);
     try std.testing.expect(p.spillOf(cells[7]) == null);
+    try std.testing.expectEqual(@as(f64, 30), p.num(cells[8]).?);
+    try std.testing.expectEqual(@as(f64, 1), p.num(cells[9]).?);
 
     // A2 changes: the array formulas reading it run again.
     const a2 = try g.set(1, 0, 4);

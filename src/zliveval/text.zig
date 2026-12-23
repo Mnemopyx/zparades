@@ -325,8 +325,12 @@ const Parser = struct {
             if (is(name, "atan2")) return b.atan2(a[0], a[1]);
             if (is(name, "pow")) return b.pow(a[0], a[1]);
             if (is(name, "mod")) return b.mod(a[0], a[1]);
-            if (is(name, "min")) return b.min(a[0], a[1]);
-            if (is(name, "max")) return b.max(a[0], a[1]);
+            // Of a range or an array: a reduction, as with more arguments
+            // (Excel: one number, not element by element).
+            if (!b.arrayish(a[0].id) and !b.arrayish(a[1].id)) {
+                if (is(name, "min")) return b.min(a[0], a[1]);
+                if (is(name, "max")) return b.max(a[0], a[1]);
+            }
         }
         if (a.len == 3 and is(name, "if")) return b.cond(a[0], a[1], a[2]);
         if (a.len == 2 and is(name, "index")) return b.index(a[0], a[1], null);
