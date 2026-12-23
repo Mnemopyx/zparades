@@ -403,6 +403,10 @@ pub fn analyse(s: *Sketch, gpa: Allocator, out: Allocator) root.Error!Analysis {
     for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| {
         if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null) try free.append(out, im.g);
     };
+    // A parallel, as its distance or its original.
+    for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
+        if (free_var[y.distance] or std.mem.indexOfScalar(GeomId, free.items, m.of) != null) try free.append(out, m.g);
+    };
     return .{
         .dof = an.dof,
         .solved = an.solved,

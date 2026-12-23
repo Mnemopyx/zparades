@@ -74,6 +74,10 @@ pub const Kind = enum {
     /// both; each following its original, which is not a member. A macro
     /// object: its count and whether it reflects are properties.
     symmetry,
+    /// Curves parallel to others, a distance off them (the sketch module's
+    /// `offset.zig`), each following its original, which is not a member.
+    /// A macro object: its distance is an unknown of the sketch.
+    offset,
     /// Geometry brought in from outside the sketch (the owner, 2026-12-01:
     /// a 3D reference's edges or faces projected into it): fixed curves,
     /// to constrain to, ink or trace, never moved; its properties name
@@ -231,6 +235,7 @@ pub const Group = struct {
             .library => if (!g.object.isNull() and objects.reg().isA(g.object.obj().?.type, o.classId(o.LibraryObject))) g.object.obj().?.type else o.classId(o.LibraryObject),
             .external => o.classId(o.External),
             .symmetry => o.classId(o.Symmetry),
+            .offset => o.classId(o.Offset),
         };
     }
 

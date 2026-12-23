@@ -282,7 +282,13 @@ pub const External = struct {
     face: u32 = 0,
 };
 
-pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry } ++ library_classes;
+/// Curves a distance off others (`offset.zig`, whose record holds which,
+/// and the unknown that is the distance).
+pub const Offset = struct {
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
+};
+
+pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset } ++ library_classes;
 
 /// The registry composite objects are made in (the host's).
 pub var registry: ?*gom.Registry = null;

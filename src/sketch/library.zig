@@ -248,8 +248,10 @@ fn turnedOver(s: *const Sketch, g: *const group.Group, before: []const f64) bool
 /// geometry and constraints stay where they are, ordinary (editable,
 /// removable one by one), every value as it was.
 pub fn explode(s: *Sketch, a: Allocator, id: GroupId) Error!void {
-    // A symmetry's copies, unlinked (`symmetry.sync` lets them go).
-    if ((try s.groups.get(id)).kind != .symmetry) _ = try object(s, id);
+    // A symmetry's copies or an offset's parallels, unlinked
+    // (`symmetry.sync` lets them go).
+    const kind = (try s.groups.get(id)).kind;
+    if (kind != .symmetry and kind != .offset) _ = try object(s, id);
     try s.ungroup(a, id);
 }
 
@@ -271,7 +273,8 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
     if (!xf.valid()) return error.Conflict;
     // A symmetry's copies stand where their originals put them; and
     // copies of a circle skewed are not circles.
-    if (g.kind == .symmetry or (!xf.similar() and root.symmetry.copies(s, id))) return error.Conflict;
+    // Nor do parallels to a skewed one stay parallel.
+    if (g.kind == .symmetry or g.kind == .offset or (!xf.similar() and (root.symmetry.copies(s, id) or root.offset.follows(s, id)))) return error.Conflict;
     const old_xf = g.xf;
     const old_frame = g.frame;
     const old_shift = g.shift;

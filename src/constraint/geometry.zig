@@ -548,11 +548,36 @@ pub const ImageOf = struct {
 /// worked out from its original's wherever it is read (`Local.get`), so
 /// whatever holds an image holds its original.
 pub const Follow = struct {
-    /// Which `ImageOf`.
+    /// Which `ImageOf`, or (`joint_x`, `joint_y`, `grown`) which `Joint`.
     by: u32,
     /// The original's point, or (`.radius`) its radius in `x`.
     src: Pt,
-    what: enum { x, y, radius },
+    what: enum { x, y, radius, joint_x, joint_y, grown },
+};
+
+/// Where two curves of an offset meet, or one of them ends
+/// (`Sketch.offsets`): `d` to the left of the originals, as they are run.
+pub const Joint = struct {
+    pub const _fields = .{ .d = .{ .index_of = f64 } };
+    d: VarId,
+    /// The curve run up to it, and the one run on from it.
+    in: ?Side = null,
+    out: ?Side = null,
+    /// The curves go on into each other there, neither cutting the other.
+    smooth: bool = false,
+
+    pub const Side = struct {
+        pub const _fields = .{};
+        /// The original's own coordinates to the sketch's.
+        mat: geom.Affine = .identity,
+        of: union(enum) {
+            /// A line's ends, in the order run.
+            line: [2]Pt,
+            /// An arc's centre and its end there; `turn` 1 run
+            /// counter-clockwise, -1 the other way.
+            arc: struct { pub const _fields = .{}; c: Pt, p: Pt, turn: f64 },
+        },
+    };
 };
 
 /// Geometry over unknowns, as a solve sees it: the values, which are fixed,
@@ -570,6 +595,7 @@ pub const Store = struct {
     /// empty: the rest follow nothing), by `images`.
     follow: []const ?Follow = &.{},
     images: []const ImageOf = &.{},
+    joints: []const Joint = &.{},
 
     /// Whether var `id` follows others (an image's).
     pub fn follows(s: Store, id: VarId) bool {
@@ -1108,6 +1134,17 @@ pub const Local = struct {
 
     /// What a var that follows others is now (`Follow`).
     fn followed(l: *Local, f: Follow) D {
+        switch (f.what) {
+            .joint_x => return l.joint(l.s.joints[f.by]).x,
+            .joint_y => return l.joint(l.s.joints[f.by]).y,
+            .grown => {
+                // A circle, run counter-clockwise: its left is inside.
+                const j = l.s.joints[f.by];
+                const m = if (j.in) |x| x.mat else geom.Affine.identity;
+                return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c))).sub(l.get(j.d));
+            },
+            else => {},
+        }
         const im = l.s.images[f.by];
         const m = im.mat;
         if (f.what == .radius) return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c)));
@@ -1163,6 +1200,86 @@ pub const Local = struct {
         const v: V = .{ .x = l.get(q.x), .y = l.get(q.y) };
         for (l.map_var[0..l.nmap], l.map_m[0..l.nmap]) |x, m| if (x == q.x) return mapV(m, v);
         return v;
+    }
+
+    /// The offset's joint `j`: where the parallels to the two curves that
+    /// meet there cross; at an end, or where they run on smoothly, straight
+    /// off it.
+    fn joint(l: *Local, j: Joint) V {
+        const R = struct {
+            p: V,
+            /// The way it runs there, and its left.
+            t: V,
+            n: V,
+            /// An arc's centre, and its radius offset.
+            c: ?V = null,
+            r: D = D.c(0),
+
+            fn on(l2: *Local, x: Joint.Side, end: usize, d: D) @This() {
+                const V2 = struct {
+                    fn at(l3: *Local, m: geom.Affine, q: Pt) V {
+                        const v: V = .{ .x = l3.get(q.x), .y = l3.get(q.y) };
+                        return if (isIdentity(m)) v else mapV(m, v);
+                    }
+                };
+                switch (x.of) {
+                    .line => |ps| {
+                        const a = V2.at(l2, x.mat, ps[0]);
+                        const b = V2.at(l2, x.mat, ps[1]);
+                        const t = b.sub(a).unit();
+                        return .{ .p = if (end == 1) b else a, .t = t, .n = .{ .x = D.c(0).sub(t.y), .y = t.x } };
+                    },
+                    .arc => |q| {
+                        const c = V2.at(l2, x.mat, q.c);
+                        const e = V2.at(l2, x.mat, q.p);
+                        const o = e.sub(c);
+                        const r = o.len();
+                        const u: V = .{ .x = o.x.div(r).scale(q.turn), .y = o.y.div(r).scale(q.turn) };
+                        return .{ .p = e, .t = .{ .x = D.c(0).sub(u.y), .y = u.x }, .n = .{ .x = D.c(0).sub(u.x), .y = D.c(0).sub(u.y) }, .c = c, .r = r.sub(d.scale(q.turn)) };
+                    },
+                }
+            }
+        };
+        const M = struct {
+            fn along(o: V, u: V, k: D) V {
+                return .{ .x = o.x.add(u.x.mul(k)), .y = o.y.add(u.y.mul(k)) };
+            }
+            /// The nearer of `m ± u·√h2` to `q`; `m` when they miss.
+            fn nearer(m: V, u: V, h2: D, q: V) V {
+                if (!(h2.v > 1e-18)) return m;
+                const h = h2.sqrt();
+                const side = (q.x.v - m.x.v) * u.x.v + (q.y.v - m.y.v) * u.y.v;
+                return along(m, u, if (side < 0) h.scale(-1) else h);
+            }
+        };
+        const d = l.get(j.d);
+        const in: ?R = if (j.in) |x| R.on(l, x, 1, d) else null;
+        const out: ?R = if (j.out) |x| R.on(l, x, 0, d) else null;
+        const a = in orelse {
+            const b = out.?;
+            return M.along(b.p, b.n, d);
+        };
+        const b = out orelse return M.along(a.p, a.n, d);
+        const k = a.n.dot(b.n).add(D.c(1));
+        if (!(k.v > 1e-9)) return M.along(a.p, a.n, d);
+        const dk = d.div(k);
+        const q = M.along(M.along(a.p, a.n, dk), b.n, dk);
+        if (j.smooth or (a.c == null and b.c == null)) return q;
+        if (a.c != null and b.c != null) {
+            const w = b.c.?.sub(a.c.?);
+            const far = w.len();
+            if (!(far.v > 1e-12)) return q;
+            const u = w.unit();
+            const e = a.r.mul(a.r).sub(b.r.mul(b.r)).add(far.mul(far)).div(far.scale(2));
+            return M.nearer(M.along(a.c.?, u, e), .{ .x = D.c(0).sub(u.y), .y = u.x }, a.r.mul(a.r).sub(e.mul(e)), q);
+        }
+        const ln = if (a.c == null) a else b;
+        const ar = if (a.c == null) b else a;
+        const o = M.along(ln.p, ln.n, d);
+        const w = ar.c.?.sub(o);
+        const e = w.dot(ln.t);
+        const off = w.dot(ln.n);
+        return M.nearer(M.along(o, ln.t, e), ln.t, ar.r.mul(ar.r).sub(off.mul(off)), q);
     }
 
     fn mapV(m: geom.Affine, v: V) V {

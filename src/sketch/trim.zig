@@ -126,6 +126,10 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
         try hold(s, a, e1, f.from.?);
         try hold(s, a, .{ .geom = g2, .role = .start }, f.to.?);
         try root.symmetry.also(s, a, g, g2);
+        root.offset.also(s, a, g, g2) catch |e| switch (e) {
+            error.NotAnObject, error.TooFewBindPoints => return error.NoSuchGroup,
+            else => |x| return x,
+        };
     }
     return made;
 }
@@ -164,6 +168,11 @@ fn free(s: *Sketch, a: Allocator, g: GeomId, made: *Made) Error!void {
         try s.ungroup(a, o);
         made.exploded = true;
     }
+    // One of an offset's parallels: they are let go.
+    if (made.exploded and s.offsets.items.len > 0) root.symmetry.sync(s, a) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {},
+    };
 }
 
 /// Adds constraint `c` unless what holds already makes it so (then it

@@ -112,6 +112,16 @@ pub fn curves(s: *const Sketch, a: Allocator) Allocator.Error![]bool {
         }
     }
 
+    // An offset's parallels join where their originals do.
+    for (s.offsets.items) |y| if (!y.removed) for (y.members.items, 0..) |m, i| {
+        const next = root.offset.joined(s, y, i) orelse continue;
+        const x = try node(ar, &ids, &parent, .{ .geom = m.g, .role = if (m.back) .start else .end });
+        const z = try node(ar, &ids, &parent, .{ .geom = next.g, .role = if (next.back) .end else .start });
+        const rx = Uf.find(parent.items, x);
+        const rz = Uf.find(parent.items, z);
+        if (rx != rz) parent.items[rx] = rz;
+    };
+
     // Edges: each open curve, split at the points held on it (ordered by
     // distance from its start).
     const Edge = struct { u: u32, v: u32, curve: GeomId };

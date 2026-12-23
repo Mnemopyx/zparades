@@ -468,8 +468,16 @@ fn alike(x: Geometry, y: Geometry) bool {
 /// properties (see the file's comment). One whose object was exploded, or
 /// whose line or centre is gone, lets its copies go, ordinary geometry
 /// where they are; one with nothing left to copy goes.
+/// Parallels (`offset.zig`) with them: either may be of the other.
 pub fn sync(s: *Sketch, a: Allocator) composite.Error!void {
-    if (s.symmetries.items.len == 0) return;
+    if (s.symmetries.items.len == 0 and s.offsets.items.len == 0) return;
+    try root.offset.tidy(s, a);
+    try tidy(s, a);
+    try root.offset.tidy(s, a);
+    try link(s, a);
+}
+
+fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
     for (0..s.symmetries.items.len) |yi| {
         var y = s.symmetries.items[yi];
         if (y.removed) continue;
@@ -540,7 +548,6 @@ pub fn sync(s: *Sketch, a: Allocator) composite.Error!void {
             if (!std.mem.eql(u8, to.physical_when, from.physical_when)) to.physical_when = try a.dupe(u8, from.physical_when);
         };
     }
-    try link(s, a);
 }
 
 /// Makes the table of what images' vars follow (`Sketch.follow`,
@@ -549,7 +556,10 @@ pub fn sync(s: *Sketch, a: Allocator) composite.Error!void {
 pub fn link(s: *Sketch, a: Allocator) Allocator.Error!void {
     s.follow.clearRetainingCapacity();
     s.image_ops.clearRetainingCapacity();
+    s.joints.clearRetainingCapacity();
     const any = for (s.symmetries.items) |y| {
+        if (!y.removed) break true;
+    } else for (s.offsets.items) |y| {
         if (!y.removed) break true;
     } else false;
     if (!any) return;
@@ -617,6 +627,8 @@ pub fn link(s: *Sketch, a: Allocator) Allocator.Error!void {
             }
         }
     }
+    s.refreshImages();
+    try root.offset.link(s, a);
     s.refreshImages();
 }
 
