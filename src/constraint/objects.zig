@@ -174,6 +174,22 @@ pub const Dial = struct {
     }
 };
 
+/// The copies of a symmetry (`symmetry.zig`, whose record holds what is
+/// copied and about what).
+pub const Symmetry = struct {
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
+    /// How many times it stands round its centre, the original one of them.
+    copies: u32 = 1,
+    /// Reflected too (within each turn, when it has a centre).
+    mirrored: bool = false,
+    /// Where it is reflected, from the x axis (radians), when no line says.
+    angle: f64 = 0,
+
+    pub fn validate(self: *const Symmetry) bool {
+        return self.copies >= 1 and self.copies <= 360 and (self.copies > 1 or self.mirrored);
+    }
+};
+
 pub const Tessellation = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
     sides: u32 = 0,
@@ -266,7 +282,7 @@ pub const External = struct {
     face: u32 = 0,
 };
 
-pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External } ++ library_classes;
+pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry } ++ library_classes;
 
 /// The registry composite objects are made in (the host's).
 pub var registry: ?*gom.Registry = null;

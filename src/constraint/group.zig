@@ -69,6 +69,11 @@ pub const Kind = enum {
     /// older Graven that does not know the type still loads it), its size
     /// and shape read and set through its parameters (`Group.params`).
     library,
+    /// The copies of a symmetry (Mnemopyx, 2026-12-23; the sketch module's
+    /// `symmetry.zig`): reflected across a line, turned about a centre, or
+    /// both; each following its original, which is not a member. A macro
+    /// object: its count and whether it reflects are properties.
+    symmetry,
     /// Geometry brought in from outside the sketch (the owner, 2026-12-01:
     /// a 3D reference's edges or faces projected into it): fixed curves,
     /// to constrain to, ink or trace, never moved; its properties name
@@ -225,6 +230,7 @@ pub const Group = struct {
             .caption => o.classId(o.Caption),
             .library => if (!g.object.isNull() and objects.reg().isA(g.object.obj().?.type, o.classId(o.LibraryObject))) g.object.obj().?.type else o.classId(o.LibraryObject),
             .external => o.classId(o.External),
+            .symmetry => o.classId(o.Symmetry),
         };
     }
 

@@ -520,6 +520,41 @@ pub const Constraint = struct {
 };
 
 
+/// How an image in a symmetry (`Sketch.symmetries`) is made from its
+/// original: reflected across an axis, if it has one, then turned about a
+/// centre, if it has one. Both are geometry of the sketch, by unknowns.
+pub const ImageOf = struct {
+    pub const _fields = .{};
+    /// The original's own coordinates to the sketch's.
+    mat: geom.Affine = .identity,
+    centre: ?Pt = null,
+    axis: Axis = .none,
+    cos: f64 = 1,
+    sin: f64 = 0,
+
+    /// Through the centre when there is one (`angle` needs one), else
+    /// where it lies.
+    pub const Axis = union(enum) {
+        none,
+        /// At this angle from the x axis (radians).
+        angle: f64,
+        points: [2]Pt,
+        line: struct { pub const _fields = .{ .theta = .{ .index_of = f64 }, .rho = .{ .index_of = f64 } }; theta: VarId, rho: VarId },
+        ray: struct { pub const _fields = .{ .angle = .{ .index_of = f64 } }; o: Pt, angle: VarId },
+    };
+};
+
+/// A var that follows others (an image's): not an unknown of a solve, but
+/// worked out from its original's wherever it is read (`Local.get`), so
+/// whatever holds an image holds its original.
+pub const Follow = struct {
+    /// Which `ImageOf`.
+    by: u32,
+    /// The original's point, or (`.radius`) its radius in `x`.
+    src: Pt,
+    what: enum { x, y, radius },
+};
+
 /// Geometry over unknowns, as a solve sees it: the values, which are fixed,
 /// and the geometry referring to them.
 pub const Store = struct {
@@ -531,6 +566,15 @@ pub const Store = struct {
     groups: []const group_.Group = &.{},
     /// Its paths (`Wire`), for constraints on their lengths.
     wires: []const Wire = &.{},
+    /// Per var: what it follows, if anything (shorter than `vars`, or
+    /// empty: the rest follow nothing), by `images`.
+    follow: []const ?Follow = &.{},
+    images: []const ImageOf = &.{},
+
+    /// Whether var `id` follows others (an image's).
+    pub fn follows(s: Store, id: VarId) bool {
+        return id < s.follow.len and s.follow[id] != null;
+    }
 
     /// Group `id`'s members' own coordinates to the sketch's.
     pub fn gmat(s: Store, id: GroupId) geom.Affine {
@@ -684,7 +728,8 @@ pub const Store = struct {
     /// index in `constraints`.
     pub fn rows(s: Store, constraints: []const Constraint, out: *solve.Rows) !void {
         for (s.geometry, 0..) |g, gi| if (!g.removed) switch (g.kind) {
-            .arc => |ar| {
+            // An image's shape is its original's: nothing of its own.
+            .arc => |ar| if (!s.follows(ar.a.x)) {
                 var l: Local = .{ .s = s };
                 const d = l.arcResidual(ar);
                 try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, d, l.used());
@@ -696,7 +741,7 @@ pub const Store = struct {
                     try out.add(.{ .kind = solve.Owner.internal, .index = @intCast(gi) }, dm, lm.used());
                 }
             },
-            .ellipse => |e| {
+            .ellipse => |e| if (!s.follows(e.c.x)) {
                 // Its axes at right angles; an arc's ends on it.
                 {
                     var l: Local = .{ .s = s };
@@ -1049,13 +1094,64 @@ pub const Local = struct {
 
     /// Var `id` as a dual: seeded when it is an unknown, constant when fixed.
     pub fn get(l: *Local, id: VarId) D {
+        if (l.s.follows(id)) return l.followed(l.s.follow[id].?);
         const v = l.s.vars[id];
         if (l.s.fixed[id]) return D.c(v);
         for (l.ids[0..l.count], 0..) |x, i| if (x == id) return D.seed(v, i);
-        std.debug.assert(l.count < dual.n);
+        // More than a row has room for (images of images of images): taken
+        // as it is for this step.
+        if (l.count == dual.n) return D.c(v);
         l.ids[l.count] = id;
         l.count += 1;
         return D.seed(v, l.count - 1);
+    }
+
+    /// What a var that follows others is now (`Follow`).
+    fn followed(l: *Local, f: Follow) D {
+        const im = l.s.images[f.by];
+        const m = im.mat;
+        if (f.what == .radius) return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c)));
+        const src: V = .{ .x = l.get(f.src.x), .y = l.get(f.src.y) };
+        var q = if (isIdentity(m)) src else mapV(m, src);
+        const c: ?V = if (im.centre) |cp| .{ .x = l.get(cp.x), .y = l.get(cp.y) } else null;
+        // Across the axis: back by twice how far it is off it.
+        const N = struct { n: V, d: D };
+        const across: ?N = switch (im.axis) {
+            .none => null,
+            .angle => |t| blk: {
+                const n: V = .{ .x = D.c(-@sin(t)), .y = D.c(@cos(t)) };
+                break :blk .{ .n = n, .d = q.sub(c orelse break :blk null).dot(n) };
+            },
+            .points => |ps| blk: {
+                const a: V = .{ .x = l.get(ps[0].x), .y = l.get(ps[0].y) };
+                const b: V = .{ .x = l.get(ps[1].x), .y = l.get(ps[1].y) };
+                const u = b.sub(a);
+                const len = u.len();
+                if (!(len.v > 0)) break :blk null;
+                const n: V = .{ .x = D.c(0).sub(u.y).div(len), .y = u.x.div(len) };
+                break :blk .{ .n = n, .d = q.sub(c orelse a).dot(n) };
+            },
+            .line => |ln| blk: {
+                const th = l.get(ln.theta);
+                const n: V = .{ .x = th.cos(), .y = th.sin() };
+                break :blk .{ .n = n, .d = if (c) |cc| q.sub(cc).dot(n) else q.dot(n).sub(l.get(ln.rho)) };
+            },
+            .ray => |ry| blk: {
+                const t = l.get(ry.angle);
+                const n: V = .{ .x = D.c(0).sub(t.sin()), .y = t.cos() };
+                const o: V = .{ .x = l.get(ry.o.x), .y = l.get(ry.o.y) };
+                break :blk .{ .n = n, .d = q.sub(c orelse o).dot(n) };
+            },
+        };
+        if (across) |x| {
+            const k = x.d.scale(2);
+            q = .{ .x = q.x.sub(x.n.x.mul(k)), .y = q.y.sub(x.n.y.mul(k)) };
+        }
+        if (c) |cc| {
+            const r = q.sub(cc);
+            q = .{ .x = cc.x.add(r.x.scale(im.cos)).sub(r.y.scale(im.sin)), .y = cc.y.add(r.x.scale(im.sin)).add(r.y.scale(im.cos)) };
+        }
+        return if (f.what == .x) q.x else q.y;
     }
 
     /// The vars this row's duals are over.

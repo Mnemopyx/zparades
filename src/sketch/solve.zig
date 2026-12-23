@@ -45,6 +45,14 @@ fn problem(s: *Sketch) cs.solve.Problem {
     return .{ .vars = s.vars.items, .fixed = s.fixed.items };
 }
 
+/// Solves `rows` over sketch `s`, its images then put where their
+/// originals are.
+fn run(s: *Sketch, gpa: Allocator, r: anytype) !Result {
+    const res = try cs.solve.solve(gpa, problem(s), r);
+    s.refreshImages();
+    return res;
+}
+
 /// A sketch's rows with extra constraints after its own (holds for one
 /// solve): an extra one is owned by its index past the sketch's.
 const RowsWith = struct {
@@ -113,7 +121,7 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
         const all = try a.alloc(root.Constraint, n0 + holds.items.len);
         @memcpy(all[0..n0], s.constraints.items);
         for (holds.items, all[n0..]) |h, *c| c.* = h.c;
-        res = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+        res = run(s, gpa, RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
         if (res.solved or holds.items.len == 0) break;
         // Which holds stand in the way: of those, the readiest gives.
         @memcpy(s.vars.items, saved);
@@ -147,7 +155,7 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
                 without[k] = h.c;
                 k += 1;
             };
-            const r = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = without }) catch |e| return @as(root.Error, @errorCast(e));
+            const r = run(s, gpa, RowsWith{ .s = s, .all = without }) catch |e| return @as(root.Error, @errorCast(e));
             // Solved only by turning an object inside out is not solved.
             const ok = r.solved and !turnedAny(s, objects.items, saved);
             @memcpy(s.vars.items, saved);
@@ -169,7 +177,7 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
             try dropped.append(a, d);
         } else {
             // None of them in particular: solved as before, without holds.
-            res = cs.solve.solve(gpa, problem(s), Rows{ .s = s }) catch |e| return @as(root.Error, @errorCast(e));
+            res = run(s, gpa, Rows{ .s = s }) catch |e| return @as(root.Error, @errorCast(e));
             break;
         }
     }
@@ -204,7 +212,7 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
                 }
                 for (holds.items, all[n0 .. n0 + holds.items.len]) |h, *c| c.* = h.c;
                 @memcpy(all[n0 + holds.items.len ..], stops.items);
-                res = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+                res = run(s, gpa, RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
                 if (!res.solved) break :step;
                 // A side gone past nothing at this step: held at (next to)
                 // nothing from here on, the step taken again.
@@ -250,7 +258,7 @@ pub fn solveHolding(s: *Sketch, gpa: Allocator) root.Error!Result {
             @memcpy(all[n0 + holds.items.len .. all.len - 1], stops.items);
             all[all.len - 1] = lib.heldAt(s, d.m, now + (d.v - now) * mid);
             @memcpy(s.vars.items, best);
-            const r = cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
+            const r = run(s, gpa, RowsWith{ .s = s, .all = all }) catch |e| return @as(root.Error, @errorCast(e));
             if (r.solved and !turnedAny(s, objects.items, saved)) {
                 lo = mid;
                 @memcpy(best, s.vars.items);
@@ -290,7 +298,7 @@ fn turnedAny(s: *const Sketch, objects: []const root.GroupId, before: []const f6
 /// residual zero. Not solved (with the least residual it found) when the
 /// constraints cannot all hold.
 pub fn solve(s: *Sketch, gpa: Allocator) root.Error!Result {
-    const res = cs.solve.solve(gpa, problem(s), Rows{ .s = s }) catch |e| return @as(root.Error, @errorCast(e));
+    const res = run(s, gpa, Rows{ .s = s }) catch |e| return @as(root.Error, @errorCast(e));
     if (res.solved) try joinCoincident(s, gpa);
     return res;
 }
@@ -345,6 +353,7 @@ fn joinCoincident(s: *Sketch, gpa: Allocator) root.Error!void {
         },
         else => {},
     };
+    s.refreshImages();
 }
 
 /// What holds the sketch as it stands (solve it first): degrees of
@@ -390,6 +399,10 @@ pub fn analyse(s: *Sketch, gpa: Allocator, out: Allocator) root.Error!Analysis {
         };
         if (any) try free.append(out, @intCast(gi));
     }
+    // An image is as free as its original.
+    for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| {
+        if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null) try free.append(out, im.g);
+    };
     return .{
         .dof = an.dof,
         .solved = an.solved,

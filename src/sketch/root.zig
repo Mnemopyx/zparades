@@ -36,6 +36,8 @@ pub const composite = @import("composite.zig");
 pub const library = @import("library.zig");
 /// Fillets and chamfers: corners rounded or cut, the corner kept.
 pub const fillet = @import("fillet.zig");
+/// Linked copies: reflected, or turned about a centre.
+pub const symmetry = @import("symmetry.zig");
 /// Curves trimmed back to their crossings, and extended to the next.
 pub const trim = @import("trim.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
@@ -173,13 +175,20 @@ pub const Sketch = struct {
     /// that name); `image` the document's image (its ID) shown otherwise.
     picture_links: std.ArrayList(PictureLink) = .empty,
 
+    /// Its symmetries (`symmetry.zig`): what is copied, and about what.
+    symmetries: std.ArrayList(symmetry.Symmetry) = .empty,
+    /// What images' vars follow (`geometry.Follow`), made again from
+    /// `symmetries` (`symmetry.link`), never saved.
+    follow: std.ArrayList(?geometry.Follow) = .empty,
+    image_ops: std.ArrayList(geometry.ImageOf) = .empty,
+
     /// Values its expressions take from outside it: dotted names
     /// (`sheet.row.column`, a sheet's cell) with the value the document
     /// gave each when it last looked (`Model.syncSketchCells`). Made
     /// again, never saved.
     outside: std.ArrayList(OutsideValue) = .empty,
 
-    pub const _fields = .{ .outside = .unsaved };
+    pub const _fields = .{ .outside = .unsaved, .follow = .unsaved, .image_ops = .unsaved };
 
     pub const PictureLink = struct { pub const _fields = .{ .group = .{ .index_of = group.Group } }; group: GroupId, name: []const u8 = "", image: u128 = 0 };
     pub const OutsideValue = struct { name: []const u8, value: f64 };
@@ -253,6 +262,10 @@ pub const Sketch = struct {
         s.tilings.deinit(a);
         for (s.wires.items) |*w| w.pieces.deinit(a);
         s.wires.deinit(a);
+        for (s.symmetries.items) |*y| y.deinit(a);
+        s.symmetries.deinit(a);
+        s.follow.deinit(a);
+        s.image_ops.deinit(a);
         s.picture_links.deinit(a);
         s.outside.deinit(a);
     }
@@ -290,6 +303,9 @@ pub const Sketch = struct {
             try copy.pieces.appendSlice(a, w.pieces.items);
             try c.wires.append(a, copy);
         }
+        for (s.symmetries.items) |y| try c.symmetries.append(a, try y.clone(a));
+        try c.follow.appendSlice(a, s.follow.items);
+        try c.image_ops.appendSlice(a, s.image_ops.items);
         for (s.picture_links.items) |l| try c.picture_links.append(a, .{ .group = l.group, .name = try a.dupe(u8, l.name), .image = l.image });
         return c;
     }
@@ -506,11 +522,23 @@ pub const Sketch = struct {
     pub fn dragAll(s: *Sketch, a: Allocator, gpa: Allocator, holds: []const Hold) Error!solver.Result {
         const n0 = s.constraints.items.len;
         defer s.constraints.shrinkRetainingCapacity(n0);
-        for (holds) |h| {
+        // An image is dragged by its original, moved to match, so its axis
+        // and centre stay (one with its original dragged too follows it).
+        const own = try gpa.dupe(Hold, holds);
+        defer gpa.free(own);
+        for (own, 0..) |*h, i| {
             _ = try s.point(h.p);
-            try s.constraints.append(a, .{ .kind = .{ .fixed = .{ .p = h.p, .at = h.to } } });
+            var led = false;
+            while (symmetry.original(s, h.p, h.to)) |o| {
+                h.* = .{ .p = o.p, .to = o.to };
+                led = true;
+            }
+            const twice = led and for (own, 0..) |q, j| {
+                if (j != i and (j < i or symmetry.original(s, q.p, q.to) == null) and std.meta.eql(q.p, h.p)) break true;
+            } else false;
+            if (!twice) try s.constraints.append(a, .{ .kind = .{ .fixed = .{ .p = h.p, .at = h.to } } });
         }
-        library.holdUntouched(s, a, holds) catch |e| switch (e) {
+        library.holdUntouched(s, a, own) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {},
         };
@@ -590,7 +618,15 @@ pub const Sketch = struct {
 
     /// The sketch as a solve sees it.
     pub fn store(s: *const Sketch) geometry.Store {
-        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items, .groups = if (s.groups.transformed) s.groups.list.items else &.{}, .wires = s.wires.items };
+        return .{ .vars = s.vars.items, .fixed = s.fixed.items, .geometry = s.geometry.items, .groups = if (s.groups.transformed) s.groups.list.items else &.{}, .wires = s.wires.items, .follow = s.follow.items, .images = s.image_ops.items };
+    }
+
+    /// Images put where their originals are now (their vars follow them).
+    pub fn refreshImages(s: *Sketch) void {
+        for (s.follow.items, 0..) |f, i| if (f != null) {
+            var l: Local = .{ .s = s.store() };
+            s.vars.items[i] = l.get(@intCast(i)).v;
+        };
     }
 
     /// The unknowns of point `r`.
@@ -664,6 +700,7 @@ pub const Sketch = struct {
     /// constraints' groups (after reading a file).
     pub fn rebuildGroups(s: *Sketch, a: Allocator) Allocator.Error!void {
         try s.groups.rebuild(a, s.geometry.items, s.constraints.items);
+        try symmetry.link(s, a);
     }
 
     /// Makes a group (a composite object when `kind` is not plain and
@@ -1254,6 +1291,7 @@ test {
     _ = library;
     _ = fillet;
     _ = trim;
+    _ = symmetry;
     _ = pieces;
     _ = enclosed;
     _ = tessellation;

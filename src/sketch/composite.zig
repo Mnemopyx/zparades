@@ -549,7 +549,7 @@ fn sealedBy(s: *const Sketch, o: GroupId) bool {
 
 /// A macro object: driving geometry and counts, made by no constraints.
 pub fn isMacro(kind: group.Kind) bool {
-    return kind == .polar_grid or kind == .dial or kind == .tessellation;
+    return kind == .polar_grid or kind == .dial or kind == .tessellation or kind == .symmetry;
 }
 
 /// Where object `id` is now.
@@ -731,6 +731,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (g.kind == .plain or g.kind == .connection or g.kind == .caption) return error.NotAnObject;
     if (g.kind == .polar_grid or g.kind == .dial) return setCount(s, a, id, name, value, remap);
     if (g.kind == .tessellation) return setTessellation(s, a, id, name, value);
+    if (g.kind == .symmetry) return root.symmetry.setProp(s, a, id, name, value);
     // A type with no build routine (known only from a file) can't be made
     // again: refused before anything changes.
     const reg = objects.reg();
@@ -783,6 +784,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
         };
         try remap.pairs.append(a, .{ .from = m, .to = to });
     }
+    try root.symmetry.followRemap(s, a, old, made, remap);
     // The constraints from outside, on the new parts.
     for (outside.items) |c_in| {
         var c = c_in;

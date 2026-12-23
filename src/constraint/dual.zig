@@ -4,8 +4,9 @@
 
 const std = @import("std");
 
-/// Enough for four segments (an equal angle: two corners' sides).
-pub const n = 16;
+/// Enough for four segments (an equal angle: two corners' sides), and the
+/// centre and axis of a symmetry their unknowns follow (`geometry.Follow`).
+pub const n = 24;
 
 pub const D = struct {
     v: f64,

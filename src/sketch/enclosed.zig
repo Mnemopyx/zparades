@@ -89,6 +89,29 @@ pub fn curves(s: *const Sketch, a: Allocator) Allocator.Error![]bool {
         else => {},
     };
 
+    // A symmetry's originals and copies join where their ends meet (on its
+    // axis, from one turn to the next): what holds one holds them all.
+    for (s.symmetries.items) |y| {
+        if (y.removed) continue;
+        var met: std.ArrayList(struct { p: @import("geom.zig").Point, n: u32 }) = .empty;
+        for (0..y.members.items.len + y.images.items.len) |i| {
+            const g = if (i < y.members.items.len) y.members.items[i] else y.images.items[i - y.members.items.len].g;
+            if (g >= n) continue;
+            const e = ends[g] orelse continue;
+            for ([_]PointRef{ e.a, e.b }) |r| {
+                const p = s.point(r) catch continue;
+                const x = try node(ar, &ids, &parent, r);
+                for (met.items) |m| {
+                    if (std.math.hypot(m.p.x - p.x, m.p.y - p.y) >= 1e-7) continue;
+                    const rx = Uf.find(parent.items, x);
+                    const ry = Uf.find(parent.items, m.n);
+                    if (rx != ry) parent.items[rx] = ry;
+                    break;
+                } else try met.append(ar, .{ .p = p, .n = x });
+            }
+        }
+    }
+
     // Edges: each open curve, split at the points held on it (ordered by
     // distance from its start).
     const Edge = struct { u: u32, v: u32, curve: GeomId };

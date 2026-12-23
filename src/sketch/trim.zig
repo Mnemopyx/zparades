@@ -68,7 +68,7 @@ pub fn check(s: *const Sketch, g: GeomId) Error!void {
 
 /// The piece of curve `g` at `q` that a trim there takes away.
 pub fn target(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!pieces.Found {
-    try check(s, g);
+    try check(s, root.symmetry.originalAt(s, g, q).g);
     return pieces.pieceAt(s, a, g, q);
 }
 
@@ -78,7 +78,7 @@ pub fn target(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!pieces.
 pub const Reach = struct { role: Role, from: Point, to: pieces.CutAt };
 
 pub fn reach(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!Reach {
-    try check(s, g);
+    try check(s, root.symmetry.originalAt(s, g, q).g);
     const p0 = s.point(.{ .geom = g, .role = .start }) catch return error.NotACurve;
     const p1 = s.point(.{ .geom = g, .role = .end }) catch return error.NotACurve;
     const at_end = dist(q, p1) <= dist(q, p0);
@@ -90,6 +90,9 @@ pub fn reach(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error!Reach {
 /// (its ends, points on it, other curves' crossings); all of it when
 /// nothing cuts it.
 pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
+    // A copy in a symmetry is trimmed by its original.
+    const o = root.symmetry.originalAt(s, g, q);
+    if (o.g != g) return trim(s, a, o.g, o.at);
     const f = try target(s, a, g, q);
     var made: Made = .{};
     try free(s, a, g, &made);
@@ -122,12 +125,15 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
         made.second = g2;
         try hold(s, a, e1, f.from.?);
         try hold(s, a, .{ .geom = g2, .role = .start }, f.to.?);
+        try root.symmetry.also(s, a, g, g2);
     }
     return made;
 }
 
 /// Runs the end of curve `g` nearer `q` on to the next curve it meets.
 pub fn extend(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
+    const o = root.symmetry.originalAt(s, g, q);
+    if (o.g != g) return extend(s, a, o.g, o.at);
     const r = try reach(s, a, g, q);
     var made: Made = .{ .geom = g };
     try free(s, a, g, &made);
