@@ -222,6 +222,18 @@ pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64, copies: 
     if (path.len == 0) return error.NotACurve;
     if (!std.math.isFinite(distance) or @abs(distance) < 1e-9) return error.TooFar;
     for (path) |x| if (!canOffset(s, x.g)) return error.NotACurve;
+    const id = try make(s, a, path, distance, copies);
+    try root.symmetry.sync(s, a);
+    if (!try keepFitting(s, a, id)) {
+        // As it was.
+        try composite.removeObject(s, a, id);
+        try root.symmetry.sync(s, a);
+        return error.TooFar;
+    }
+    return id;
+}
+
+fn make(s: *Sketch, a: Allocator, path: []const Step, distance: f64, copies: u32) composite.Error!GroupId {
     const d = try s.newVar(a, distance, false);
     var y: Offset = .{ .distance = d, .group = root.group.none };
     errdefer y.deinit(a);
@@ -235,14 +247,131 @@ pub fn add(s: *Sketch, a: Allocator, path: []const Step, distance: f64, copies: 
     y.group = try s.makeGroup(a, ids.items, &.{}, .offset, true);
     try s.groups.setProp(a, y.group, "copies", @floatFromInt(copies));
     try s.offsets.append(a, y);
-    try root.symmetry.sync(s, a);
-    if (!try keepFitting(s, a, y.group)) {
-        // As it was.
-        try composite.removeObject(s, a, y.group);
-        try root.symmetry.sync(s, a);
-        return error.TooFar;
-    }
     return y.group;
+}
+
+/// Offsets curves `gs`, just drawn, as they are drawn (Mnemopyx,
+/// 2026-12-23: a mode of the drawing tools): `copies` parallels `distance`
+/// to the left of each as it runs (inside a closed run; to the right, or
+/// outside, less than 0). One that goes on from a run offset alike joins
+/// it, on the side that run's parallels are (`either`), or only when that
+/// is this side. Parallels too tight for a turn are made all the same:
+/// `tight` says which.
+pub fn cover(s: *Sketch, a: Allocator, gs: []const GeomId, distance: f64, copies: u32, either: bool) composite.Error!void {
+    if (copies < 1 or copies > max_copies or !std.math.isFinite(distance) or @abs(distance) < 1e-9) return error.WrongKind;
+    // Runs of what is drawn so, not of whatever else it meets.
+    var only: std.ArrayList(GeomId) = .empty;
+    defer only.deinit(a);
+    try only.appendSlice(a, gs);
+    for (s.offsets.items) |y| if (alike(s, y, distance, copies)) for (y.members.items) |m| {
+        if (m.ring == 1) try only.append(a, m.of);
+    };
+    for (gs) |g| {
+        if (!canOffset(s, g) or originalOf(s, g) != null) continue;
+        const path = run(s, a, g, only.items) catch |e| switch (e) {
+            error.NotACurve, error.TooFar => continue,
+            else => |x| return x,
+        };
+        const closed = s.geometry.items[g].kind == .circle or (path.len > 1 and meets(endOf(s, path[0], false).?, endOf(s, path[path.len - 1], true).?));
+        if (closed and area(s, path) < 0) reverse(path);
+        var into: ?usize = null;
+        // The side they go on, of `path` as it runs now.
+        var left: ?bool = if (either) null else distance > 0;
+        for (s.offsets.items, 0..) |y, yi| {
+            if (!alike(s, y, distance, copies)) continue;
+            const turned = within(y, path) orelse continue;
+            const on_left = (s.vars.items[y.distance] > 0) != turned;
+            if (left != null and left.? != on_left) continue;
+            left = on_left;
+            if (into == null) {
+                into = yi;
+                if (turned) {
+                    reverse(path);
+                    left = !on_left;
+                }
+            } else {
+                // Two runs joined: one offset of them all.
+                try composite.removeObject(s, a, y.group);
+                try root.symmetry.sync(s, a);
+            }
+        }
+        const yi = into orelse {
+            _ = try make(s, a, path, distance, copies);
+            try root.symmetry.sync(s, a);
+            continue;
+        };
+        const y = &s.offsets.items[yi];
+        var members: std.ArrayList(Member) = .empty;
+        for (1..copies + 1) |ring| for (path) |x| {
+            const had = for (y.members.items) |m| {
+                if (m.of == x.g and m.ring == ring) break m;
+            } else null;
+            if (had) |m| {
+                try members.append(a, m);
+                continue;
+            }
+            const n = try blank(s, a, x.g);
+            try s.groups.addGeometry(a, s.geometry.items, n, y.group);
+            try members.append(a, .{ .g = n, .of = x.g, .back = x.back, .ring = @intCast(ring) });
+        };
+        y.members.deinit(a);
+        y.members = members;
+        try root.symmetry.sync(s, a);
+    }
+}
+
+fn alike(s: *const Sketch, y: Offset, distance: f64, copies: u32) bool {
+    return !y.removed and copiesOf(s, y.group) == copies and @abs(distanceOf(s, y) - @abs(distance)) < 1e-9;
+}
+
+/// Whether offset `y` is of curves of `path` alone, and then whether it
+/// runs the other way.
+fn within(y: Offset, path: []const Step) ?bool {
+    var turned: ?bool = null;
+    for (y.members.items) |m| if (m.ring == 1) {
+        turned = for (path) |x| {
+            if (x.g == m.of) break x.back != m.back;
+        } else return null;
+    };
+    return turned;
+}
+
+fn reverse(path: []Step) void {
+    std.mem.reverse(Step, path);
+    for (path) |*x| x.back = !x.back;
+}
+
+/// Twice the area closed run `path` goes round, counter-clockwise more
+/// than 0.
+fn area(s: *const Sketch, path: []const Step) f64 {
+    var out: f64 = 0;
+    for (path) |x| switch (curveOf(s, x) orelse continue) {
+        .line => |l| out += l[0].x * l[1].y - l[1].x * l[0].y,
+        .arc => |r| {
+            const p = r.a orelse return 1;
+            const w = sweep(r.c, p, r.b.?);
+            const q = r.b.?;
+            out += r.turn * (p.x * q.y - q.x * p.y + r.r * r.r * (w - @sin(w)));
+        },
+    };
+    return out;
+}
+
+/// Per geometry, whether it is a parallel with no room where it is: its
+/// original turns too tightly for it, so that it has vanished and come out
+/// the other way round. From `a`; empty when there are no offsets.
+pub fn tight(s: *const Sketch, a: Allocator) Allocator.Error![]const bool {
+    if (s.offsets.items.len == 0) return &.{};
+    const out = try a.alloc(bool, s.geometry.items.len);
+    @memset(out, false);
+    for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
+        out[m.g] = !fitsOne(s, y, m);
+    };
+    // Its copies by symmetry with it.
+    for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| if (out[im.of]) {
+        out[im.g] = true;
+    };
+    return out;
 }
 
 /// Leaves offset object `id` as many parallels as fit; false when none
@@ -335,9 +464,10 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (std.mem.eql(u8, name, "copies")) {
         if (!(value >= 1) or value > max_copies) return error.WrongKind;
         const had = copiesOf(s, id);
+        const all_fit = fits(s, y);
         try s.groups.setProp(a, id, "copies", @round(value));
         try root.symmetry.sync(s, a);
-        if (!try keepFitting(s, a, id)) {
+        if (all_fit and !try keepFitting(s, a, id)) {
             try s.groups.setProp(a, id, "copies", @floatFromInt(had));
             try root.symmetry.sync(s, a);
             return error.WrongKind;
@@ -346,6 +476,8 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     }
     const v = &s.vars.items[y.distance];
     const was = v.*;
+    // Drawn too tight (`cover`): changed as it is asked to be.
+    const fitted = fits(s, y);
     if (std.mem.eql(u8, name, "distance")) {
         if (!std.math.isFinite(value) or !(value > 1e-9)) return error.WrongKind;
         v.* = std.math.copysign(value, was);
@@ -353,7 +485,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
         if (!std.math.isFinite(value) or @abs(value) < 1e-9) return error.WrongKind;
         v.* = value;
         s.refreshImages();
-        if (!fits(s, y)) {
+        if (fitted and !fits(s, y)) {
             var good = was;
             var bad = value;
             for (0..40) |_| {
@@ -368,7 +500,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
         v.* = -was;
     } else return error.WrongKind;
     try root.symmetry.sync(s, a);
-    if (!try keepFitting(s, a, id)) {
+    if (fitted and !try keepFitting(s, a, id)) {
         s.vars.items[y.distance] = was;
         s.refreshImages();
         return error.WrongKind;
@@ -406,6 +538,7 @@ pub fn lead(s: *Sketch, p: PointRef, to: Point, whole: bool) bool {
         const from = s.point(p) catch return false;
         // Which way it moves as the distance grows.
         const h = 1e-4;
+        const fitted = fits(s, y);
         const was = v.*;
         v.* = was + h;
         var l: root.geometry.Local = .{ .s = s.store() };
@@ -427,7 +560,7 @@ pub fn lead(s: *Sketch, p: PointRef, to: Point, whole: bool) bool {
         v.* = if (k > 1e-12) was + ((to.x - from.x) * mx + (to.y - from.y) * my) / k else was;
         // Not past where a side vanishes.
         s.refreshImages();
-        if (!fits(s, y)) {
+        if (fitted and !fits(s, y)) {
             v.* = was;
             s.refreshImages();
         }
@@ -833,4 +966,62 @@ test "several parallels, evenly spaced: as many as fit, more or fewer after, the
     try testing.expectEqual(9, copiesOf(&s, id));
     try testing.expect((try s.solve(a)).solved);
     try testing.expectEqual(0, (try s.analyse(a, a)).redundant.len);
+}
+
+test "offset as it is drawn: a run goes on, a turn too tight is told, closed it is one, both sides" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const before_it = try s.addSegment(a, .{ .x = -20, .y = 0 }, .{ .x = 0, .y = 0 }, false);
+    const live = struct {
+        fn f(sk: *const Sketch) usize {
+            var n: usize = 0;
+            for (sk.offsets.items) |y| if (!y.removed) {
+                n += 1;
+            };
+            return n;
+        }
+        fn any(b: []const bool) bool {
+            return std.mem.indexOfScalar(bool, b, true) != null;
+        }
+    };
+    const P = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 0 }, .{ .x = 30, .y = 30 }, .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 0 } };
+    var g: [4]GeomId = undefined;
+    for (0..4) |i| {
+        g[i] = try s.addSegment(a, P[i], P[i + 1], false);
+        try cover(&s, a, &.{g[i]}, 3, 2, true);
+        try testing.expectEqual(1, live.f(&s));
+        try testing.expect(!live.any(try tight(&s, a)));
+    }
+    // Not what was there before.
+    const y = s.offsets.items[0];
+    try testing.expectEqual(8, y.members.items.len);
+    for (y.members.items) |m| try testing.expect(m.of != before_it);
+    for (y.members.items) |m| if (m.of == g[0] and m.ring == 2) try near(try at(&s, m.g, .start), 6, 6);
+    // Clockwise, inside still; both sides, two offsets.
+    const Q = [_]Point{ .{ .x = 100, .y = 0 }, .{ .x = 100, .y = 9 }, .{ .x = 120, .y = 9 }, .{ .x = 120, .y = 0 } };
+    var h: [4]GeomId = undefined;
+    for (0..4) |i| h[i] = try s.addSegment(a, Q[i], Q[(i + 1) % 4], false);
+    try cover(&s, a, &h, 2, 1, false);
+    try cover(&s, a, &h, -2, 1, false);
+    try testing.expectEqual(3, live.f(&s));
+    try near(try at(&s, try parallel(&s, s.offsets.items[1].group, h[0]), .start), 102, 2);
+    try near(try at(&s, try parallel(&s, s.offsets.items[2].group, h[0]), .start), 98, -2);
+    // A step shorter than its turns need, drawn on from a run.
+    const u = try s.addSegment(a, .{ .x = 200, .y = 0 }, .{ .x = 220, .y = 0 }, false);
+    try cover(&s, a, &.{u}, 5, 1, true);
+    const v = try s.addSegment(a, .{ .x = 220, .y = 0 }, .{ .x = 220, .y = 4 }, false);
+    try cover(&s, a, &.{v}, 5, 1, true);
+    const w = try s.addSegment(a, .{ .x = 220, .y = 4 }, .{ .x = 200, .y = 4 }, false);
+    try cover(&s, a, &.{w}, 5, 1, true);
+    try testing.expectEqual(4, live.f(&s));
+    const id = s.offsets.items[3].group;
+    const no = try tight(&s, a);
+    try testing.expect(no[try parallel(&s, id, v)]);
+    try testing.expect(!no[try parallel(&s, id, u)]);
+    // Given room, it is none.
+    _ = try s.dragSegment(a, a, w, .{ .x = 0, .y = 20 });
+    _ = try s.drag(a, a, .{ .geom = v, .role = .end }, .{ .x = 220, .y = 24 });
+    try testing.expect(!live.any(try tight(&s, a)));
 }

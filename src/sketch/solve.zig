@@ -399,14 +399,21 @@ pub fn analyse(s: *Sketch, gpa: Allocator, out: Allocator) root.Error!Analysis {
         };
         if (any) try free.append(out, @intCast(gi));
     }
-    // An image is as free as its original.
-    for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| {
-        if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null) try free.append(out, im.g);
-    };
-    // A parallel, as its distance or its original.
-    for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
-        if (free_var[y.distance] or std.mem.indexOfScalar(GeomId, free.items, m.of) != null) try free.append(out, m.g);
-    };
+    // An image is as free as its original, a parallel as its distance or
+    // its original; twice over, as either may be of the other.
+    const add = struct {
+        fn f(o: anytype, list: *std.ArrayList(GeomId), g: GeomId) !void {
+            if (std.mem.indexOfScalar(GeomId, list.items, g) == null) try list.append(o, g);
+        }
+    }.f;
+    for (0..2) |_| {
+        for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| {
+            if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null) try add(out, &free, im.g);
+        };
+        for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
+            if (free_var[y.distance] or std.mem.indexOfScalar(GeomId, free.items, m.of) != null) try add(out, &free, m.g);
+        };
+    }
     return .{
         .dof = an.dof,
         .solved = an.solved,
