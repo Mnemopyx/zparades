@@ -415,6 +415,11 @@ pub fn nearestPart(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Allocato
     return best;
 }
 
+/// The point of curve `g` nearest `q`; null when it is no curve.
+pub fn nearestOn(s: *const Sketch, g: GeomId, q: Point) ?Point {
+    return (curveCarrier(s, .{ .geom = g }) orelse return null).nearest(q);
+}
+
 /// Whether `g` is a curve whose pieces can be chosen.
 fn isCurve(g: Geometry) bool {
     if (g.removed or g.reference) return false;

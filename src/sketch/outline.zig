@@ -43,6 +43,8 @@ pub const Change = union(enum) {
         pub const _fields = .{ .g = .{ .index_of = root.Geometry }, .second = .{ .index_of = root.Geometry } };
         g: GeomId,
         second: ?GeomId = null,
+        /// It was closed: `second` runs on from its end round to its start.
+        closed: bool = false,
     },
     /// End `end` was run on along its curve; it was where `was` is.
     run_on: struct { end: PointRef, was: PointRef },
@@ -149,7 +151,7 @@ fn cut(s: *const Sketch, a: Allocator, list: *List, c: @FieldType(Change, "cut")
         if (p.whole()) {
             try out.append(a, p);
             if (c.second) |g2| try out.append(a, .{ .geom = g2 });
-        } else try left(s, a, &out, p, c.second);
+        } else if (c.closed) try halves(s, a, &out, p, c.second.?) else try left(s, a, &out, p, c.second);
         changed = changed or out.items.len != n + 1 or !out.items[n].eql(p);
     }
     if (changed) {
@@ -194,6 +196,33 @@ fn left(s: *const Sketch, a: Allocator, out: *List, p: Piece, second: ?GeomId) A
         }
     }
     return some(s, a, out, p.geom, from, to);
+}
+
+/// Piece `p` of a closed curve now two arcs, its own and `g2`, each from
+/// the other's end: counter-clockwise, as pieces of closed curves run.
+fn halves(s: *const Sketch, a: Allocator, out: *List, p: Piece, g2: GeomId) Allocator.Error!void {
+    const g = p.geom;
+    const from = p.from.?;
+    const to = p.to.?;
+    const a0 = s.point(from) catch return;
+    const a1 = s.point(to) catch return;
+    // Where the two meet, it starts on the one after and ends on the one
+    // before.
+    const on1 = if (pieces.onCurve(s, g, from) != null and !at(s, .{ .geom = g, .role = .end }, a0)) g else g2;
+    const on2 = if (pieces.onCurve(s, g, to) != null and !at(s, .{ .geom = g, .role = .start }, a1)) g else g2;
+    const end: PointRef = .{ .geom = on1, .role = .end };
+    const start: PointRef = .{ .geom = on2, .role = .start };
+    if (on1 == on2) {
+        const f = pieces.onCurve(s, on1, from) orelse 0;
+        const t = pieces.onCurve(s, on2, to) orelse 0;
+        if (f < t or at(s, start, a0) or at(s, end, a1)) return some(s, a, out, on1, from, to);
+        // Round through all of the other.
+        try some(s, a, out, on1, from, end);
+        try out.append(a, .{ .geom = if (on1 == g) g2 else g });
+        return some(s, a, out, on2, start, to);
+    }
+    try some(s, a, out, on1, from, end);
+    return some(s, a, out, on2, start, to);
 }
 
 /// The piece of `g` between two points, if there is any of it.
@@ -393,4 +422,31 @@ test "a piece on the far part of a curve cut in two goes with that part" {
     // And the first bay's, on the second part.
     const t0 = try b.tile(.{ .x = 2, .y = 4 });
     try testing.expectApproxEqAbs(50, (try b.area(t0)).?, 1e-6);
+}
+
+test "a path round part of a circle follows it split" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var sketch = try Sketch.init(a);
+    const s = &sketch;
+    const c = try s.addCircle(a, .{ .x = 50, .y = 0 }, 10, false);
+    const p = try s.addPoint(a, .{ .x = 50, .y = 10 }, false);
+    const q = try s.addPoint(a, .{ .x = 50, .y = -10 }, false);
+    const top: PointRef = .{ .geom = p, .role = .point };
+    const low: PointRef = .{ .geom = q, .role = .point };
+    // From the top round by the left to the bottom, and back by the right.
+    var l: List = .empty;
+    try l.append(a, .{ .geom = c, .from = top, .to = low });
+    var r: List = .empty;
+    try r.append(a, .{ .geom = c, .from = low, .to = top });
+    // Cut at the right, and so at the left.
+    const m = try trim.split(s, a, c, .{ .x = 60, .y = 0 });
+    for ([_]*List{ &l, &r }, [_]f64{ 40, 60 }) |list, x| {
+        _ = try follow(s, a, list, m.change.?, .path);
+        try testing.expectEqual(2, list.items.len);
+        var segs: std.ArrayList(geom.Segment) = .empty;
+        for (list.items) |k| try pieces.appendSegments(s, a, k, &segs);
+        for (segs.items) |sg| for ([_]Point{ sg.start(), sg.end() }) |k| try testing.expect((k.x - 50) * (x - 50) > -1e-6);
+    }
 }

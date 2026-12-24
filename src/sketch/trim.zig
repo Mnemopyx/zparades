@@ -13,6 +13,11 @@
 //! other. A constraint that would only repeat what already holds is not
 //! added.
 //!
+//! A curve split (2026-12-24) is cut at one place with nothing taken away:
+//! two that meet there, in line (or about one centre, or joined smooth), so
+//! its shape is held until those constraints are taken off. A closed one is
+//! cut where it was asked and straight across from there.
+//!
 //! What has no meaning once an end is gone is dropped and counted
 //! (`Made.dropped`): a smooth join there, or anything on the trimmed end
 //! of a Bézier curve, whose shape does not run on past it.
@@ -37,7 +42,7 @@ const PointRef = root.PointRef;
 const Role = @FieldType(PointRef, "role");
 const Cut = pieces.Cut;
 
-pub const Error = root.Error || root.group.Error || pieces.Error || error{ Locked, NothingAhead };
+pub const Error = root.Error || root.group.Error || pieces.Error || error{ Locked, NothingAhead, AtEnd };
 
 /// What a trim or an extension left: the curve (null: all of it was taken
 /// away), the second one when it was cut in its middle, how many
@@ -124,17 +129,110 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
         _ = try moveEnd(s, a, e1, p0, &made);
         try hold(s, a, e1, f.from.?);
     } else {
-        const g2 = try split(s, a, g, p0, p1, &made);
+        const g2 = try cutOut(s, a, g, p0, p1, &made);
         made.second = g2;
         try hold(s, a, e1, f.from.?);
         try hold(s, a, .{ .geom = g2, .role = .start }, f.to.?);
-        try root.symmetry.also(s, a, g, g2);
-        root.offset.also(s, a, g, g2) catch |e| switch (e) {
-            error.NotAnObject, error.TooFewBindPoints => return error.NoSuchGroup,
-            else => |x| return x,
-        };
+        try copied(s, a, g, g2);
     }
     return followed(s, a, made, .{ .cut = .{ .g = g, .second = made.second } });
+}
+
+/// What was copied with curve `g` (reflected, turned, offset) is with its
+/// second part `g2` too.
+fn copied(s: *Sketch, a: Allocator, g: GeomId, g2: GeomId) Error!void {
+    try root.symmetry.also(s, a, g, g2);
+    root.offset.also(s, a, g, g2) catch |e| switch (e) {
+        error.NotAnObject, error.TooFewBindPoints => return error.NoSuchGroup,
+        else => |x| return x,
+    };
+}
+
+/// Where a split of curve `g` at `q` cuts it: the place on it nearest `q`,
+/// and for a closed one, straight across from there. `AtEnd` at its ends.
+pub fn places(s: *const Sketch, g: GeomId, q: Point) Error!struct { at: Point, across: ?Point = null } {
+    const o = root.symmetry.originalAt(s, g, q);
+    try check(s, o.g);
+    const p = pieces.nearestOn(s, g, q) orelse return error.NotACurve;
+    const e0 = s.point(.{ .geom = g, .role = .start }) catch {
+        const c = try s.point(.{ .geom = g, .role = .centre });
+        return .{ .at = p, .across = .{ .x = 2 * c.x - p.x, .y = 2 * c.y - p.y } };
+    };
+    const e1 = try s.point(.{ .geom = g, .role = .end });
+    if (dist(p, e0) < pieces.eps or dist(p, e1) < pieces.eps) return error.AtEnd;
+    return .{ .at = p };
+}
+
+/// Cuts curve `g` in two at `q`, the two joined and its shape held. On a
+/// point already there, or where another curve crosses, the cut is held to
+/// it; else it is free to move along the curve.
+pub fn split(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
+    const o = root.symmetry.originalAt(s, g, q);
+    if (o.g != g) return split(s, a, o.g, o.at);
+    const p = try places(s, g, q);
+    const cut = try cutThere(s, a, g, p.at);
+    const cut_across = if (p.across) |x| try cutThere(s, a, g, x) else null;
+    var made: Made = .{ .geom = g };
+    try free(s, a, g, &made);
+    const g2 = if (p.across) |x| try halve(s, a, g, p.at, x) else try cutOut(s, a, g, p.at, p.at, &made);
+    made.second = g2;
+    if (cut) |c| try hold(s, a, if (p.across == null) .{ .geom = g, .role = .end } else .{ .geom = g, .role = .start }, c);
+    if (cut_across) |c| try hold(s, a, .{ .geom = g, .role = .end }, c);
+    try copied(s, a, g, g2);
+    return followed(s, a, made, .{ .cut = .{ .g = g, .second = g2, .closed = p.across != null } });
+}
+
+/// What is on curve `g` at `p` already, if anything.
+fn cutThere(s: *const Sketch, a: Allocator, g: GeomId, p: Point) Error!?Cut {
+    for (try pieces.cutsOn(s, a, g)) |c| if (dist(c.at, p) < pieces.eps) return c.cut;
+    return null;
+}
+
+/// Closed curve `g` made two arcs of itself: `g` from `p0` counter-clockwise
+/// to `p1`, and the one returned from there back round.
+fn halve(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point) Error!GeomId {
+    const geo = s.geometry.items[g];
+    try open(s, a, g, p0, p1);
+    const g2 = switch (geo.kind) {
+        .circle => |c| try s.addArc(a, s.val(c.c), p1, p0, geo.construction),
+        .ellipse => |el| try ellipseLike(s, a, el, p1, p0, geo.construction),
+        else => return error.WrongKind,
+    };
+    s.geometry.items[g2].physical_when = try a.dupe(u8, geo.physical_when);
+    try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .end }, .{ .geom = g2, .role = .start } } } });
+    try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g2, .role = .end }, .{ .geom = g, .role = .start } } } });
+    // Arcs that share both ends are of one circle when they join smooth;
+    // one centre would say more than is left to say.
+    if (geo.kind == .circle) try addNew(s, a, .{ .kind = .{ .joint_angle = .{ .a = .{ .geom = g, .role = .end }, .b = .{ .geom = g2, .role = .start } } } }) else try oneEllipse(s, a, g, g2);
+    return g2;
+}
+
+/// An arc of ellipse `el` from `p0` to `p1`.
+fn ellipseLike(s: *Sketch, a: Allocator, el: anytype, p0: Point, p1: Point, construction: bool) Error!GeomId {
+    const v = s.val(el.minor);
+    const c = s.val(el.c);
+    const n = try s.addEllipse(a, c, s.val(el.major), dist(c, v), .{ 0, 1 }, construction);
+    const en = s.geometry.items[n].kind.ellipse;
+    const pairs = [_]struct { root.Pt, Point }{ .{ en.minor, v }, .{ en.ends.?[0], p0 }, .{ en.ends.?[1], p1 } };
+    for (pairs) |x| {
+        s.vars.items[x[0].x] = x[1].x;
+        s.vars.items[x[0].y] = x[1].y;
+    }
+    return n;
+}
+
+/// Ellipses (or arcs of them) `g` and `g2` held as one.
+fn oneEllipse(s: *Sketch, a: Allocator, g: GeomId, g2: GeomId) Error!void {
+    for ([_]Role{ .centre, .major }) |r| try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = r }, .{ .geom = g2, .role = r } } } });
+    for ([_]Role{ .minor, .major }) |r| try addNew(s, a, .{ .kind = .{ .equal_distance = .{ .a = semi(g, r), .b = semi(g2, r) } } });
+    // Joined at an end of the long axis, its length is said already and
+    // only which way it runs is left.
+    const corner: PointRef = .{ .geom = g, .role = .minor };
+    try addNew(s, a, .{ .kind = .{ .equal_distance = .{ .a = .{ .points = .{ .{ .geom = g, .role = .major }, corner } }, .b = .{ .points = .{ .{ .geom = g2, .role = .major }, corner } } } } });
+}
+
+fn semi(g: GeomId, r: Role) root.Span {
+    return .{ .points = .{ .{ .geom = g, .role = .centre }, .{ .geom = g, .role = r } } };
 }
 
 fn followed(s: *Sketch, a: Allocator, made: Made, c: outline.Change) Error!Made {
@@ -392,8 +490,9 @@ fn open(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point) Error!void {
 
 /// Curve `g` cut into two at `p0` and `p1`, what is between them gone: `g`
 /// keeps its start, and the curve returned has its end and all that was
-/// held there.
-fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made) Error!GeomId {
+/// held there. With `p0` and `p1` one place, nothing is between them, and the
+/// two are joined there.
+fn cutOut(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made) Error!GeomId {
     try plainArc(s, a, g);
     const geo = s.geometry.items[g];
     const e: PointRef = .{ .geom = g, .role = .end };
@@ -402,18 +501,7 @@ fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made)
     const g2 = switch (geo.kind) {
         .segment => try s.addSegment(a, p1, end, geo.construction),
         .arc => |arc| try s.addArc(a, s.val(arc.c), p1, end, geo.construction),
-        .ellipse => |el| blk: {
-            const v = s.val(el.minor);
-            const c = s.val(el.c);
-            const n = try s.addEllipse(a, c, s.val(el.major), dist(c, v), .{ 0, 1 }, geo.construction);
-            const en = s.geometry.items[n].kind.ellipse;
-            const pairs = [_]struct { root.Pt, Point }{ .{ en.minor, v }, .{ en.ends.?[0], p1 }, .{ en.ends.?[1], end } };
-            for (pairs) |x| {
-                s.vars.items[x[0].x] = x[1].x;
-                s.vars.items[x[0].y] = x[1].y;
-            }
-            break :blk n;
-        },
+        .ellipse => |el| try ellipseLike(s, a, el, p1, end, geo.construction),
         .bezier => |bz| blk: {
             const p = s.bezierPoints(bz);
             tail = geom.cubicPart(p, geom.cubicNearest(p, p1), 1);
@@ -446,9 +534,19 @@ fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made)
             try moved.append(a, c);
         }
     }
+    // What is held on it past the cut is on the second part.
+    const joined = dist(p0, p1) < pieces.eps;
+    if (joined) for (s.constraints.items) |*c| switch (c.kind) {
+        .point_on => |*po| if (po.on == g and po.p.geom != g2 and po.part.isWhole()) {
+            const at = s.point(po.p) catch continue;
+            if (pieces.onCurve(s, g2, po.p) != null and dist(at, p1) > pieces.eps) po.on = g2;
+        },
+        else => {},
+    };
     try setEnd(s, e, p0);
     // The two in line, or about one centre at one radius.
     const s2: PointRef = .{ .geom = g2, .role = .start };
+    if (joined) try addNew(s, a, .{ .kind = .{ .coincident = .{ e, s2 } } });
     switch (geo.kind) {
         .segment => {
             try addNew(s, a, .{ .kind = .{ .point_on = .{ .p = s2, .on = g } } });
@@ -458,15 +556,8 @@ fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made)
             try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = .centre }, .{ .geom = g2, .role = .centre } } } });
             try addNew(s, a, .{ .kind = .{ .equal = .{ .a = g, .b = g2 } } });
         },
-        .ellipse => {
-            for ([_]Role{ .centre, .major }) |r| try addNew(s, a, .{ .kind = .{ .coincident = .{ .{ .geom = g, .role = r }, .{ .geom = g2, .role = r } } } });
-            const semi = struct {
-                fn f(x: GeomId) root.Span {
-                    return .{ .points = .{ .{ .geom = x, .role = .centre }, .{ .geom = x, .role = .minor } } };
-                }
-            }.f;
-            try addNew(s, a, .{ .kind = .{ .equal_distance = .{ .a = semi(g), .b = semi(g2) } } });
-        },
+        .ellipse => try oneEllipse(s, a, g, g2),
+        .bezier => if (joined) try addNew(s, a, .{ .kind = .{ .joint_angle = .{ .a = e, .b = s2 } } }),
         else => {},
     }
     try putBack(s, a, moved.items, e, e2, g, .{ .points = .{ .{ .geom = g, .role = .start }, e2 } });
@@ -649,5 +740,87 @@ test "extend a segment and an arc to the next curve, and nothing ahead" {
     _ = try s.addSegment(b.a(), .{ .x = 105, .y = 0 }, .{ .x = 115, .y = 0 }, false);
     _ = try extend(s, b.a(), r, .{ .x = 100, .y = 10 });
     try near(try b.end(r, .start), 110, 0);
+    _ = try b.dof();
+}
+
+/// Curve `g` split at `q`: what holds the sketch held still, nothing over,
+/// the cut free along the curve (`free_cuts` of them).
+fn splits(b: *Bench, g: GeomId, q: Point, free_cuts: usize) !GeomId {
+    const was = try b.dof();
+    const m = try split(&b.s, b.a(), g, q);
+    try testing.expectEqual(g, m.geom.?);
+    try testing.expectEqual(was + free_cuts, try b.dof());
+    return m.second.?;
+}
+
+test "split a segment: two in line, its length over both, what is on it with its own part" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const g = try s.addSegment(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, false);
+    const p = try s.addPoint(b.a(), .{ .x = 8, .y = 0 }, false);
+    const on = try s.addConstraint(b.a(), .{ .kind = .{ .point_on = .{ .p = .{ .geom = p, .role = .point }, .on = g } } });
+    const len = try s.addConstraint(b.a(), .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = 10 } } });
+    const g2 = try splits(&b, g, .{ .x = 4, .y = 0.3 }, 1);
+    try near(try b.end(g, .end), 4, 0);
+    try near(try b.end(g2, .start), 4, 0);
+    try near(try b.end(g2, .end), 10, 0);
+    try testing.expectEqual(g2, s.constraints.items[on].kind.point_on.on);
+    var found = false;
+    for (s.constraints.items) |c| if (c.kind == .distance) {
+        found = c.kind.distance.b.geom == g2;
+    };
+    try testing.expect(found);
+    _ = len;
+    try testing.expectError(error.AtEnd, split(s, b.a(), g, .{ .x = -1, .y = 0 }));
+    // At a crossing, or at a point there, it is held to it.
+    _ = try s.addSegment(b.a(), .{ .x = 6, .y = -3 }, .{ .x = 6, .y = 3 }, false);
+    const g3 = try splits(&b, g2, .{ .x = 6, .y = 0 }, 0);
+    _ = try splits(&b, g3, .{ .x = 8, .y = 0 }, 0);
+}
+
+test "split an arc, a circle, an ellipse and a Bezier curve: the same shape, in parts" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const g = try s.addArc(b.a(), .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = -10, .y = 0 }, false);
+    const g2 = try splits(&b, g, .{ .x = 0, .y = 9 }, 1);
+    try near(try b.end(g, .end), 0, 10);
+    try near(try b.end(g2, .end), -10, 0);
+    // A circle: there, and straight across; each half again in two.
+    const c = try s.addCircle(b.a(), .{ .x = 50, .y = 0 }, 10, false);
+    const c2 = try splits(&b, c, .{ .x = 61, .y = 0 }, 2);
+    try near(try b.end(c, .start), 60, 0);
+    try near(try b.end(c, .end), 40, 0);
+    try near(try b.end(c2, .start), 40, 0);
+    try near(try b.end(c2, .end), 60, 0);
+    _ = try splits(&b, c2, .{ .x = 50, .y = -10 }, 1);
+    // An ellipse the same, and its arc.
+    const e = try s.addEllipse(b.a(), .{ .x = 100, .y = 0 }, .{ .x = 110, .y = 0 }, 5, null, false);
+    _ = try splits(&b, e, .{ .x = 100, .y = 6 }, 2);
+    try near(try b.end(e, .start), 100, 5);
+    try near(try b.end(e, .end), 100, -5);
+    _ = try splits(&b, e, .{ .x = 90, .y = 0 }, 1);
+    // A Bézier curve: the same shape, joined smooth.
+    const z = try s.addBezier(b.a(), .{ .x = 200, .y = 0 }, .{ .x = 210, .y = 20 }, .{ .x = 220, .y = -20 }, .{ .x = 230, .y = 0 }, false);
+    const m = try split(s, b.a(), z, .{ .x = 215, .y = 0 });
+    try near(try b.end(z, .end), 215, 0);
+    var smooth = false;
+    for (s.constraints.items) |k| if (k.kind == .joint_angle and k.kind.joint_angle.a.geom == z) {
+        smooth = true;
+    };
+    try testing.expect(smooth);
+    _ = try b.dof();
+    try near(try b.end(m.second.?, .end), 230, 0);
+}
+
+test "split a rectangle's side: the object exploded, its shape held" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const s = &b.s;
+    const o = try root.library.addRect(s, b.a(), .corners, .{ .x0 = 0, .y0 = 0, .x1 = 20, .y1 = 10 }, false);
+    const side = (try s.groups.get(o)).geometry.items[0];
+    const m = try split(s, b.a(), side, .{ .x = 5, .y = 0 });
+    try testing.expect(m.exploded);
     _ = try b.dof();
 }
