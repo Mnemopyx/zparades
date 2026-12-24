@@ -725,6 +725,18 @@ pub const Sketch = struct {
         sets.tidy(s);
     }
 
+    /// Several at once, by the indices they have now: a set left with one
+    /// member goes only when all of them are off.
+    pub fn removeConstraints(s: *Sketch, ids: []const ConstraintId) Error!void {
+        for (ids) |id| if (id >= s.constraints.items.len) return error.NoSuchConstraint;
+        var i: ConstraintId = @intCast(s.constraints.items.len);
+        while (i > 0) {
+            i -= 1;
+            if (std.mem.indexOfScalar(ConstraintId, ids, i) != null) s.dropConstraint(i);
+        }
+        sets.tidy(s);
+    }
+
     /// Takes constraint `id` out of the list and out of its group.
     pub fn dropConstraint(s: *Sketch, id: ConstraintId) void {
         s.groups.constraintRemoved(s.constraints.items[id].group, id);

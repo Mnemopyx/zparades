@@ -36,8 +36,21 @@ pub fn sizeOf(cons: []const Constraint, set: u32) usize {
     return n;
 }
 
-/// Sets of one member hold nothing: gone.
+/// Whether constraints `a` and `b` are members of one set.
+pub fn together(cons: []const Constraint, a: ConstraintId, b: ConstraintId) bool {
+    return cons[a].kind == .member and cons[b].kind == .member and cons[a].kind.member.set == cons[b].kind.member.set;
+}
+
+/// After a member is gone. Sets of one member hold nothing: gone too. What
+/// was perpendicular to a leader taken away is still parallel to the rest.
 pub fn tidy(s: *Sketch) void {
+    for (s.constraints.items) |*c| if (c.kind == .member and c.kind.member.rel.needsLeader()) {
+        const set = c.kind.member.set;
+        const led = for (s.constraints.items) |x| {
+            if (x.kind == .member and x.kind.member.set == set and x.kind.member.leads) break true;
+        } else false;
+        if (!led) c.kind.member.rel = .parallel;
+    };
     var i: usize = s.constraints.items.len;
     while (i > 0) {
         i -= 1;
@@ -75,7 +88,7 @@ fn has(list: []const Who, w: Who) bool {
 /// alike to already (being alike carries over); `leader` (an index into
 /// `whos`), when given, leads it. Else a leader there already goes on
 /// leading. Things perpendicular to different leaders stay in their sets.
-pub fn relate(s: *Sketch, a: Allocator, rel: Relation, whos: []const Who, leader: ?usize) Error!void {
+pub fn relate(s: *Sketch, a: Allocator, rel: Relation, whos: []const Who, leader: ?u32) Error!void {
     if (whos.len < 2 or (rel.needsLeader() and leader == null)) return error.WrongKind;
     // Each checked against the first (the leader, of perpendiculars), so
     // nothing changes when one does not fit.
@@ -284,4 +297,23 @@ test "angles alike, and the leader handed on and given up" {
     try testing.expectEqual(@as(?ConstraintId, @intCast(n - 2)), leaderOf(s.constraints.items, 0));
     try lead(&s, @intCast(n - 2), false);
     try testing.expect(!anyLed(s.constraints.items));
+}
+
+test "a perpendicular set's leader taken away: the rest stay parallel; two of them taken off at once" {
+    const a = testing.allocator;
+    var s = try Sketch.init(a);
+    defer s.deinit(a);
+    var g: [4]GeomId = undefined;
+    g[0] = try seg(&s, a, 0, 0, 40, 1);
+    for (g[1..], 1..) |*x, i| {
+        const at: f64 = @floatFromInt(10 * i);
+        x.* = try seg(&s, a, at, 5, at + 1, 30);
+    }
+    try relate(&s, a, .perpendicular, &.{ .{ .geom = g[0] }, .{ .geom = g[1] }, .{ .geom = g[2] }, .{ .geom = g[3] } }, 0);
+    const leader = leaderOf(s.constraints.items, 0).?;
+    try s.removeConstraint(leader);
+    try testing.expectEqual(3, s.constraints.items.len);
+    for (s.constraints.items) |c| try testing.expectEqual(Relation.parallel, c.kind.member.rel);
+    try s.removeConstraints(&.{ 0, 2 });
+    try testing.expectEqual(0, s.constraints.items.len);
 }
