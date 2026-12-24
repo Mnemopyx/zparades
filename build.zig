@@ -283,7 +283,9 @@ pub fn linkOcct(b: *std.Build, mod: *std.Build.Module, occt: Occt) void {
     // The direct bindings' C++ half (generated: the catch frame, thunks and
     // the static_asserts on every layout direct.zig assumes; offsets of
     // private fields need -fno-access-control).
-    mod.addCSourceFile(.{ .file = here(b, "occt/direct.cpp"), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX", "-Xclang", "-fno-access-control" } });
+    // hooks.cpp, by hand: the classes OCCT calls back.
+    for ([_][]const u8{ "occt/direct.cpp", "occt/hooks.cpp" }) |file|
+        mod.addCSourceFile(.{ .file = here(b, file), .flags = &.{ "-std=c++17", "-DOCCT_STATIC_BUILD", "-DOCC_CONVERT_SIGNALS", "-D_USE_MATH_DEFINES", "-DNOMINMAX", "-Xclang", "-fno-access-control" } });
     for (occt_toolkits) |tk| mod.addObjectFile(occt.path(b, b.fmt("lib/lib{s}.a", .{tk})));
     if (mod.resolved_target.?.result.os.tag == .windows)
         for (occt_windows_libs) |lib| mod.linkSystemLibrary(lib, .{});

@@ -131,6 +131,20 @@ fn gpDir(v: [3]f64) Error!d.gp_Dir {
     return d.gp_Dir.init(v[0], v[1], v[2]);
 }
 
+/// OCCT makes what it shares between documents and STEP files (its
+/// application, controllers, static parameters) without a lock of its own:
+/// held for those moments, never for the work.
+pub const setup = struct {
+    var mutex: std.atomic.Mutex = .unlocked;
+
+    pub fn lock() void {
+        while (!mutex.tryLock()) std.Thread.yield() catch {};
+    }
+    pub fn unlock() void {
+        mutex.unlock();
+    }
+};
+
 /// A progress range for OCCT calls that take one (none is reported).
 pub const Progress = struct {
     r: d.Message_ProgressRange,

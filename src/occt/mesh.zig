@@ -254,9 +254,13 @@ pub fn faces(a: Allocator, s: *const Shape, deflection: f64) Error!Faces {
 pub fn readStep(path: [:0]const u8) Error!Shape {
     silence();
     var r: d.STEPControl_Reader = undefined;
-    try r.init();
+    {
+        solid.setup.lock();
+        defer solid.setup.unlock();
+        try r.init();
+        _ = try d.Interface_Static.SetCVal("xstep.cascade.unit", "MM");
+    }
     defer r.deinit();
-    _ = try d.Interface_Static.SetCVal("xstep.cascade.unit", "MM");
     const x = r.as(d.XSControl_Reader);
     if (try x.ReadFile(path.ptr) != .RetDone) return error.BadFile;
     var pr: solid.Progress = undefined;

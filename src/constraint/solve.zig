@@ -36,17 +36,8 @@ pub const Owner = struct {
     }
 };
 
-/// Asked as a solve goes, on every pass and every try within one: true
-/// ends it with `error.Canceled` (Mnemopyx, 2026-12-23: long work checks
-/// for cancellation). Any thread may solve; `asked` is called on that one.
-pub const Stop = struct {
-    ctx: *anyopaque,
-    asked: *const fn (ctx: *anyopaque) bool,
-
-    pub fn check(s: ?Stop) error{Canceled}!void {
-        if (s) |x| if (x.asked(x.ctx)) return error.Canceled;
-    }
-};
+/// Asked as a solve goes, on every pass and every try within one.
+pub const Stop = @import("zparades_2d").Stop;
 
 /// The unknowns: plain numbers, each fixed (a constant) or free.
 pub const Problem = struct {

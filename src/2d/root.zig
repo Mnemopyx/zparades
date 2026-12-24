@@ -68,6 +68,7 @@ pub const tessellate = @import("tessellate.zig");
 pub const exact = @import("exact.zig");
 /// Typed units (mm and degrees as base), every unit STEP carries.
 pub const units = @import("units.zig");
+pub const Stop = @import("stop.zig").Stop;
 pub const Name = wire.Name;
 pub const Vertex = wire.Vertex;
 pub const Edge = wire.Edge;

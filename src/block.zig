@@ -268,6 +268,9 @@ pub const Context = struct {
     files: ?Files = null,
     /// Results kept from earlier runs: none, so every operation runs.
     cache: ?Cache = null,
+    /// Asked before each operation; true ends the run (`error.Canceled`),
+    /// which a later `end` or `eval` takes up where it was.
+    stop: ?root.Stop = null,
 };
 
 /// One recorded operation: plain data.
@@ -395,6 +398,8 @@ pub const Block = struct {
     pub const Error = Allocator.Error || error{
         /// An operation failed: `failure()` says which, where and why.
         Failed,
+        /// Told to stop (`Context.stop`).
+        Canceled,
     };
 
     pub fn init(gpa: Allocator, ctx: Context) Block {
@@ -606,6 +611,7 @@ pub const Block = struct {
     fn runTo(b: *Block, n: usize) Error!void {
         if (b.failed != null) return error.Failed;
         while (b.done.items.len < n) {
+            try root.Stop.check(b.ctx.stop);
             const op = b.ops.items[b.done.items.len];
             if (b.ctx.solids) |eng| if (eng.tag) |tag| tag(eng.ctx, op.id);
             const d = b.run(op) catch |e| {

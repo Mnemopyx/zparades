@@ -34,6 +34,7 @@ pub const trim = plane.trim;
 pub const tessellate = plane.tessellate;
 pub const exact = plane.exact;
 pub const units = plane.units;
+pub const Stop = plane.Stop;
 pub const Name = plane.Name;
 pub const Vertex = plane.Vertex;
 pub const Edge = plane.Edge;

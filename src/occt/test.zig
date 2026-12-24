@@ -143,7 +143,65 @@ fn meshed() !void {
     if (m.edges.len / 2 != 12) return error.WrongEdgeCount;
 }
 
-pub fn main() !void {
+/// A plate with square holes, two of them touching at a corner when
+/// `touching`, as a STEP file's bytes (free them).
+fn plateStep(gpa: std.mem.Allocator, touching: bool, stop: ?solid.doc.Stop) ![]u8 {
+    var plate = try solid.extrude(&.{&square(0, 0, 20)}, 0, 2);
+    defer plate.deinit();
+    for ([_]f64{ 2, if (touching) 6 else 8 }) |at| {
+        var hole = try solid.extrude(&.{&square(at, at, 4)}, -1, 3);
+        defer hole.deinit();
+        const less = try solid.cut(&plate, &hole);
+        plate.deinit();
+        plate = less;
+    }
+    var doc: solid.doc.Doc = undefined;
+    try doc.init();
+    defer doc.deinit();
+    try doc.addSolid("plate", .{ 1, 1, 1 }, &plate);
+    if (try doc.sharesVertices(null) != touching) return error.SharedVertexMissed;
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    try doc.writeStep(&out.writer, stop);
+    return out.toOwnedSlice();
+}
+
+/// A STEP file is whole or, when told to stop at any of the times it asks,
+/// not there; touching holes are seen, so their vertex is parted.
+fn stepWriting() !void {
+    const gpa = std.heap.page_allocator;
+    const Asked = struct {
+        left: usize = std.math.maxInt(usize),
+        times: usize = 0,
+        fn asked(ctx: *anyopaque) bool {
+            const a: *@This() = @ptrCast(@alignCast(ctx));
+            a.times += 1;
+            if (a.left == 0) return true;
+            a.left -= 1;
+            return false;
+        }
+    };
+    for ([_]bool{ false, true }) |touching| {
+        var never: Asked = .{};
+        const whole = try plateStep(gpa, touching, .{ .ctx = &never, .asked = Asked.asked });
+        defer gpa.free(whole);
+        if (!std.mem.startsWith(u8, whole, "ISO-10303-21;") or !std.mem.endsWith(u8, std.mem.trimEnd(u8, whole, "\n"), "END-ISO-10303-21;")) return error.NotWhole;
+        for (0..never.times) |k| {
+            var at: Asked = .{ .left = k };
+            if (plateStep(gpa, touching, .{ .ctx = &at, .asked = Asked.asked })) |bytes| {
+                gpa.free(bytes);
+                return error.NotStopped;
+            } else |err| if (err != error.Canceled) return err;
+        }
+        std.debug.print("STEP, holes {s}: {d} bytes, asked {d} times, stopped at each\n", .{ if (touching) "touching" else "apart", whole.len, never.times });
+    }
+}
+
+var io: std.Io = undefined;
+
+pub fn main(init: std.process.Init) !void {
+    io = init.io;
+    try stepWriting();
     try direct();
     try topoBackends();
     try sweeps();
@@ -171,7 +229,7 @@ pub fn main() !void {
     const bad = [_]Seg{line(1, 1, 1, 1)};
     if (doc.addFace("bad", .{ 0, 0, 0 }, &.{&bad})) |_| return error.ExpectedFailure else |e| std.debug.print("degenerate input -> error.{s} ({s})\n", .{ @errorName(e), solid.reason(e) });
 
-    try doc.writeStep("legend_test.step");
+    _ = try doc.saveStep(io, "legend_test.step", null);
     std.debug.print("wrote legend_test.step\n", .{});
 
     // Solids, in a document of their own.
@@ -179,7 +237,7 @@ pub fn main() !void {
     try sdoc.init();
     defer sdoc.deinit();
     try solids(&sdoc);
-    try sdoc.writeStep("fdm_test.step");
+    _ = try sdoc.saveStep(io, "fdm_test.step", null);
     std.debug.print("wrote fdm_test.step\n", .{});
     // Read back: the same two solids.
     {
