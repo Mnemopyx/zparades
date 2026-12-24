@@ -251,7 +251,7 @@ fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!
         var buf: [8]*PointRef = undefined;
         var touches = false;
         for (root.geometry.pointRefs(&c, &buf)) |r| touches = touches or same(r.*, e) or (!runsOn(s, g) and r.geom == g and (r.role == .control1 or r.role == .control2));
-        const equal_length = is_segment and c.kind == .equal and (c.kind.equal.a == g or c.kind.equal.b == g);
+        const equal_length = is_segment and sizes(c, g);
         if (!touches and !equal_length) continue;
         s.dropConstraint(@intCast(i));
         switch (c.kind) {
@@ -297,6 +297,15 @@ fn moveEnd(s: *Sketch, a: Allocator, e: PointRef, to: Point, made: *Made) Error!
     return k;
 }
 
+/// Whether `c` holds segment `g`'s own length equal to others'.
+fn sizes(c: Constraint, g: GeomId) bool {
+    return switch (c.kind) {
+        .equal => |e| e.a == g or e.b == g,
+        .member => |m| m.rel == .equal and m.who == .geom and m.who.geom == g,
+        else => false,
+    };
+}
+
 /// Constraints `moved` (last first) added again, point `e` now `k`, and
 /// segment `g`'s length now `span`.
 fn putBack(s: *Sketch, a: Allocator, moved: []const Constraint, e: PointRef, k: PointRef, g: GeomId, span: root.Span) Error!void {
@@ -309,6 +318,7 @@ fn putBack(s: *Sketch, a: Allocator, moved: []const Constraint, e: PointRef, k: 
             const h = if (eq.a == g) eq.b else eq.a;
             c.kind = .{ .equal_distance = .{ .a = span, .b = .{ .points = .{ .{ .geom = h, .role = .start }, .{ .geom = h, .role = .end } } } } };
         }
+        if (c.kind == .member and sizes(c, g)) c.kind.member.who = .{ .span = span };
         var buf: [8]*PointRef = undefined;
         for (root.geometry.pointRefs(&c, &buf)) |r| if (same(r.*, e)) {
             r.* = k;
@@ -427,7 +437,7 @@ fn split(s: *Sketch, a: Allocator, g: GeomId, p0: Point, p1: Point, made: *Made)
             touches = touches or same(r.*, e);
             handle = handle or (r.geom == g and (r.role == .control1 or r.role == .control2));
         }
-        const equal_length = geo.kind == .segment and c.kind == .equal and (c.kind.equal.a == g or c.kind.equal.b == g);
+        const equal_length = geo.kind == .segment and sizes(c, g);
         if (handle) {
             s.dropConstraint(@intCast(i));
             made.dropped += 1;

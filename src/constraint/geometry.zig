@@ -415,6 +415,80 @@ pub const Span = union(enum) {
     to_line: struct { pub const _fields = .{ .line = .{ .index_of = Geometry } }; p: PointRef, line: GeomId },
 };
 
+/// What a set (`Member`) holds alike.
+pub const Relation = enum {
+    /// Running the same way.
+    parallel,
+    /// One length, or one radius.
+    equal,
+    /// One angle between two straight geometries.
+    angle,
+    /// Each at right angles to the set's leader: such a set always has one.
+    perpendicular,
+
+    pub fn needsLeader(r: Relation) bool {
+        return r == .perpendicular;
+    }
+};
+
+/// What is a set's member: a geometry; the angle from one straight geometry's
+/// direction to another's; or a span (a side measured to a corner that is
+/// no longer its end).
+pub const Who = union(enum) {
+    geom: GeomId,
+    angle: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId },
+    span: Span,
+
+    pub fn names(w: Who, g: GeomId) bool {
+        return switch (w) {
+            .geom => |x| x == g,
+            .angle => |x| x.a == g or x.b == g,
+            .span => |x| spanRefers(x, g),
+        };
+    }
+
+    fn asSpan(w: Who) ?Span {
+        return switch (w) {
+            .geom => |g| .{ .points = .{ .{ .geom = g, .role = .start }, .{ .geom = g, .role = .end } } },
+            .span => |s| s,
+            .angle => null,
+        };
+    }
+};
+
+/// One member of a set of things held alike (Mnemopyx, 2026-12-24): each
+/// member is a constraint of its own, so its mark is where it was put and
+/// taking it out leaves the rest alike. With no leader any of them leads:
+/// all are alike to each other. With one, the others follow it and never
+/// drive it ("Followers can't drive leader."; `sketch/solve.zig`).
+pub const Member = struct {
+    set: u32,
+    rel: Relation,
+    who: Who,
+    leads: bool = false,
+
+    /// What holds `m` to `head`, another of its set: an ordinary constraint.
+    pub fn to(m: Member, head: Member) ?Constraint {
+        const kind: @FieldType(Constraint, "kind") = switch (m.rel) {
+            .parallel => .{ .parallel = .{ .a = one(head.who) orelse return null, .b = one(m.who) orelse return null } },
+            .perpendicular => .{ .perpendicular = .{ .a = one(head.who) orelse return null, .b = one(m.who) orelse return null } },
+            .equal => if (head.who == .geom and m.who == .geom)
+                .{ .equal = .{ .a = head.who.geom, .b = m.who.geom } }
+            else
+                .{ .equal_distance = .{ .a = head.who.asSpan() orelse return null, .b = m.who.asSpan() orelse return null } },
+            .angle => if (head.who == .angle and m.who == .angle)
+                .{ .equal_angle = .{ .a = head.who.angle.a, .b = head.who.angle.b, .c = m.who.angle.a, .d = m.who.angle.b } }
+            else
+                return null,
+        };
+        return .{ .kind = kind };
+    }
+
+    fn one(w: Who) ?GeomId {
+        return if (w == .geom) w.geom else null;
+    }
+};
+
 /// A straight thing, or two points whose join is meant.
 pub const Linear = union(enum) {
     geom: GeomId,
@@ -494,6 +568,8 @@ pub const Constraint = struct {
         /// arc's tangent, towards a Bézier's handle. Held within a half
         /// turn either way, so it has one root.
         joint_angle: struct { a: PointRef, b: PointRef, value: f64 = 0 },
+        /// One of a set held alike.
+        member: Member,
     },
     name: []const u8 = "",
     /// Driving: it sets the geometry. Reference (a dimension only): it
@@ -788,7 +864,20 @@ pub const Store = struct {
             },
             else => {},
         };
-        for (constraints, 0..) |c, ci| {
+        // Each set's head: its leader, else its first member; the others
+        // are held to it.
+        var heads: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+        for (constraints, 0..) |c, ci| if (c.kind == .member and c.driving) {
+            const e = try heads.getOrPut(out.a, c.kind.member.set);
+            if (!e.found_existing or c.kind.member.leads) e.value_ptr.* = @intCast(ci);
+        };
+        for (constraints, 0..) |c_in, ci| {
+            var c = c_in;
+            if (c.driving and c.kind == .member) {
+                const h = heads.get(c.kind.member.set).?;
+                if (h == ci) continue;
+                c = c_in.kind.member.to(constraints[h].kind.member) orelse continue;
+            }
             // A reference dimension only reports; one on a bind point a
             // count took away holds nothing until it is back (a problem
             // to fix: `abandoned`).
@@ -858,6 +947,20 @@ pub fn refs(c: Constraint, buf: *[4]Ref) []const Ref {
         inline .angle, .parallel, .perpendicular, .tangent, .equal => |an| {
             add(buf, &n, .{ .geom = an.a });
             add(buf, &n, .{ .geom = an.b });
+        },
+        .member => |mb| switch (mb.who) {
+            .geom => |g| add(buf, &n, .{ .geom = g }),
+            .angle => |an| {
+                add(buf, &n, .{ .geom = an.a });
+                add(buf, &n, .{ .geom = an.b });
+            },
+            .span => |sp| switch (sp) {
+                inline .points, .x, .y => |ps| for (ps) |p| add(buf, &n, .{ .point = p }),
+                .to_line => |t| {
+                    add(buf, &n, .{ .point = t.p });
+                    add(buf, &n, .{ .geom = t.line });
+                },
+            },
         },
         .equal_angle => |e| for ([_]GeomId{ e.a, e.b, e.c, e.d }) |g| add(buf, &n, .{ .geom = g }),
         .equal_distance => |e| for ([2]Span{ e.a, e.b }) |sp| switch (sp) {
@@ -930,6 +1033,11 @@ pub fn mapGeoms(c: *Constraint, ctx: anytype, comptime map: fn (@TypeOf(ctx), Ge
         inline .distance, .distance_x, .distance_y => |*d| M.p(&d.a, ctx) and M.p(&d.b, ctx),
         .line_distance => |*d| M.p(&d.p, ctx) and M.g(&d.line, ctx),
         inline .radius, .diameter => |*r| M.g(&r.g, ctx),
+        .member => |*mb| switch (mb.who) {
+            .geom => |*g| M.g(g, ctx),
+            .angle => |*an| M.g(&an.a, ctx) and M.g(&an.b, ctx),
+            .span => |*sp| M.span(sp, ctx),
+        },
         inline .angle, .parallel, .perpendicular, .tangent, .equal => |*an| M.g(&an.a, ctx) and M.g(&an.b, ctx),
         .equal_angle => |*e| M.g(&e.a, ctx) and M.g(&e.b, ctx) and M.g(&e.c, ctx) and M.g(&e.d, ctx),
         .equal_distance => |*e| M.span(&e.a, ctx) and M.span(&e.b, ctx),
@@ -987,6 +1095,7 @@ pub fn pointRefs(c: *Constraint, buf: *[8]*PointRef) []*PointRef {
             P.add(buf, &n, &d.b);
         },
         .line_distance => |*d| P.add(buf, &n, &d.p),
+        .member => |*mb| if (mb.who == .span) P.span(buf, &n, &mb.who.span),
         .radius, .diameter, .angle, .parallel, .perpendicular, .tangent, .equal, .equal_angle => {},
         .equal_distance => |*e| {
             P.span(buf, &n, &e.a);
@@ -1053,6 +1162,7 @@ pub fn refersTo(c: Constraint, g: GeomId) bool {
         inline .distance, .distance_x, .distance_y => |d| d.a.geom == g or d.b.geom == g,
         .line_distance => |d| d.p.geom == g or d.line == g,
         inline .radius, .diameter => |r| r.g == g,
+        .member => |mb| mb.who.names(g),
         inline .angle, .parallel, .perpendicular, .tangent, .equal => |an| an.a == g or an.b == g,
         .equal_angle => |e| e.a == g or e.b == g or e.c == g or e.d == g,
         .equal_distance => |e| spanRefers(e.a, g) or spanRefers(e.b, g),
@@ -1633,8 +1743,16 @@ pub const Local = struct {
             out[0] = D.c((try l.s.pathLength(w)) - want);
             return 1;
         }
+        // On its own a member holds nothing (`Store.rows` holds it to its
+        // set's head); measured, so what it names is checked.
+        if (c.kind == .member) {
+            const self: Constraint = c.kind.member.to(c.kind.member) orelse return error.WrongKind;
+            _ = try l.residuals(self, out);
+            return 0;
+        }
         try l.setFrame(c);
         switch (c.kind) {
+            .member => unreachable,
             .coincident => |ps| {
                 const a = try l.ref(ps[0]);
                 const b = try l.ref(ps[1]);

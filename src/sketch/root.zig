@@ -41,6 +41,8 @@ pub const symmetry = @import("symmetry.zig");
 pub const offset = @import("offset.zig");
 /// Curves trimmed back to their crossings, and extended to the next.
 pub const trim = @import("trim.zig");
+/// Sets of things held alike, with a leader or without.
+pub const sets = @import("sets.zig");
 /// Paths followed through edits to the curves they run along.
 pub const outline = @import("outline.zig");
 /// Pieces of curves between their cuts (ends, points on them, crossings),
@@ -507,6 +509,7 @@ pub const Sketch = struct {
             i -= 1;
             if (refersTo(s.constraints.items[i], g)) s.dropConstraint(@intCast(i));
         }
+        sets.tidy(s);
     }
 
     /// The unknowns of a geometry, in `buf`.
@@ -674,7 +677,7 @@ pub const Sketch = struct {
     /// keeps to the side the point is on now.
     pub fn addConstraint(s: *Sketch, a: Allocator, c_in: Constraint) Error!ConstraintId {
         var c = c_in;
-        try s.check(c);
+        try s.checkConstraint(c);
         switch (c.kind) {
             // No distance is negative (the owner, 2026-11-24): the side
             // the points lie on is kept as they are now.
@@ -719,6 +722,7 @@ pub const Sketch = struct {
     pub fn removeConstraint(s: *Sketch, id: ConstraintId) Error!void {
         if (id >= s.constraints.items.len) return error.NoSuchConstraint;
         s.dropConstraint(id);
+        sets.tidy(s);
     }
 
     /// Takes constraint `id` out of the list and out of its group.
@@ -919,7 +923,7 @@ pub const Sketch = struct {
         }
     }
 
-    fn check(s: *Sketch, c: Constraint) Error!void {
+    pub fn checkConstraint(s: *Sketch, c: Constraint) Error!void {
         // Evaluating it checks every reference and kind.
         var local: Local = .{ .s = s.store() };
         var out: [2]D = undefined;
@@ -1322,6 +1326,7 @@ test {
     _ = fillet;
     _ = outline;
     _ = trim;
+    _ = sets;
     _ = symmetry;
     _ = offset;
     _ = pieces;

@@ -281,6 +281,13 @@ pub fn add(s: *Sketch, a: Allocator, c: Corner, kind: Kind, size: f64, construct
                 };
             }
         }
+        if (cn.kind == .member and cn.kind.member.rel == .equal and cn.kind.member.who == .geom) {
+            const g = cn.kind.member.who.geom;
+            if (g == c.a.g or g == c.b.g) if (spanOf(s, c, g, kr)) |sp| {
+                cn.kind.member.who = .{ .span = sp };
+                touched = true;
+            };
+        }
         if (!touched) continue;
         s.dropConstraint(@intCast(i));
         switch (cn.kind) {

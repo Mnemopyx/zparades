@@ -8,6 +8,7 @@
 const std = @import("std");
 const root = @import("root.zig");
 const cs = @import("zparades_constraint");
+const sets = @import("sets.zig");
 
 const Allocator = std.mem.Allocator;
 const Sketch = root.Sketch;
@@ -40,6 +41,10 @@ const Rows = struct {
     pub fn rows(ctx: Rows, out: *cs.solve.Rows) !void {
         try ctx.s.store().rows(ctx.s.constraints.items, out);
     }
+
+    fn list(ctx: Rows) []const root.Constraint {
+        return ctx.s.constraints.items;
+    }
 };
 
 fn problem(s: *Sketch) cs.solve.Problem {
@@ -49,9 +54,105 @@ fn problem(s: *Sketch) cs.solve.Problem {
 /// Solves `rows` over sketch `s`, its images then put where their
 /// originals are.
 fn run(s: *Sketch, gpa: Allocator, r: anytype) !Result {
-    const res = try cs.solve.solve(gpa, problem(s), r);
+    const res = if (sets.anyLed(r.list())) try led(s, gpa, r.list()) else try cs.solve.solve(gpa, problem(s), r);
     s.refreshImages();
     return res;
+}
+
+/// With sets that have a leader ("Followers can't drive leader.",
+/// Mnemopyx, 2026-12-24): first all but what their followers are held by, so
+/// each leader comes to where everything else has it, whatever pulls at a
+/// follower; then the followers to it, the leader kept still. When that
+/// cannot be, the leader may be carried along, but what its followers take
+/// from it (its direction, its length) stays. A leader that follows in
+/// another set waits for that one.
+fn led(s: *Sketch, gpa: Allocator, all: []const root.Constraint) !Result {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const now = try a.alloc(root.Constraint, all.len);
+    @memcpy(now, all);
+    // The leaders, by constraint; their sets not on yet.
+    var waiting: std.ArrayList(u32) = .empty;
+    for (all, now, 0..) |c, *x, i| if (c.kind == .member and c.driving) {
+        if (sets.leaderOf(all, c.kind.member.set) == null) continue;
+        x.driving = false;
+        if (c.kind.member.leads) try waiting.append(a, @intCast(i));
+    };
+    var res = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = now });
+    const fixed = try a.dupe(bool, s.fixed.items);
+    defer @memcpy(s.fixed.items, fixed);
+    var held: std.ArrayList(root.Constraint) = .empty;
+    while (waiting.items.len > 0) {
+        // Those that follow in no set still waiting; all of them when they
+        // wait on one another.
+        var ready: std.ArrayList(u32) = .empty;
+        var i: usize = 0;
+        while (i < waiting.items.len) {
+            if (follows(all, waiting.items, waiting.items[i])) {
+                i += 1;
+            } else try ready.append(a, waiting.orderedRemove(i));
+        }
+        if (ready.items.len == 0) {
+            try ready.appendSlice(a, waiting.items);
+            waiting.clearRetainingCapacity();
+        }
+        for (ready.items) |k| {
+            const set = all[k].kind.member.set;
+            for (all, now) |c, *x| if (c.kind == .member and c.kind.member.set == set) {
+                x.driving = c.driving;
+            };
+            if (keeps(s, all[k].kind.member)) |c| try held.append(a, c);
+        }
+        const from = try a.dupe(f64, s.vars.items);
+        for (ready.items) |k| for (s.geometry.items, 0..) |g, gi| {
+            if (!all[k].kind.member.who.names(@intCast(gi))) continue;
+            var buf: [10]root.VarId = undefined;
+            for (s.varsOf(g, &buf)) |v| s.fixed.items[v] = true;
+        };
+        res = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = now });
+        @memcpy(s.fixed.items, fixed);
+        if (res.solved) continue;
+        const still = try a.dupe(f64, s.vars.items);
+        @memcpy(s.vars.items, from);
+        const both = try std.mem.concat(a, root.Constraint, &.{ now, held.items });
+        const carried = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = both });
+        if (carried.solved) res = carried else @memcpy(s.vars.items, still);
+    }
+    return res;
+}
+
+/// Whether leader `k` follows in a set another of `waiting` leads.
+fn follows(all: []const root.Constraint, waiting: []const u32, k: u32) bool {
+    for (waiting) |w| {
+        if (w == k) continue;
+        for (all) |c| if (c.kind == .member and c.driving and !c.kind.member.leads and c.kind.member.set == all[w].kind.member.set and std.meta.eql(c.kind.member.who, all[k].kind.member.who)) return true;
+    }
+    return false;
+}
+
+/// What leader `m` gives its followers, held as it is now.
+fn keeps(s: *Sketch, m: root.geometry.Member) ?root.Constraint {
+    var c: root.Constraint = switch (m.who) {
+        .geom => |g| switch (m.rel) {
+            .parallel, .perpendicular => .{ .kind = .{ .angle = .{ .a = root.h_axis, .b = g, .value = 0 } } },
+            else => switch (s.geometry.items[g].kind) {
+                .circle, .arc => .{ .kind = .{ .radius = .{ .g = g, .value = 0 } } },
+                else => .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = 0 } } },
+            },
+        },
+        .angle => |an| .{ .kind = .{ .angle = .{ .a = an.a, .b = an.b, .value = 0 } } },
+        .span => |sp| switch (sp) {
+            .points => |ps| .{ .kind = .{ .distance = .{ .a = ps[0], .b = ps[1], .value = 0 } } },
+            else => return null,
+        },
+    };
+    const v = s.measure(c) orelse return null;
+    switch (c.kind) {
+        inline .angle, .radius, .distance => |*d| d.value = v,
+        else => unreachable,
+    }
+    return c;
 }
 
 /// A sketch's rows with extra constraints after its own (holds for one
@@ -62,6 +163,10 @@ const RowsWith = struct {
 
     pub fn rows(ctx: RowsWith, out: *cs.solve.Rows) !void {
         try ctx.s.store().rows(ctx.all, out);
+    }
+
+    fn list(ctx: RowsWith) []const root.Constraint {
+        return ctx.all;
     }
 };
 

@@ -502,6 +502,8 @@ pub const Groups = struct {
     /// The group constraint `c` belongs in: the innermost holding all the
     /// geometry it names.
     pub fn home(gs: *const Groups, geo: []const Geometry, c: Constraint) GroupId {
+        // A set reaches past any one object.
+        if (c.kind == .member) return none;
         var buf: [4]geometry.Ref = undefined;
         const rs = geometry.refs(c, &buf);
         if (rs.len == 0) return none;
