@@ -1378,7 +1378,42 @@ fn faceAround(a: Allocator, es: []const Edge, q: Point) Allocator.Error!?Face {
 /// each node: its pieces and area, when it goes anticlockwise and holds
 /// `q`.
 fn faceFrom(a: Allocator, es: []const Edge, e0: usize, f0: bool, q: Point) Allocator.Error!?Face {
-    const Step = struct { e: usize, fwd: bool };
+    const path = (try walk(a, es, e0, f0)) orelse return null;
+    const f = (try faceOf(a, es, path)) orelse return null;
+    return if (insidePoly(f.poly, q)) f else null;
+}
+
+/// One edge of a path, and which way it is travelled.
+const Step = struct { e: usize, fwd: bool };
+
+/// The closed areas of the sketch's drawn curves (not construction), each
+/// the polygon round one face, anticlockwise; of curves `bounds` marks
+/// only (by geometry: `enclosed.curves`, for areas closed for certain). A
+/// shape inside another, apart from it, is an area of its own over the
+/// outer one's. Allocated from `a`.
+pub fn closedAreas(s: *const Sketch, a: Allocator, bounds: []const bool) Allocator.Error![]const []const Point {
+    var nodes: std.ArrayList(Point) = .empty;
+    var es: std.ArrayList(Edge) = .empty;
+    for (try edges(s, a, &nodes, .drawn)) |e| {
+        if (e.f.geom < bounds.len and bounds[e.f.geom]) try es.append(a, e);
+    }
+    // Every edge is walked once each way: the faces, and outsides.
+    const been = try a.alloc([2]bool, es.items.len);
+    @memset(been, .{ false, false });
+    var out: std.ArrayList([]const Point) = .empty;
+    for (0..es.items.len) |i| for ([_]bool{ true, false }) |fwd| {
+        if (been[i][@intFromBool(fwd)]) continue;
+        been[i][@intFromBool(fwd)] = true;
+        const path = (try walk(a, es.items, i, fwd)) orelse continue;
+        for (path) |h| been[h.e][@intFromBool(h.fwd)] = true;
+        if (try faceOf(a, es.items, path)) |f| try out.append(a, f.poly);
+    };
+    return out.items;
+}
+
+/// Round from edge `e0` (forward or not), turning most left at each node,
+/// back to it. Null when it never comes back.
+fn walk(a: Allocator, es: []const Edge, e0: usize, f0: bool) Allocator.Error!?[]const Step {
     var path: std.ArrayList(Step) = .empty;
     var cur_e = e0;
     var cur_f = f0;
@@ -1417,13 +1452,19 @@ fn faceFrom(a: Allocator, es: []const Edge, e0: usize, f0: bool, q: Point) Alloc
         if (cur_e == e0 and cur_f == f0) break;
     } else return null;
     if (!(cur_e == e0 and cur_f == f0)) return null;
+    return path.items;
+}
+
+/// The face path `path` of edges `es` goes round: its pieces, its area
+/// and its polygon. Null when it goes clockwise (the outside of it).
+fn faceOf(a: Allocator, es: []const Edge, path: []const Step) Allocator.Error!?Face {
     // Pieces travelled both ways (spurs) are not part of the boundary.
     var out: std.ArrayList(Found) = .empty;
     var poly: std.ArrayList(Point) = .empty;
     var area: f64 = 0;
-    for (path.items) |h| {
+    for (path) |h| {
         var twice = false;
-        for (path.items) |o| if (o.e == h.e and o.fwd != h.fwd) {
+        for (path) |o| if (o.e == h.e and o.fwd != h.fwd) {
             twice = true;
         };
         if (twice) continue;
@@ -1451,7 +1492,6 @@ fn faceFrom(a: Allocator, es: []const Edge, e0: usize, f0: bool, q: Point) Alloc
     }
     // Travelled clockwise: the outside of what it went round.
     if (!(area > 0) or out.items.len == 0) return null;
-    if (!insidePoly(poly.items, q)) return null;
     return .{ .found = out.items, .area = area, .poly = poly.items };
 }
 
@@ -1735,4 +1775,25 @@ test "pieces: a Bézier curve cut by a segment, the area under it, a point held 
     try testing.expectApproxEqAbs(30, bz[3].x, 1e-9);
     const k = carrier(&s, s.geometry.items[g]).?;
     try testing.expect(k.off(try s.point(.{ .geom = p, .role = .point })) < 1e-6);
+}
+
+test "closed areas: cells side by side, a hole over its plate, what is open none" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const P = [_]Point{ .{ .x = 0, .y = 0 }, .{ .x = 10, .y = 0 }, .{ .x = 20, .y = 0 }, .{ .x = 20, .y = 10 }, .{ .x = 10, .y = 10 }, .{ .x = 0, .y = 10 } };
+    for (0..6) |i| _ = try s.addSegment(a, P[i], P[(i + 1) % 6], false);
+    _ = try s.addSegment(a, P[1], P[4], false);
+    _ = try s.addCircle(a, .{ .x = 5, .y = 5 }, 2, false);
+    const loose = try s.addSegment(a, .{ .x = 40, .y = 0 }, .{ .x = 50, .y = 0 }, false);
+    const all = try a.alloc(bool, s.geometry.items.len);
+    @memset(all, true);
+    const got = try closedAreas(&s, a, all);
+    try testing.expectEqual(3, got.len);
+    // Not of a curve that is not marked.
+    all[loose] = false;
+    all[3] = false;
+    try testing.expectEqual(2, (try closedAreas(&s, a, all)).len);
 }
