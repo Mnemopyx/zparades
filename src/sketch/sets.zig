@@ -144,6 +144,16 @@ pub fn relate(s: *Sketch, a: Allocator, rel: Relation, whos: []const Who, leader
     if (lead_who) |w| for (s.constraints.items) |*c| if (c.kind == .member and c.kind.member.set == id) {
         c.kind.member.leads = std.meta.eql(c.kind.member.who, w);
     };
+    unlockFollowers(s);
+}
+
+/// A follower's own dimension of what its leader decides can only report:
+/// made so, or the two would contradict each other.
+fn unlockFollowers(s: *Sketch) void {
+    if (!anyLed(s.constraints.items)) return;
+    for (s.constraints.items) |*c| if (c.driving and c.isDimension() and followed(s, c.*)) {
+        c.driving = false;
+    };
 }
 
 /// Member `id` made its set's leader, or (`on` false) the set left with
@@ -156,6 +166,7 @@ pub fn lead(s: *Sketch, id: ConstraintId, on: bool) Error!void {
     for (s.constraints.items, 0..) |*x, i| if (x.kind == .member and x.kind.member.set == c.kind.member.set) {
         x.kind.member.leads = on and i == id;
     };
+    unlockFollowers(s);
 }
 
 /// Whether size, direction or angle dimension `c` measures what a follower
@@ -316,4 +327,31 @@ test "a perpendicular set's leader taken away: the rest stay parallel; two of th
     for (s.constraints.items) |c| try testing.expectEqual(Relation.parallel, c.kind.member.rel);
     try s.removeConstraints(&.{ 0, 2 });
     try testing.expectEqual(0, s.constraints.items.len);
+}
+
+test "a follower with its own locked length: unlocked as the leader is made, or joined, and it follows" {
+    const a = testing.allocator;
+    var s = try Sketch.init(a);
+    defer s.deinit(a);
+    const p = try seg(&s, a, 0, 0, 30, 0);
+    const q = try seg(&s, a, 0, 10, 50, 10);
+    const r = try seg(&s, a, 0, 20, 70, 20);
+    for ([_]GeomId{ p, q, r }, [_]f64{ 30, 50, 70 }) |g, v| _ = try s.addConstraint(a, .{ .kind = .{ .distance = .{ .a = .{ .geom = g, .role = .start }, .b = .{ .geom = g, .role = .end }, .value = v } } });
+    try relate(&s, a, .equal, &.{ .{ .geom = p }, .{ .geom = q } }, null);
+    // A group: both still locked, for the sketch to flag.
+    try testing.expect(s.constraints.items[0].driving and s.constraints.items[1].driving);
+    const member: ConstraintId = for (s.constraints.items, 0..) |c, i| {
+        if (c.kind == .member and c.kind.member.who.geom == p) break @intCast(i);
+    } else unreachable;
+    try lead(&s, member, true);
+    try testing.expect(s.constraints.items[0].driving and !s.constraints.items[1].driving);
+    _ = try s.solve(a);
+    try testing.expectApproxEqAbs(30, len(&s, p), 1e-9);
+    try testing.expectApproxEqAbs(30, len(&s, q), 1e-9);
+    // One joining what is led follows too.
+    try relate(&s, a, .equal, &.{ .{ .geom = q }, .{ .geom = r } }, null);
+    try testing.expect(!s.constraints.items[2].driving);
+    _ = try s.solve(a);
+    try testing.expectApproxEqAbs(30, len(&s, p), 1e-9);
+    try testing.expectApproxEqAbs(30, len(&s, r), 1e-9);
 }
