@@ -16,8 +16,8 @@
         // package depending on both pins the same one. To change both at
         // once: zig build --fork=../castle.
         .castle = .{
-            .url = "git+https://github.com/Mnemopyx/castle#08b35ae75c973b91d96c288242d51498e4f5f9f1",
-            .hash = "castle-0.1.0--D5MnVLcHgCxDYMwtR2kdrAPjwWScbsBrx9USHltRjBF",
+            .url = "git+https://github.com/Mnemopyx/castle#5e4aefaadb666490b28e755ae5683f12168e1cde",
+            .hash = "castle-0.1.0--D5MndjcHgAVBurkAcGHnWrQ2X5gdvO2JmMKOzOENcgg",
             .lazy = true,
         },
         // Prebuilt OCCT 8.0.1, x86_64 Linux (glibc 2.28), baseline CPU,
