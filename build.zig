@@ -186,9 +186,12 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     const install = b.addInstallArtifact(exe, .{});
     b.getInstallStep().dependOn(&install.step);
     b.step("script", "Build the zparades command: scripts to STEP (zig-out/bin/zparades)").dependOn(&install.step);
-    const run = b.addRunArtifact(exe);
-    run.addFileArg(b.path("examples/script/bracket.ts"));
-    b.step("script-test", "Run the example script").dependOn(&run.step);
+    const examples = b.step("script-test", "Run the example scripts");
+    for ([_][]const u8{ "examples/script/bracket.ts", "examples/script/plate.ts" }) |path| {
+        const run = b.addRunArtifact(exe);
+        run.addFileArg(b.path(path));
+        examples.dependOn(&run.step);
+    }
 }
 
 /// `zig build occt-bind`: regenerates occt/direct.zig and occt/direct.cpp

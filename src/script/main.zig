@@ -21,13 +21,15 @@ const help =
     \\                           again for another
     \\      --deflection <mm>    how far a mesh may be off (0.05)
     \\
-    \\A script is AssemblyScript. Its shapes come from "zparades":
+    \\A script is AssemblyScript, or GravenScript, which is that with units and
+    \\more (for now called so; Castle's README has it). Its shapes come from "zparades":
     \\
     \\  import { Wire, result } from "zparades";
     \\  result(Wire.roundRect(40, 30, 5).face().extrude(0, 10));
     \\
     \\What `import` names with a dot before it is found from the script's
-    \\folder. Lengths are in mm.
+    \\folder. Lengths are in mm: plain numbers, or numbers with a unit, as
+    \\60 * mm and convert<mm>(2 * inch), all of these from "gom4z".
     \\
 ;
 
@@ -167,7 +169,7 @@ fn made(a: Allocator, gpa: Allocator, io: std.Io, script: []const u8, out: *Writ
     defer host.current = null;
     said = out;
     host.log = say;
-    if (!try castle_wamr.run(gpa, io, wasm, out)) return null;
+    if (!try castle_wamr.run(gpa, io, wasm, program.gom, out)) return null;
     return h.take() orelse {
         _ = try refused(out, "the script gives nothing to `result`", .{});
         return null;

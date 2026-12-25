@@ -8,6 +8,12 @@
 // script never calls `release` (the host also frees what is left when
 // a call ends). A failed host call aborts the run with the host's message
 // (AssemblyScript has no exceptions to catch).
+//
+// Lengths are in mm: plain numbers, or numbers with that unit (`60 * mm`,
+// mm from "gom4z"), for which most have a second version (2026-12-25). One
+// in another unit is not compiled: `convert<mm>(2 * inch)`.
+
+import { mm } from "gom4z";
 
 // ── host imports ────────────────────────────────────────────────────────
 
@@ -90,8 +96,11 @@ function Shape_is(ptr: usize): bool {
 /// Connected oriented edges in a plane, open or closed (OCCT's sense).
 export class Wire extends Shape {
   /// A rounded rectangle centred on (cx, cy).
-  static roundRect(w: f64, h: f64, r: f64, cx: f64 = 0, cy: f64 = 0): Wire {
+  @multi static roundRect(w: f64, h: f64, r: f64, cx: f64 = 0, cy: f64 = 0): Wire {
     return new Wire(handle(g_round_rect(cx, cy, w, h, r, OUT), "round_rect"));
+  }
+  @multi static roundRect(w: f64<mm>, h: f64<mm>, r: f64<mm>, cx: f64<mm> = 0, cy: f64<mm> = 0): Wire {
+    return Wire.roundRect(w as f64, h as f64, r as f64, cx as f64, cy as f64);
   }
   /// The face this closed wire bounds.
   face(): Face {
@@ -107,16 +116,26 @@ export class Path {
     this.p = handle(g_path_new(OUT), "path_new");
     check(g_path_move(this.p, x, y), "path_move");
   }
-  static from(x: f64, y: f64): Path { return new Path(x, y); }
-  lineTo(x: f64, y: f64): Path { check(g_path_line(this.p, x, y), "line"); return this; }
+  @multi static from(x: f64, y: f64): Path { return new Path(x, y); }
+  @multi static from(x: f64<mm>, y: f64<mm>): Path { return new Path(x as f64, y as f64); }
+  @multi lineTo(x: f64, y: f64): Path { check(g_path_line(this.p, x, y), "line"); return this; }
+  @multi lineTo(x: f64<mm>, y: f64<mm>): Path { return this.lineTo(x as f64, y as f64); }
   /// An arc about (cx, cy) to (x, y), anticlockwise unless `cw`.
-  arcAbout(cx: f64, cy: f64, x: f64, y: f64, cw: bool = false): Path {
+  @multi arcAbout(cx: f64, cy: f64, x: f64, y: f64, cw: bool = false): Path {
     check(g_path_arc_centre(this.p, cx, cy, x, y, cw ? 1 : 0), "arc"); return this;
   }
-  arcThrough(tx: f64, ty: f64, x: f64, y: f64): Path { check(g_path_arc_through(this.p, tx, ty, x, y), "arc"); return this; }
-  tangentArcTo(x: f64, y: f64): Path { check(g_path_tangent_arc(this.p, x, y), "arc"); return this; }
-  cubicTo(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64): Path {
+  @multi arcAbout(cx: f64<mm>, cy: f64<mm>, x: f64<mm>, y: f64<mm>, cw: bool = false): Path {
+    return this.arcAbout(cx as f64, cy as f64, x as f64, y as f64, cw);
+  }
+  @multi arcThrough(tx: f64, ty: f64, x: f64, y: f64): Path { check(g_path_arc_through(this.p, tx, ty, x, y), "arc"); return this; }
+  @multi arcThrough(tx: f64<mm>, ty: f64<mm>, x: f64<mm>, y: f64<mm>): Path { return this.arcThrough(tx as f64, ty as f64, x as f64, y as f64); }
+  @multi tangentArcTo(x: f64, y: f64): Path { check(g_path_tangent_arc(this.p, x, y), "arc"); return this; }
+  @multi tangentArcTo(x: f64<mm>, y: f64<mm>): Path { return this.tangentArcTo(x as f64, y as f64); }
+  @multi cubicTo(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64): Path {
     check(g_path_cubic(this.p, x1, y1, x2, y2, x, y), "cubic"); return this;
+  }
+  @multi cubicTo(x1: f64<mm>, y1: f64<mm>, x2: f64<mm>, y2: f64<mm>, x: f64<mm>, y: f64<mm>): Path {
+    return this.cubicTo(x1 as f64, y1 as f64, x2 as f64, y2 as f64, x as f64, y as f64);
   }
   close(): Path { check(g_path_close(this.p), "close"); return this; }
   wire(): Wire {
@@ -135,9 +154,10 @@ export class Face extends Shape {
     return new Face(handle(g_polygon(changetype<usize>(pts), <usize>pts.length, OUT), "polygon"));
   }
   /// Swept straight up from z0 to z1.
-  extrude(z0: f64, z1: f64): Solid {
+  @multi extrude(z0: f64, z1: f64): Solid {
     return new Solid(handle(g_extrude(this.h, z0, z1, OUT), "extrude"));
   }
+  @multi extrude(z0: f64<mm>, z1: f64<mm>): Solid { return this.extrude(z0 as f64, z1 as f64); }
   /// Swept along a wire (u to the spine's right, outward on an
   /// anticlockwise wire; v up).
   sweep(along: Wire): Solid {
@@ -164,20 +184,24 @@ export class Solid extends Shape {
   @operator("-") cut(o: Solid): Solid { return new Solid(handle(g_cut(this.h, o.h, OUT), "cut")); }
   @operator("&") common(o: Solid): Solid { return new Solid(handle(g_common(this.h, o.h, OUT), "common")); }
 
-  moved(dx: f64, dy: f64, dz: f64 = 0): Solid {
+  @multi moved(dx: f64, dy: f64, dz: f64 = 0): Solid {
     return new Solid(handle(g_translate(this.h, dx, dy, dz, OUT), "translate"));
   }
+  @multi moved(dx: f64<mm>, dy: f64<mm>, dz: f64<mm> = 0): Solid { return this.moved(dx as f64, dy as f64, dz as f64); }
   /// Every edge lying wholly in `box` rounded to radius r.
-  fillet(box: Box3, r: f64): Solid {
+  @multi fillet(box: Box3, r: f64): Solid {
     return new Solid(handle(g_fillet_in(this.h, box.x0, box.y0, box.z0, box.x1, box.y1, box.z1, r, OUT), "fillet"));
   }
-  chamfer(box: Box3, d: f64): Solid {
+  @multi fillet(box: Box3, r: f64<mm>): Solid { return this.fillet(box, r as f64); }
+  @multi chamfer(box: Box3, d: f64): Solid {
     return new Solid(handle(g_chamfer_in(this.h, box.x0, box.y0, box.z0, box.x1, box.y1, box.z1, d, OUT), "chamfer"));
   }
+  @multi chamfer(box: Box3, d: f64<mm>): Solid { return this.chamfer(box, d as f64); }
   /// A face drawn on `plane` swept along its normal from d0 to d1 and cut out.
-  cutFace(plane: Plane, f: Face, d0: f64, d1: f64): Solid {
+  @multi cutFace(plane: Plane, f: Face, d0: f64, d1: f64): Solid {
     return new Solid(handle(g_cut_faces(this.h, changetype<usize>(plane), 9, f.h, d0, d1, OUT), "cut_faces"));
   }
+  @multi cutFace(plane: Plane, f: Face, d0: f64<mm>, d1: f64<mm>): Solid { return this.cutFace(plane, f, d0 as f64, d1 as f64); }
   get volume(): f64 {
     check(g_volume(this.h, OUT), "volume");
     return load<f64>(OUT);

@@ -55,8 +55,18 @@ result((plate + boss - hole).fillet(new Box3(-10, -10, 5, 10, 10, 5), 2));
 ```sh
 zig build script -Doptimize=ReleaseSafe      # zig-out/bin/zparades
 zparades part.ts -o part.step                # or .glb, .gltf, .obj; without -o it tells the size
-zig build script-test                        # runs examples/script/bracket.ts
+zig build script-test                        # runs the scripts of examples/script
 ```
+
+Lengths are in mm: plain numbers, or numbers with that unit (2026-12-25; [Castle's README](https://github.com/Mnemopyx/castle#units) has units). A length in another unit is not compiled until it is converted:
+
+```ts
+import { mm, inch, convert } from "gom4z";
+const depth = convert<mm>(2 * inch);
+Wire.roundRect(90 * mm, depth, 5 * mm).face().extrude(0, 6 * mm)
+```
+
+`Plane` and `Box3` take plain numbers only.
 
 There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (WAMR). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
 
