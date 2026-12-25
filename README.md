@@ -1,6 +1,6 @@
 # zparades
 
-zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through functions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. Not the same thing as CadQuery or build123d, which build 3D geometry in Python. It began inside [Graven](https://github.com/Mnemopyx/graven), whose geometric core it is, and became a repository of its own on 2026-12-10 (below), its history kept.
+zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through functions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. It is on its way to being useful as something like build123d, but in AssemblyScript rather than Python, and with parameters and constraints (Mnemopyx, 2026-12-25): [scripts](#scripts) are the start of that, so far without either. It began inside [Graven](https://github.com/Mnemopyx/graven), whose geometric core it is, and became a repository of its own on 2026-12-10 (below), its history kept.
 
 Licence: LGPL-3.0-or-later (`COPYING.LESSER`, with the GPL's text in `COPYING`).
 
@@ -39,6 +39,31 @@ Ideas recorded but not planned: [docs/potential-directions.md](docs/potential-di
 The OCCT archives are made by `.github/workflows/occt-prebuilt.yml` (dispatch it on `main`: Actions › OCCT prebuilt, or `gh api -X POST repos/Mnemopyx/zparades/actions/workflows/occt-prebuilt.yml/dispatches -f ref=main`), which builds with `scripts/build-occt.sh`, checks zparades against the result, packages it with `scripts/package-occt.sh` and publishes a release; record each archive with `zig fetch --save=occt_<arch>_<os>_<abi> <its URL>`. The two archives named today were published by Graven's repository before the split (the same recipe, `440d5892`).
 
 
+## Scripts
+
+A part as a script in AssemblyScript, to a STEP file (since 2026-12-25; not an agreed API):
+
+```ts
+import { Box3, Wire, result } from "zparades";
+
+const plate = Wire.roundRect(60, 40, 6).face().extrude(0, 5);
+const boss = Wire.roundRect(20, 20, 10).face().extrude(0, 15);
+const hole = Wire.roundRect(8, 8, 4).face().extrude(-1, 16);
+result((plate + boss - hole).fillet(new Box3(-10, -10, 5, 10, 10, 5), 2));
+```
+
+```sh
+zig build script -Doptimize=ReleaseSafe      # zig-out/bin/zparades
+zparades part.ts -o part.step                # or .glb, .gltf, .obj; without -o it tells the size
+zig build script-test                        # runs examples/script/bracket.ts
+```
+
+There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (WAMR). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
+
+Not there yet: parameters, sketches and constraints; choosing edges and faces other than by a box; several parts with names and colours; the line of the script where an operation failed.
+
+A program with scripts of its own (Graven's extensions) takes the module `zparades_script`, the host functions they call, and gives Castle the folder `src/script` (`castle --lib`), where the library is.
+
 ## The modules
 
 Each knows only of those above it, so the plane's three can be used, and later moved to a repository of their own, without the rest (Mnemopyx, 2026-12-23).
@@ -49,6 +74,7 @@ Each knows only of those above it, so the plane's three can be used, and later m
 | `zparades_constraint` (`src/constraint/`), `zparades_sketch` (`src/sketch/`) | Constraints and the solver; parametric sketches. The two import each other, so they go together | `zparades_2d`, gom4z (classes, references, saved form) |
 | `zparades` (`src/root.zig`, `block.zig`, `rpc.zig`) | The builder of solids and remote calls; names everything in `zparades_2d` again | `zparades_2d`; 3D through an engine passed in |
 | `zparades_occt` (`src/occt/`) | OCCT: the builder's 3D engine, solids, meshes, STEP, glTF, OBJ | `zparades`, OCCT 8.0.1 |
+| `zparades_script` (`src/script/`) | What scripts call, and their library | `zparades_occt`, WAMR by way of Castle |
 
 The three 2D modules are kept apart rather than made one: they are separate roots, so a type keeps the name it has always had. A type or a function added to `zparades_2d`'s root is named in `src/root.zig` too (a test fails if one is missing).
 
@@ -71,7 +97,7 @@ The library's sources are under `src/` (the paths below are relative to it); `bu
 | `sketch/` | Parametric sketches (was Graven's `lib/sketch`, 2026-12-10; module `zparades_sketch`, made by `sketchModule`): geometry held by constraints and solved together, composite and library objects, fillets, pieces, wires and faces from a sketch, paths from the builder; `sketch/geom.zig` names the curves and planar operations it uses |
 | `root.zig` | The module `zparades`: `block`, `rpc`, and everything in `zparades_2d` named again |
 | `block.zig` | The library's builder (the owner, 2026-12-10: its interface is Zig, block-oriented): `Block` records operations (path, wire, face, fuse, cut, common in 2D; extrude, cut, sweep in 3D) and hands back lazy references typed by what they make (`Ref(.wire)`, `Ref(.faces)`, `Ref(.solid)`); `try b.end()` runs them, `b.eval(ref)` runs up to one, `b.failure()` names the operation, its source line (`b.at(@src())`) and the engine's reason. Operations are plain data with stable IDs, versions and input hashes: the saved action program for geometry. 3D runs through `Solids`, an engine the caller passes |
-| `rpc.zig` | Remote calls (MCP, extensions): wrappers generated at compile time from `block.api` (each parameter filled from the session or from an argument by its type), values on the host behind handles (index + generation), domains checked here only: one shared set, each `Interface` exposing some, each `Session` granted some of those; `block.Binding` names each function and its parameters; `callJson` and `writeTools` serve MCP; Graven's Wasm imports (`bridge/occt/wasm_geom.zig`) are adapters onto it |
+| `rpc.zig` | Remote calls (MCP, extensions): wrappers generated at compile time from `block.api` (each parameter filled from the session or from an argument by its type), values on the host behind handles (index + generation), domains checked here only: one shared set, each `Interface` exposing some, each `Session` granted some of those; `block.Binding` names each function and its parameters; `callJson` and `writeTools` serve MCP; scripts' functions (`script/host.zig`) are adapters onto it |
 | `2d/tests.zig` | Its tests, with no backend (`zig build test -Dtest-filter=topo`) |
 | `occt/bind/spec.zig`, `occt/bind/gen.zig` | The direct-binding generator (2026-12-10): `zig build occt-bind -Dbind` reads, for Linux and Windows, clang's syntax tree of OCCT's headers (`zig c++ -Xclang -ast-dump=json`), its record and vtable layouts and every archive's symbol index, and writes `direct.zig` and `direct.cpp` for what `spec.zig` lists. OCCT 8 specific, not a general C++ binder |
 | `occt/direct.zig`, `occt/direct.cpp` | Generated. Classes as their C++ layouts (value classes with fields, others as blocks of their size); methods called by mangled symbol (Itanium ABI: `this` first, hidden return pointer for non-trivial returns), virtual ones through their vtable slot, only inline/implicit ones through a C++ thunk; template members instantiated in direct.cpp and called by symbol. Every throwing call runs in one C++ catch frame that maps the whole Standard_Failure hierarchy (110 classes) to a Zig error set. direct.cpp static_asserts every size, offset, base and triviality; `zparades_occt_check_slots` checks every vtable slot (occt-test) |

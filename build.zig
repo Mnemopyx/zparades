@@ -68,6 +68,7 @@ pub fn build(b: *std.Build) void {
         .ok => |occt| {
             const backend = occtBackend(b, target, optimize, topo);
             linkOcct(b, backend, occt);
+            scripts(b, target, optimize, topo, backend);
             const exe = occtTest(b, target, optimize, topo, backend);
             const install = b.addInstallArtifact(exe, .{});
             b.getInstallStep().dependOn(&install.step);
@@ -150,6 +151,44 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
         .optimize = optimize,
         .imports = &.{.{ .name = "zparades", .module = topo }},
     });
+}
+
+/// Scripts in AssemblyScript (Mnemopyx, 2026-12-25), compiled and run by
+/// Castle, fetched on first use: `zparades_script`, the host functions they
+/// call (`script/host.zig`), and the `zparades` command. A package that has
+/// scripts of its own compiled gives Castle the folder `src/script`, where
+/// their library is.
+fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, backend: *std.Build.Module) void {
+    const castle = b.lazyDependency("castle", .{ .target = target, .optimize = optimize }) orelse return;
+    // Missing while Castle's own packages are fetched.
+    const wamr = castle.builder.modules.get("wamr") orelse return;
+    const host = b.addModule("zparades_script", .{
+        .root_source_file = here(b, "script/host.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_occt", .module = backend },
+        },
+    });
+    const exe = b.addExecutable(.{ .name = "zparades", .root_module = b.createModule(.{
+        .root_source_file = here(b, "script/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "castle", .module = castle.module("castle") },
+            .{ .name = "castle_wamr", .module = castle.module("castle_wamr") },
+            .{ .name = "zparades_script", .module = host },
+            .{ .name = "zparades_occt", .module = backend },
+        },
+    }) });
+    const install = b.addInstallArtifact(exe, .{});
+    b.getInstallStep().dependOn(&install.step);
+    b.step("script", "Build the zparades command: scripts to STEP (zig-out/bin/zparades)").dependOn(&install.step);
+    const run = b.addRunArtifact(exe);
+    run.addFileArg(b.path("examples/script/bracket.ts"));
+    b.step("script-test", "Run the example script").dependOn(&run.step);
 }
 
 /// `zig build occt-bind`: regenerates occt/direct.zig and occt/direct.cpp
