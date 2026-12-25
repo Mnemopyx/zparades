@@ -848,6 +848,50 @@ pub fn roundIn(s: *const Shape, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool
     return roundEdges(s, picked.items, size, chamfer);
 }
 
+/// Every straight edge of s along `dir` (either way) that two faces meet at
+/// rounded (`round`), seams left out; none: error.NoEdgesAlong.
+pub fn roundAlong(s: *const Shape, dir: [3]f64, size: f64, chamfer: bool) (Error || error{NoEdgesAlong})!Shape {
+    const A = std.heap.page_allocator;
+    var em: ShapeMap = undefined;
+    try em.of(&s.s, .EDGE);
+    defer em.deinit();
+    const seen = A.alloc(bool, em.count() + 1) catch return error.OutOfMemory;
+    defer A.free(seen);
+    @memset(seen, false);
+    var picked: std.ArrayList(*const d.TopoDS_Edge) = .empty;
+    defer picked.deinit(A);
+    var fx: Explorer = undefined;
+    try fx.init(&s.s, .FACE);
+    defer fx.deinit();
+    var fst = false;
+    while (try fx.next(&fst)) |fc| {
+        var x: Explorer = undefined;
+        try x.init(fc, .EDGE);
+        defer x.deinit();
+        var st = false;
+        while (try x.next(&st)) |e| {
+            const i = try em.index(e);
+            if (i == 0 or seen[i]) continue;
+            seen[i] = true;
+            if (try d.BRep_Tool.Degenerated(asEdge(e)) or try d.BRep_Tool.IsClosed(asEdge(e), asFace(fc))) continue;
+            const own = asEdge(try em.get(i));
+            const info = try edgeInfo(own);
+            var long: f64 = 0;
+            var off: [2]f64 = @splat(0);
+            // How far each end's and the middle's way there is off the axis.
+            for ([_][3]f64{ info.b, info.mid }, &off) |p, *o| {
+                const v = [3]f64{ p[0] - info.a[0], p[1] - info.a[1], p[2] - info.a[2] };
+                const along = v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2];
+                long = @max(long, @abs(along));
+                for (v, dir) |q, u| o.* = @max(o.*, @abs(q - along * u));
+            }
+            if (long > 1e-6 and off[0] < 1e-6 and off[1] < 1e-6) picked.append(A, own) catch return error.OutOfMemory;
+        }
+    }
+    if (picked.items.len == 0) return error.NoEdgesAlong;
+    return roundEdges(s, picked.items, size, chamfer);
+}
+
 /// A copy of s (its pieces joined into one first, if several) with every
 /// edge lying in the plane at height z filleted (radius `size` mm) or
 /// chamfered: Part Design's rounding of a face's edges. Where they will not

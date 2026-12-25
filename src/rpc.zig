@@ -154,6 +154,12 @@ pub const Session = struct {
         return s.put(.{ .wire = .{ .segments = segs, .names = names } });
     }
 
+    /// Brings faces in from the caller, made in the session's own memory
+    /// (`arena`).
+    pub fn putFaces(s: *Session, faces_: []const Face) Allocator.Error!Handle {
+        return s.put(.{ .faces = faces_ });
+    }
+
     /// Releases a handle (a solid's kernel object with it).
     pub fn release(s: *Session, h: Handle) Error!void {
         const v = try s.lookup(h);
@@ -220,7 +226,7 @@ pub const Session = struct {
     pub fn message(s: *const Session, buf: []u8) []const u8 {
         const e = s.why orelse return "";
         const extra = if (s.ctx.solids) |x| x.why(x.ctx) else "";
-        if (e == error.Failed and extra.len > 0) return extra;
+        if ((e == error.Failed or e == error.NotDone) and extra.len > 0) return extra;
         return (if (extra.len > 0)
             std.fmt.bufPrint(buf, "{s} ({s})", .{ @errorName(e), extra })
         else

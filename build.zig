@@ -172,6 +172,21 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
             .{ .name = "zparades_occt", .module = backend },
         },
     });
+    const sketch = b.modules.get("zparades_sketch").?;
+    const parts = b.addModule("zparades_parts", .{
+        .root_source_file = here(b, "script/parts.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "wamr", .module = wamr },
+            .{ .name = "castle", .module = castle.module("castle") },
+            .{ .name = "castle_wamr", .module = castle.module("castle_wamr") },
+            .{ .name = "zparades", .module = topo },
+            .{ .name = "zparades_sketch", .module = sketch },
+            .{ .name = "zparades_script", .module = host },
+            .{ .name = "zparades_occt", .module = backend },
+        },
+    });
     const exe = b.addExecutable(.{ .name = "zparades", .root_module = b.createModule(.{
         .root_source_file = here(b, "script/main.zig"),
         .target = target,
@@ -180,16 +195,18 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
             .{ .name = "castle", .module = castle.module("castle") },
             .{ .name = "castle_wamr", .module = castle.module("castle_wamr") },
             .{ .name = "zparades_script", .module = host },
+            .{ .name = "zparades_parts", .module = parts },
             .{ .name = "zparades_occt", .module = backend },
         },
     }) });
     const install = b.addInstallArtifact(exe, .{});
     b.getInstallStep().dependOn(&install.step);
     b.step("script", "Build the zparades command: scripts to STEP (zig-out/bin/zparades)").dependOn(&install.step);
-    const examples = b.step("script-test", "Run the example scripts");
-    for ([_][]const u8{ "examples/script/bracket.ts", "examples/script/plate.ts" }) |path| {
+    const examples = b.step("script-test", "Run the example scripts, and the tests of parts");
+    examples.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "parts", .root_module = parts })).step);
+    for ([_][]const u8{ "bracket", "plate", "parametric-plate", "hinge", "gridfinity" }) |name| {
         const run = b.addRunArtifact(exe);
-        run.addFileArg(b.path(path));
+        run.addFileArg(b.path(b.fmt("examples/script/{s}.ts", .{name})));
         examples.dependOn(&run.step);
     }
 }

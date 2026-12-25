@@ -93,6 +93,9 @@ pub const Solids = struct {
     /// A copy with every edge lying wholly in the box `lo`..`hi` rounded
     /// to radius `size`, or bevelled `size` back (`chamfer`).
     roundIn: ?*const fn (ctx: ?*anyopaque, s: Solid, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool) anyerror!Solid = null,
+    /// A copy with every straight edge along the unit vector `dir` that two
+    /// faces meet at rounded, or bevelled (`chamfer`); none: an error.
+    roundAlong: ?*const fn (ctx: ?*anyopaque, s: Solid, dir: [3]f64, size: f64, chamfer: bool) anyerror!Solid = null,
     /// The exact section by a plane: faces in the plane's (u, v).
     section: ?*const fn (ctx: ?*anyopaque, a: Allocator, s: Solid, plane: Plane) anyerror![]const Face = null,
     /// Faces drawn on a plane swept along its normal from d0 to d1 and cut
@@ -935,6 +938,18 @@ pub const ops = struct {
         }
         return f(eng.ctx, s, lo, hi, size, chamfer);
     }
+    pub fn filletAlong(eng: Solids, s: Solid, dx: f64, dy: f64, dz: f64, r: f64) anyerror!Solid {
+        return roundLine(eng, s, .{ dx, dy, dz }, r, false);
+    }
+    pub fn chamferAlong(eng: Solids, s: Solid, dx: f64, dy: f64, dz: f64, d: f64) anyerror!Solid {
+        return roundLine(eng, s, .{ dx, dy, dz }, d, true);
+    }
+    fn roundLine(eng: Solids, s: Solid, dir: [3]f64, size: f64, chamfer: bool) anyerror!Solid {
+        const long = std.math.sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (!(size > 0) or !(long > 0)) return error.Degenerate;
+        const f = eng.roundAlong orelse return error.Unsupported;
+        return f(eng.ctx, s, .{ dir[0] / long, dir[1] / long, dir[2] / long }, size, chamfer);
+    }
     pub fn section(eng: Solids, a: Allocator, s: Solid, plane: Plane) anyerror![]const Face {
         return (eng.section orelse return error.Unsupported)(eng.ctx, a, s, plane);
     }
@@ -1301,6 +1316,32 @@ pub const api = [_]Binding{
             .{ .name = "x1", .description = "Other corner x.", .dimension = .length },
             .{ .name = "y1", .description = "Other corner y.", .dimension = .length },
             .{ .name = "z1", .description = "Other corner z.", .dimension = .length },
+            .{ .name = "d", .description = "Distance back, above 0.", .dimension = .length },
+        },
+    }),
+    bind("filletAlong", .{
+        .name = "solids.fillet_along",
+        .domain = .solids,
+        .title = "Fillet edges along a direction",
+        .description = "A copy with every straight edge along a direction that two faces meet at rounded (none: fails).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "dx", .description = "The direction's x." },
+            .{ .name = "dy", .description = "Its y." },
+            .{ .name = "dz", .description = "Its z." },
+            .{ .name = "r", .description = "Radius, above 0.", .dimension = .length },
+        },
+    }),
+    bind("chamferAlong", .{
+        .name = "solids.chamfer_along",
+        .domain = .solids,
+        .title = "Chamfer edges along a direction",
+        .description = "A copy with every straight edge along a direction that two faces meet at bevelled (none: fails).",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "dx", .description = "The direction's x." },
+            .{ .name = "dy", .description = "Its y." },
+            .{ .name = "dz", .description = "Its z." },
             .{ .name = "d", .description = "Distance back, above 0.", .dimension = .length },
         },
     }),

@@ -10,7 +10,7 @@ const hole = 2.75; // radius, for M5
 // An L, drawn from the side and swept across the width.
 const side = new Plane(-width / 2, 0, 0, 0, 1, 0, 1, 0, 0);
 const block = Wire.roundRect(width, depth, 6, 0, depth / 2).face().extrude(0, height);
-const inner = Path.from(thick, thick).lineTo(depth + 1, thick).lineTo(depth + 1, height + 1).lineTo(thick, height + 1).close().face();
+const inner = Path.new(thick, thick).lineTo(depth + 1, thick).lineTo(depth + 1, height + 1).lineTo(thick, height + 1).close().face;
 let part = block.cutFace(side, inner, -1, width + 1);
 
 // The inside corner rounded.

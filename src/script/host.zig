@@ -39,6 +39,13 @@
 //!                                           radius r (none there: failed)
 //!   chamfer_in(solid, x0, y0, z0, x1, y1, z1, d, *solid)
 //!                                           the same, bevelled d back
+//!   fillet_along / chamfer_along(solid, dx, dy, dz, size, *solid)
+//!                                           the same for every straight edge
+//!                                           along a direction
+//!   round_at(solid, z, size, chamfer, *solid)
+//!                                           the same for every edge at a height
+//!   faces_boolean(a, b, op, *faces)         2D faces fused (0), cut (1) or
+//!                                           what they have in common (2)
 //!   section(solid, *plane, *faces)          the exact section by a plane
 //!                                           (plane: 9 numbers, origin,
 //!                                           x direction, normal): faces in
@@ -129,7 +136,7 @@ pub const Host = struct {
         return h.session.live();
     }
 
-    fn fail(h: *Host, comptime fmt: []const u8, args: anytype) Status {
+    pub fn fail(h: *Host, comptime fmt: []const u8, args: anytype) Status {
         const m = std.fmt.bufPrint(&h.err, fmt, args) catch h.err[0..];
         h.err_len = m.len;
         return .failed;
@@ -144,13 +151,14 @@ fn host() *Host {
 }
 
 // Out-pointers and arrays in the module's memory, as host parameters.
-const OutU32 = struct { p: *align(1) u32 };
-const OutF64 = struct { p: *align(1) f64 };
+pub const OutU32 = struct { p: *align(1) u32 };
+pub const OutF64 = struct { p: *align(1) f64 };
 const F64s = struct { s: []align(1) const f64 };
+pub const U32s = struct { s: []align(1) const u32 };
 const Buf = struct { s: []u8 };
 
 /// A module's handle as the session's.
-fn hd(x: u32) Arg {
+pub fn hd(x: u32) Arg {
     return .{ .handle = host().session.widen(x) };
 }
 
@@ -173,7 +181,7 @@ fn statusOf(name: []const u8, err: rpc.Error) Status {
         },
         error.Failed => blk: {
             var buf: [200]u8 = undefined;
-            break :blk h.fail("{s}: {s}", .{ name, h.session.message(&buf) });
+            break :blk h.fail("{s}", .{h.session.message(&buf)});
         },
         else => h.fail("{s}: {s}", .{ name, @errorName(err) }),
     };
@@ -184,7 +192,7 @@ fn call(comptime name: []const u8, args: []const Arg) rpc.Error!rpc.Result {
 }
 
 /// A call whose result is a new handle, written to `out`.
-fn toHandle(comptime name: []const u8, args: []const Arg, out: OutU32) Status {
+pub fn toHandle(comptime name: []const u8, args: []const Arg, out: OutU32) Status {
     const r = call(name, args) catch |e| return statusOf(name, e);
     const n = rpc.Session.narrow(r.handle) orelse {
         host().session.release(r.handle) catch {};
@@ -274,6 +282,26 @@ fn hChamferIn(sh: u32, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64, d: 
     return toHandle("solids.chamfer_in", &.{ hd(sh), .{ .num = x0 }, .{ .num = y0 }, .{ .num = z0 }, .{ .num = x1 }, .{ .num = y1 }, .{ .num = z1 }, .{ .num = d } }, out);
 }
 
+fn hFilletAlong(sh: u32, dx: f64, dy: f64, dz: f64, r: f64, out: OutU32) Status {
+    return toHandle("solids.fillet_along", &.{ hd(sh), .{ .num = dx }, .{ .num = dy }, .{ .num = dz }, .{ .num = r } }, out);
+}
+fn hChamferAlong(sh: u32, dx: f64, dy: f64, dz: f64, d: f64, out: OutU32) Status {
+    return toHandle("solids.chamfer_along", &.{ hd(sh), .{ .num = dx }, .{ .num = dy }, .{ .num = dz }, .{ .num = d } }, out);
+}
+
+fn hRoundAt(sh: u32, z: f64, size: f64, chamfer: u32, out: OutU32) Status {
+    return toHandle("solids.round_at", &.{ hd(sh), .{ .num = z }, .{ .num = size }, .{ .word = if (chamfer != 0) "true" else "false" } }, out);
+}
+
+fn hFacesBoolean(a: u32, b: u32, op: u32, out: OutU32) Status {
+    const word: []const u8 = switch (op) {
+        0 => "fuse",
+        1 => "cut",
+        else => "common",
+    };
+    return toHandle("geom.boolean", &.{ .{ .word = word }, hd(a), hd(b) }, out);
+}
+
 fn hSection(sh: u32, p: F64s, out: OutU32) Status {
     if (p.s.len != 9) return host().fail("section: a plane is 9 numbers", .{});
     const pl = nums(p) catch return .failed;
@@ -338,7 +366,7 @@ fn hError(buf: Buf) i32 {
 /// A host function as a WAMR raw native: 64-bit argument slots in, the result in the first. An
 /// out-pointer is one slot, checked for its size; an array or buffer two
 /// (pointer, count). A pointer outside the module's memory: `bad_pointer`.
-fn rawThunk(comptime f: anytype) *const anyopaque {
+pub fn rawThunk(comptime f: anytype) *const anyopaque {
     const P = @typeInfo(@TypeOf(f)).@"fn".param_types;
     const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
     const T = struct {
@@ -363,14 +391,15 @@ fn rawThunk(comptime f: anytype) *const anyopaque {
                         const p = native(mi, off, size) orelse return bad(args);
                         vals[i] = .{ .p = @ptrCast(p) };
                     },
-                    F64s, Buf => {
+                    F64s, U32s, Buf => {
                         const off: u32 = @truncate(args[slot]);
                         const n: u32 = @truncate(args[slot + 1]);
                         slot += 2;
-                        const size: u64 = if (pt.? == F64s) @as(u64, n) * 8 else n;
+                        const each: u64 = if (pt.? == F64s) 8 else if (pt.? == U32s) 4 else 1;
+                        const size = each * n;
                         if (size > std.math.maxInt(u32)) return bad(args);
                         const p = native(mi, off, @intCast(size)) orelse return bad(args);
-                        vals[i] = if (pt.? == F64s) .{ .s = @as([*]align(1) const f64, @ptrCast(p))[0..n] } else .{ .s = p[0..n] };
+                        vals[i] = .{ .s = @ptrCast(p[0..@intCast(size)]) };
                     },
                     else => @compileError("host function parameter type"),
                 }
@@ -396,7 +425,8 @@ fn rawThunk(comptime f: anytype) *const anyopaque {
     return @ptrCast(&T.call);
 }
 
-fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
+pub const NativeSymbol = c.NativeSymbol;
+pub fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
     return .{ .symbol = name.ptr, .func_ptr = @constCast(rawThunk(f)), .signature = sig.ptr, .attachment = null };
 }
 
@@ -421,6 +451,10 @@ var natives = [_]c.NativeSymbol{
     sym("translate", hTranslate, "(iFFFi)i"),
     sym("fillet_in", hFilletIn, "(iFFFFFFFi)i"),
     sym("chamfer_in", hChamferIn, "(iFFFFFFFi)i"),
+    sym("fillet_along", hFilletAlong, "(iFFFFi)i"),
+    sym("chamfer_along", hChamferAlong, "(iFFFFi)i"),
+    sym("round_at", hRoundAt, "(iFFii)i"),
+    sym("faces_boolean", hFacesBoolean, "(iiii)i"),
     sym("section", hSection, "(iiii)i"),
     sym("faces_count", hFacesCount, "(ii)i"),
     sym("area", hArea, "(ii)i"),
@@ -441,4 +475,9 @@ pub fn register() bool {
 /// know them by that name.
 pub fn registerAs(module: [:0]const u8) bool {
     return c.wasm_runtime_register_natives_raw(module.ptr, &natives, natives.len);
+}
+
+/// More functions, of `sym`, beside them.
+pub fn registerThese(module: [:0]const u8, more: []NativeSymbol) bool {
+    return c.wasm_runtime_register_natives_raw(module.ptr, more.ptr, @intCast(more.len));
 }

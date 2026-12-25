@@ -44,6 +44,7 @@ pub const Engine = struct {
             .common = common,
             .translate = translate,
             .roundIn = roundIn,
+            .roundAlong = roundAlong,
             .section = section,
             .cutFaces = cutFaces,
             .compound = compound,
@@ -255,6 +256,10 @@ pub const Engine = struct {
 
     fn roundIn(ctx: ?*anyopaque, x: Solid, lo: [3]f64, hi: [3]f64, size: f64, chamfer: bool) anyerror!Solid {
         return of(ctx).tracked(&.{x}, null, solid.roundIn, .{ shape(x), lo, hi, size, chamfer });
+    }
+
+    fn roundAlong(ctx: ?*anyopaque, x: Solid, dir: [3]f64, size: f64, chamfer: bool) anyerror!Solid {
+        return of(ctx).tracked(&.{x}, null, solid.roundAlong, .{ shape(x), dir, size, chamfer });
     }
 
     fn roundAt(ctx: ?*anyopaque, x: Solid, z: f64, size: f64, chamfer: bool) anyerror!Solid {

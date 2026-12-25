@@ -1,6 +1,6 @@
 # zparades
 
-zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through functions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. It is on its way to being useful as something like build123d, but in AssemblyScript rather than Python, and with parameters and constraints (Mnemopyx, 2026-12-25): [scripts](#scripts) are the start of that, so far without either. It began inside [Graven](https://github.com/Mnemopyx/graven), whose geometric core it is, and became a repository of its own on 2026-12-10 (below), its history kept.
+zparades (Zig PARAmetric DESign) is a Zig library for parameterized models of 2D and 3D geometry: values propagate through functions and constraints are solved, in 2D on its own exact geometry, with 3D (solids, import and export) through OCCT. It is on its way to being useful as something like build123d, but in AssemblyScript rather than Python, and with parameters and constraints (Mnemopyx, 2026-12-25): [scripts](#scripts) are the start of that. It began inside [Graven](https://github.com/Mnemopyx/graven), whose geometric core it is, and became a repository of its own on 2026-12-10 (below), its history kept.
 
 Licence: LGPL-3.0-or-later (`COPYING.LESSER`, with the GPL's text in `COPYING`).
 
@@ -55,7 +55,9 @@ result((plate + boss - hole).fillet(new Box3(-10, -10, 5, 10, 10, 5), 2));
 ```sh
 zig build script -Doptimize=ReleaseSafe      # zig-out/bin/zparades
 zparades part.ts -o part.step                # or .glb, .gltf, .obj; without -o it tells the size
-zig build script-test                        # runs the scripts of examples/script
+zparades part.ts --parameters                # those a part has, with their limits
+zparades part.ts outline.width=80mm thick=0.25in -o part.step
+zig build script-test                        # runs the scripts of examples/script, and the tests of parts
 ```
 
 Lengths are in mm: plain numbers, or numbers with that unit (2026-12-25; [Castle's README](https://github.com/Mnemopyx/castle#units) has units). A length in another unit is not compiled until it is converted:
@@ -68,9 +70,32 @@ Wire.roundRect(90 * mm, depth, 5 * mm).face().extrude(0, 6 * mm)
 
 `Plane` and `Box3` take plain numbers only.
 
-There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (WAMR). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
+There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (WAMR). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`, and what follows). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
 
-Not there yet: parameters, sketches and constraints; choosing edges and faces other than by a box; several parts with names and colours; the line of the script where an operation failed.
+### Parts, sketches and rules
+
+A part with parameters is a class (2026-12-25; `examples/script`: `parametric-plate.ts`, `hinge.ts`, `gridfinity.ts`):
+
+```ts
+@gom class Profile extends Sketch {
+  width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
+  bottom: Line = new Line(); right: Line = new Line(); top: Line = new Line(); left: Line = new Line();
+  edge: Outline = this.path(0, 0).lineTo(60, 0, this.bottom).lineTo(60, 40, this.right).lineTo(0, 40, this.top).close(this.left);
+  hold(): void { fix(this.bottom.start, 0, 0); level(this.bottom); length(this.bottom, this.width); /* … */ }
+}
+@gom export class Plate extends Part {
+  outline: Profile = new Profile();
+  thick: Length = $prop(5 * mm);
+  solid: Solid = $derived(this.outline.face.extrude(this.thick).edges(Axis.Z).fillet(4));
+}
+```
+
+- **A path is a value.** Each step gives a new one and fills in the empty `Line` or `Arc` it is passed, so two paths can go on from the same start. `Path.new(x, y)` starts a free one, `this.path(x, y)` one of a sketch.
+- **A sketch's fields draw it once, roughly; `hold()` gives its rules:** `fix`, `join`, `on`, `level`, `upright`, `parallel`, `perpendicular`, `distance`, `distanceX`, `distanceY`, `length`, `radius`, `diameter`, `angle`, `direction`, `tangent`, `equal`, `symmetric`. `hold()` is asked again when a value it read has changed, and the sketch is solved from where it was, moving no more than the rules ask. What they leave free is told when the script is run.
+- **Which solids are written:** the field `solid`, else every `$derived` field that is a `Solid`, each by its name.
+- **What cannot be worked out** (rules that cannot all hold, an outline that crosses itself, a fillet too large) ends the command with the reason. A program that shows a part (module `zparades_parts`: `Part.start`, `set`, `update`) keeps the new values and each solid as it last was, with why it is not up to date (Mnemopyx, 2026-12-25).
+
+Not there yet: rules on cubics; edges chosen by the line they came from (now by direction, height or a box); colours; the line of the script where an operation failed; memory given back while a part is changed many times.
 
 A program with scripts of its own (Graven's extensions) takes the module `zparades_script`, the host functions they call, and gives Castle the folder `src/script` (`castle --lib`), where the library is.
 
@@ -85,6 +110,7 @@ Each knows only of those above it, so the plane's three can be used, and later m
 | `zparades` (`src/root.zig`, `block.zig`, `rpc.zig`) | The builder of solids and remote calls; names everything in `zparades_2d` again | `zparades_2d`; 3D through an engine passed in |
 | `zparades_occt` (`src/occt/`) | OCCT: the builder's 3D engine, solids, meshes, STEP, glTF, OBJ | `zparades`, OCCT 8.0.1 |
 | `zparades_script` (`src/script/`) | What scripts call, and their library | `zparades_occt`, WAMR by way of Castle |
+| `zparades_parts` (`src/script/parts.zig`) | A part of a script: made, its parameters set, its solids kept up to date | `zparades_script`, `zparades_sketch`, Castle |
 
 The three 2D modules are kept apart rather than made one: they are separate roots, so a type keeps the name it has always had. A type or a function added to `zparades_2d`'s root is named in `src/root.zig` too (a test fails if one is missing).
 
