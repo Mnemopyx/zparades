@@ -772,8 +772,10 @@ pub fn rod(ray: Ray, diameter: f64, length: f64) Error!Shape {
 pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     const through = h.depth == 0;
     if (rays.len == 0) return notDone("no place for a hole");
-    if (!(h.diameter > 0)) return notDone("a hole needs a diameter");
+    const spot = h.diameter == 0 and h.cut == .countersink;
+    if (!(h.diameter > 0) and !spot) return notDone("a hole needs a diameter");
     if (!(h.depth >= 0)) return notDone("a hole's depth is below 0");
+    if (spot and (!through or h.both)) return notDone("a countersink alone has no depth of its own");
     if (h.both and (!through or h.cut != .none)) return notDone("a hole that is not the same all the way through needs to know where it starts and which way it goes");
     if (!through and h.point != 0 and !(h.point > 0 and h.point < std.math.pi)) return notDone("a drill's point is between 0 and 180 degrees");
     const r = h.diameter / 2;
@@ -790,7 +792,9 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
         if (!through and !(deep < h.depth)) return notDone("a counterbore or countersink is not as deep as its hole");
     }
     const whole = try s.volume();
-    var made = s.clone();
+    // Several solids side by side (a compound) are cut as one: a boolean
+    // takes no argument whose own parts touch.
+    var made = if (try several(s)) try inOne(s) else s.clone();
     errdefer made.deinit();
     // Holes that keep clear of each other are cut at once.
     const once = clear(rays, 2 * @max(r, wide));
@@ -799,9 +803,9 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     defer tools.deinit();
     for (rays) |ray| {
         var from: f64 = 0;
-        const to = if (through) try reachAlong(s, ray, false) else h.depth;
+        const to = if (spot) deep else if (through) try reachAlong(s, ray, false) else h.depth;
         if (h.both) from = -try reachAlong(s, ray, true);
-        if (through and !(to > @max(deep, 1) + 1e-6)) return notDone("a hole goes away from the solid");
+        if (through and !spot and !(to > @max(deep, 1) + 1e-6)) return notDone("a hole goes away from the solid");
         var pts: [7]Point = undefined;
         var n: usize = 0;
         const add = struct {
@@ -813,8 +817,10 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
         add(&pts, &n, 0, from);
         if (h.cut != .none) add(&pts, &n, wide, 0);
         if (h.cut == .counterbore) add(&pts, &n, wide, deep);
-        add(&pts, &n, r, if (h.cut == .none) from else deep);
-        add(&pts, &n, r, to);
+        if (!spot) {
+            add(&pts, &n, r, if (h.cut == .none) from else deep);
+            add(&pts, &n, r, to);
+        }
         add(&pts, &n, 0, if (!through and h.point > 0) to + r / @tan(h.point / 2) else to);
         var tool = try turned(ray, pts[0..n]);
         defer tool.deinit();
@@ -835,6 +841,17 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     }
     if (whole - try made.volume() < 1e-9 * whole) return notDone("the hole meets nothing of the solid");
     return made;
+}
+
+/// Whether `s` holds more than one solid.
+fn several(s: *const Shape) Error!bool {
+    var x: Explorer = undefined;
+    try x.init(&s.s, .SOLID);
+    defer x.deinit();
+    var st = false;
+    var n: usize = 0;
+    while (try x.next(&st)) |_| n += 1;
+    return n > 1;
 }
 
 /// Whether holes `width` across along `rays`, all one way, keep clear of
@@ -1038,18 +1055,10 @@ pub fn roundAlong(s: *const Shape, dir: [3]f64, size: f64, chamfer: bool) (Error
     return roundEdges(s, picked.items, size, chamfer);
 }
 
-/// A copy of s (its pieces joined into one first, if several) with every
-/// edge lying in the plane at height z filleted (radius `size` mm) or
-/// chamfered: Part Design's rounding of a face's edges. Where they will not
-/// all round (a recess or hole in the face shallower than the size), only
-/// the face's outline (its outer wire) is. `n_rounded`: how many edges;
-/// none lie there: s unchanged.
-pub fn roundAt(s: *const Shape, z: f64, size: f64, chamfer: bool, n_rounded: ?*usize) Error!Shape {
-    if (n_rounded) |n| n.* = 0;
-    if (!(size > 0)) return error.Degenerate;
+/// A copy of s: several solids joined and their shared faces merged, so
+/// faces and edges run whole; one solid's coplanar faces merged too.
+fn inOne(s: *const Shape) Error!Shape {
     const A = std.heap.page_allocator;
-    // Several solids: joined, their shared faces merged, so the face's
-    // edges run whole.
     var parts: std.ArrayList(Shape) = .empty;
     defer {
         for (parts.items) |*p| p.deinit();
@@ -1069,7 +1078,20 @@ pub fn roundAt(s: *const Shape, z: f64, size: f64, chamfer: bool, n_rounded: ?*u
         break :blk try fuseAll(ptrs.items);
     } else s.clone();
     defer joined.deinit();
-    var shape = try unify(&joined, true, true);
+    return unify(&joined, true, true);
+}
+
+/// A copy of s (its pieces joined into one first, if several) with every
+/// edge lying in the plane at height z filleted (radius `size` mm) or
+/// chamfered: Part Design's rounding of a face's edges. Where they will not
+/// all round (a recess or hole in the face shallower than the size), only
+/// the face's outline (its outer wire) is. `n_rounded`: how many edges;
+/// none lie there: s unchanged.
+pub fn roundAt(s: *const Shape, z: f64, size: f64, chamfer: bool, n_rounded: ?*usize) Error!Shape {
+    if (n_rounded) |n| n.* = 0;
+    if (!(size > 0)) return error.Degenerate;
+    const A = std.heap.page_allocator;
+    var shape = try inOne(s);
     defer shape.deinit();
 
     var m: ShapeMap = undefined;

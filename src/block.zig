@@ -151,22 +151,29 @@ pub const Ray = struct { o: [3]f64, d: [3]f64 };
 /// A hole's options, divided as FreeCAD's Hole has them: how wide, how
 /// deep and with what end, and what is cut where it starts (Mnemopyx,
 /// 2026-12-26). Threads and clearances are not there yet.
-pub const Hole = struct {
-    diameter: f64,
-    /// Where its full width ends; 0: through all that is ahead of it.
-    depth: f64 = 0,
-    /// Through all that is behind where it starts too.
-    both: bool = false,
-    /// The angle of the point a drill leaves beyond its depth; 0: flat.
-    point: f64 = 0,
-    cut: Cut = .none,
-    cut_diameter: f64 = 0,
-    /// A counterbore's; a countersink's follows from its angle.
-    cut_depth: f64 = 0,
-    cut_angle: f64 = 0,
+pub const Hole = HoleOf(f64);
 
-    pub const Cut = enum { none, counterbore, countersink };
-};
+/// With numbers of type `N`: plain ones, or a block's (`Value`).
+pub fn HoleOf(comptime N: type) type {
+    const zero: N = if (N == f64) 0 else .of(0);
+    return struct {
+        /// 0: no hole but the countersink, down to its point.
+        diameter: N,
+        /// Where its full width ends; 0: through all that is ahead of it.
+        depth: N = zero,
+        /// Through all that is behind where it starts too.
+        both: bool = false,
+        /// The angle of the point a drill leaves beyond its depth; 0: flat.
+        point: N = zero,
+        cut: HoleCut = .none,
+        cut_diameter: N = zero,
+        /// A counterbore's; a countersink's follows from its angle.
+        cut_depth: N = zero,
+        cut_angle: N = zero,
+    };
+}
+
+pub const HoleCut = enum { none, counterbore, countersink };
 
 /// Which face an operation made, by what made it: an extrusion's or a
 /// sweep's caps, or the side swept from a 2D edge (named by the edge's
@@ -351,6 +358,8 @@ pub const Args = union(enum) {
     sweep: struct { profile: OpId, spine: OpId },
     /// Solids as one, unjoined (solid).
     compound: []const OpId,
+    /// A solid with a hole along each of some lines (solid).
+    hole: struct { solid: OpId, rays: []const Ray, hole: HoleOf(Value) },
     /// A solid's edges in the plane z rounded or bevelled (solid).
     round_at: struct { solid: OpId, z: Value, size: Value, chamfer: bool },
     /// A solid's edges on the faces a reference names rounded or bevelled
@@ -365,7 +374,7 @@ pub const Args = union(enum) {
         return switch (args) {
             .path, .wire => .wire,
             .face, .fuse, .cut, .common => .faces,
-            .extrude, .cut_solid, .sweep, .compound, .round_at, .round_faces, .step => .solid,
+            .extrude, .cut_solid, .sweep, .compound, .hole, .round_at, .round_faces, .step => .solid,
         };
     }
 };
@@ -585,6 +594,13 @@ pub const Block = struct {
         return b.record(.solid, .{ .compound = ids });
     }
 
+    /// Solid `s` with a hole along each of `rays`, all the same: each
+    /// starts where its ray does and goes its way.
+    pub fn hole(b: *Block, s: Ref(.solid), rays: []const Ray, h: HoleOf(Value)) Ref(.solid) {
+        const rs = b.arena.allocator().dupe(Ray, rays) catch |e| return b.fail(Ref(.solid){ .id = undefined, .block = b.id }, .hole, b.src, e);
+        return b.record(.solid, .{ .hole = .{ .solid = b.own(s), .rays = rs, .hole = h } });
+    }
+
     /// Solid `s` with every edge lying in the plane z rounded to radius
     /// `size`, or bevelled `size` back (`chamfer`).
     pub fn roundAt(b: *Block, s: Ref(.solid), z: Value, size: Value, chamfer: bool) Ref(.solid) {
@@ -685,6 +701,7 @@ pub const Block = struct {
         const from: ?OpId = switch (op.args) {
             .round_at => |ra| ra.solid,
             .round_faces => |rf| rf.solid,
+            .hole => |ho| ho.solid,
             .cut_solid => |xy| xy[0],
             else => null,
         };
@@ -798,6 +815,23 @@ pub const Block = struct {
                     break :blk .{ .solid = kept };
                 }
                 break :blk .{ .solid = try ops.readStep(eng, st.path) };
+            },
+            .hole => |ho| blk: {
+                const eng = b.ctx.solids orelse return error.NoSolids;
+                const in = try b.input(ho.solid);
+                hashIn(h, in);
+                for (ho.rays) |ray| h.update(std.mem.asBytes(&ray));
+                var hole_: Hole = .{ .diameter = 0, .both = ho.hole.both, .cut = ho.hole.cut };
+                inline for (.{ "diameter", "depth", "point", "cut_diameter", "cut_depth", "cut_angle" }) |f| {
+                    @field(hole_, f) = try @field(ho.hole, f).get(r);
+                    h.update(std.mem.asBytes(&@field(hole_, f)));
+                }
+                h.update(&.{ @intFromBool(hole_.both), @intFromEnum(hole_.cut) });
+                if (b.cached(h, op.id)) |kept| {
+                    hit = true;
+                    break :blk .{ .solid = kept };
+                }
+                break :blk .{ .solid = try (eng.hole orelse return error.Unsupported)(eng.ctx, in.value.solid, ho.rays, hole_) };
             },
             .round_faces => |rf| blk: {
                 const eng = b.ctx.solids orelse return error.NoSolids;
@@ -990,7 +1024,7 @@ pub const ops = struct {
         if (ns.len != 6 or !(ns[3] * ns[3] + ns[4] * ns[4] + ns[5] * ns[5] > 0)) return error.Degenerate;
         return .{ .o = ns[0..3].*, .d = ns[3..6].* };
     }
-    pub fn hole(eng: Solids, a: Allocator, s: Solid, rays: []const f64, diameter: f64, depth: f64, both: bool, point: f64, cut_: Hole.Cut, cut_diameter: f64, cut_depth: f64, cut_angle: f64) anyerror!Solid {
+    pub fn hole(eng: Solids, a: Allocator, s: Solid, rays: []const f64, diameter: f64, depth: f64, both: bool, point: f64, cut_: HoleCut, cut_diameter: f64, cut_depth: f64, cut_angle: f64) anyerror!Solid {
         if (rays.len % 6 != 0) return error.Degenerate;
         const rs = try a.alloc(Ray, rays.len / 6);
         for (rs, 0..) |*r, i| r.* = try rayAt(rays[6 * i ..][0..6]);

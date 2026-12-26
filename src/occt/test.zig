@@ -926,6 +926,36 @@ fn blocks() !void {
         std.debug.print("fab-like block: 3 faces extruded, compound, top edges filleted: volume {d:.6} (square 1200)\n", .{fv});
         if (!(fv < 1200 and fv > 1200 - 3 * 40 * 0.25 * (1 - std.math.pi / 4.0) - 1e-6)) return error.VolumeMismatch;
     }
+    // Holes as a recorded step. A plate with two round holes made with it
+    // (one through, one blind), as a part made of prisms has them: the
+    // through one countersunk and the blind one given its drill point by
+    // countersinks alone, then a whole hole with a counterbore.
+    {
+        var fb: topo.Block = .init(gpa, .{ .solids = eng2.solids() });
+        defer fb.deinit();
+        const pi = std.math.pi;
+        const outer = fb.wire(try topo.roundRect(a, 0, 0, 40, 20, 0, 950));
+        const through = fb.wire((try tCircle(a, -12, 0, 2, 960)).outer);
+        const blind = fb.wire((try tCircle(a, 0, 0, 2, 970)).outer);
+        // Two slabs, one on the other, held unjoined.
+        const drilled = fb.compound(&.{
+            fb.extrude(fb.face(outer, &.{through}), .of(0), .of(4)),
+            fb.extrude(fb.face(outer, &.{ through, blind }), .of(4), .of(10)),
+        });
+        const sunk = fb.hole(drilled, &.{.{ .o = .{ -12, 0, 10 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(0), .cut = .countersink, .cut_diameter = .of(8), .cut_angle = .of(pi / 2.0) });
+        const pointed = fb.hole(sunk, &.{.{ .o = .{ 0, 0, 4 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(0), .cut = .countersink, .cut_diameter = .of(4), .cut_angle = .of(pi / 2.0) });
+        const bored = fb.hole(pointed, &.{.{ .o = .{ 12, 0, 10 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(4), .cut = .counterbore, .cut_diameter = .of(8), .cut_depth = .of(3) });
+        fb.end() catch |e| {
+            std.debug.print("holes: {f}\n", .{fb.failure().?});
+            return e;
+        };
+        const hv = try eng2.solids().volumeOf(fb.get(bored));
+        // The cone from 4 to 2 over 2 mm less the bore's cylinder there; the
+        // drill's cone; the bore and its counterbore.
+        const left = 8000.0 - pi * 4.0 * 10.0 - pi * 4.0 * 6.0 - (pi * 2.0 / 3.0 * (16.0 + 8.0 + 4.0) - pi * 4.0 * 2.0) - pi * 4.0 * 2.0 / 3.0 - (pi * 4.0 * 7.0 + pi * 16.0 * 3.0);
+        std.debug.print("holes recorded: volume {d:.6} ({d:.6})\n", .{ hv, left });
+        if (@abs(hv - left) > 1e-6) return error.VolumeMismatch;
+    }
     // Optional operations, as an app might skip a face or a rounding that
     // fails and goes on: a flat extrusion left out of the compound, a
     // rounding too large giving its solid back unchanged.
