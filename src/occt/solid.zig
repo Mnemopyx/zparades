@@ -775,7 +775,7 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     const spot = h.diameter == 0 and h.cut == .countersink;
     if (!(h.diameter > 0) and !spot) return notDone("a hole needs a diameter");
     if (!(h.depth >= 0)) return notDone("a hole's depth is below 0");
-    if (spot and (!through or h.both)) return notDone("a countersink alone has no depth of its own");
+    if (spot and (h.both or h.point != 0)) return notDone("a countersink alone goes one way, to its own point");
     if (h.both and (!through or h.cut != .none)) return notDone("a hole that is not the same all the way through needs to know where it starts and which way it goes");
     if (!through and h.point != 0 and !(h.point > 0 and h.point < std.math.pi)) return notDone("a drill's point is between 0 and 180 degrees");
     const r = h.diameter / 2;
@@ -789,7 +789,7 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     if (h.cut != .none) {
         if (!(wide > r)) return notDone("a counterbore or countersink is wider than its hole");
         if (!(deep > 0)) return notDone("a counterbore needs a depth");
-        if (!through and !(deep < h.depth)) return notDone("a counterbore or countersink is not as deep as its hole");
+        if (!through and !spot and !(deep < h.depth)) return notDone("a counterbore or countersink is not as deep as its hole");
     }
     const whole = try s.volume();
     // Several solids side by side (a compound) are cut as one: a boolean
@@ -803,7 +803,7 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
     defer tools.deinit();
     for (rays) |ray| {
         var from: f64 = 0;
-        const to = if (spot) deep else if (through) try reachAlong(s, ray, false) else h.depth;
+        const to = if (spot) (if (through) deep else @min(deep, h.depth)) else if (through) try reachAlong(s, ray, false) else h.depth;
         if (h.both) from = -try reachAlong(s, ray, true);
         if (through and !spot and !(to > @max(deep, 1) + 1e-6)) return notDone("a hole goes away from the solid");
         var pts: [7]Point = undefined;
@@ -820,7 +820,7 @@ pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
         if (!spot) {
             add(&pts, &n, r, if (h.cut == .none) from else deep);
             add(&pts, &n, r, to);
-        }
+        } else if (to < deep) add(&pts, &n, wide * (1 - to / deep), to);
         add(&pts, &n, 0, if (!through and h.point > 0) to + r / @tan(h.point / 2) else to);
         var tool = try turned(ray, pts[0..n]);
         defer tool.deinit();

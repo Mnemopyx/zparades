@@ -157,7 +157,7 @@ pub const Hole = HoleOf(f64);
 pub fn HoleOf(comptime N: type) type {
     const zero: N = if (N == f64) 0 else .of(0);
     return struct {
-        /// 0: no hole but the countersink, down to its point.
+        /// 0: no hole but the countersink, down to its point or `depth`.
         diameter: N,
         /// Where its full width ends; 0: through all that is ahead of it.
         depth: N = zero,

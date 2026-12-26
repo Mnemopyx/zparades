@@ -944,7 +944,9 @@ fn blocks() !void {
         });
         const sunk = fb.hole(drilled, &.{.{ .o = .{ -12, 0, 10 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(0), .cut = .countersink, .cut_diameter = .of(8), .cut_angle = .of(pi / 2.0) });
         const pointed = fb.hole(sunk, &.{.{ .o = .{ 0, 0, 4 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(0), .cut = .countersink, .cut_diameter = .of(4), .cut_angle = .of(pi / 2.0) });
-        const bored = fb.hole(pointed, &.{.{ .o = .{ 12, 0, 10 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(4), .cut = .counterbore, .cut_diameter = .of(8), .cut_depth = .of(3) });
+        // Cut off before its point, under where the last hole comes through: nothing of it is left.
+        const short = fb.hole(pointed, &.{.{ .o = .{ 12, 0, 0 }, .d = .{ 0, 0, 1 } }}, .{ .diameter = .of(0), .depth = .of(1), .cut = .countersink, .cut_diameter = .of(4), .cut_angle = .of(pi / 2.0) });
+        const bored = fb.hole(short, &.{.{ .o = .{ 12, 0, 10 }, .d = .{ 0, 0, -1 } }}, .{ .diameter = .of(4), .cut = .counterbore, .cut_diameter = .of(8), .cut_depth = .of(3) });
         fb.end() catch |e| {
             std.debug.print("holes: {f}\n", .{fb.failure().?});
             return e;

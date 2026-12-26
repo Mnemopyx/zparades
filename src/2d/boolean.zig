@@ -21,6 +21,7 @@ const Wire = root.Wire;
 const Region = root.Region;
 const Box = root.Box;
 const Name = root.Name;
+const Arc = root.Arc;
 
 pub const Error = Allocator.Error || error{
     /// The kept pieces did not join into closed contours (a degenerate
@@ -166,6 +167,45 @@ const Cut = struct { t: f64, p: Point };
 
 fn overlaps(a: Box, b: Box, tol: f64) bool {
     return a.x0 <= b.x1 + tol and b.x0 <= a.x1 + tol and a.y0 <= b.y1 + tol and b.y0 <= a.y1 + tol;
+}
+
+/// Whether the curves lie on one another, as an outline and its copy in
+/// another input do: arcs of one circle or ellipse, or the same Bézier
+/// curve, either way round. Their flattened copies seem to cross at every
+/// chord. (Lines on one line are left to the crossings' own test.)
+fn sameCurve(a: Segment, b: Segment, tol: f64) bool {
+    if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+    if (a == .line) return false;
+    if (a == .arc) {
+        const x = a.arc;
+        const y = b.arc;
+        if (!close(x.c, y.c, tol)) return false;
+        if (close(x.u, y.u, tol) and close(x.v, y.v, tol)) return true;
+        return round(x, tol) and round(y, tol) and @abs(length(x.u) - length(y.u)) <= tol;
+    }
+    return sameWay(a, b, tol) or sameWay(a, b.reversed(), tol);
+}
+
+fn sameWay(a: Segment, b: Segment, tol: f64) bool {
+    // More places than two such curves can share without being one.
+    for (0..11) |k| {
+        const t = @as(f64, @floatFromInt(k)) / 10;
+        if (!close(a.at(t), b.at(t), tol)) return false;
+    }
+    return true;
+}
+
+fn close(p: Point, q: Point, tol: f64) bool {
+    return @abs(p.x - q.x) <= tol and @abs(p.y - q.y) <= tol;
+}
+
+fn length(p: Point) f64 {
+    return @sqrt(p.x * p.x + p.y * p.y);
+}
+
+/// Whether the arc is a circle's.
+fn round(x: Arc, tol: f64) bool {
+    return @abs(length(x.u) - length(x.v)) <= tol and @abs(x.u.x * x.v.x + x.u.y * x.v.y) <= tol * length(x.u);
 }
 
 /// Refines a meeting of `a` near `ta` and `b` near `tb` (Newton on
@@ -679,7 +719,9 @@ fn combineFilled(a: Allocator, inputs: []const Region, rules: []const Rule, fill
         if (!overlaps(sa_.flat.box, sb.flat.box, margin)) continue;
         const fa = sa_.flat;
         const fb = sb.flat;
-        for (fa.pts[0 .. fa.pts.len - 1], fa.pts[1..], 0..) |a0, a1, ia| {
+        // Two runs of one curve cross nowhere: they part only where one
+        // ends (below).
+        if (!sameCurve(sa_.s, sb.s, tol)) for (fa.pts[0 .. fa.pts.len - 1], fa.pts[1..], 0..) |a0, a1, ia| {
             const ab: Box = Box.empty.addPoint(a0).addPoint(a1);
             if (!overlaps(ab, fb.box, tol)) continue;
             for (fb.pts[0 .. fb.pts.len - 1], fb.pts[1..], 0..) |b0, b1, ib| {
@@ -696,7 +738,7 @@ fn combineFilled(a: Allocator, inputs: []const Region, rules: []const Rule, fill
                 try sa_.cuts.append(sa, .{ .t = got[0], .p = p });
                 try sb.cuts.append(sa, .{ .t = got[1], .p = p });
             }
-        }
+        };
         // Ends on the other (touching, and runs along one another).
         for ([_]*Seg{ sa_, sb }, [_]*Seg{ sb, sa_ }) |x, y| {
             for ([_]Point{ x.s.start(), x.s.end() }) |p| {
@@ -1032,4 +1074,27 @@ test "clip: inside kept as it is, outside dropped, across the edge cut to it" {
     try testing.expect(b.x1 <= 10 + 1e-9 and b.x1 > 9.9);
     try testing.expect(contains(panel, .{ .x = 0, .y = 0 }));
     try testing.expect(!contains(panel, .{ .x = 0, .y = 10.5 }));
+}
+
+test "outlines sharing their arcs are not cut along them" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const Of = struct {
+        fn disc(al: Allocator, r: f64, from: f64) !Region {
+            const segs = try al.dupe(Segment, &.{.{ .arc = Arc.circle(.{ .x = 45, .y = 12 }, r, from, 2 * std.math.pi) }});
+            return .{ .wires = try al.dupe(Wire, &.{.{ .segments = segs }}) };
+        }
+        fn first(_: *const anyopaque, in: []const bool) bool {
+            return in[0];
+        }
+    };
+    const x = try cut(a, try Of.disc(a, 20, 0), &.{try Of.disc(a, 2, 0)});
+    const y = try cut(a, try Of.disc(a, 20, 1), &.{try Of.disc(a, 3, 0)});
+    const got = try combineMany(a, &.{ x, y }, &.{.{ .ctx = undefined, .inside = Of.first }});
+    var n: usize = 0;
+    for (got[0].wires) |w| n += w.segments.len;
+    // The outer circle in two, at where each starts; the hole whole.
+    try std.testing.expectEqual(@as(usize, 3), n);
+    try std.testing.expectApproxEqAbs(std.math.pi * (400.0 - 4.0), got[0].signedArea(), 1e-9);
 }
