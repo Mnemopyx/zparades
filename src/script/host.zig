@@ -153,9 +153,9 @@ fn host() *Host {
 // Out-pointers and arrays in the module's memory, as host parameters.
 pub const OutU32 = struct { p: *align(1) u32 };
 pub const OutF64 = struct { p: *align(1) f64 };
-const F64s = struct { s: []align(1) const f64 };
+pub const F64s = struct { s: []align(1) const f64 };
 pub const U32s = struct { s: []align(1) const u32 };
-const Buf = struct { s: []u8 };
+pub const Buf = struct { s: []u8 };
 
 /// A module's handle as the session's.
 pub fn hd(x: u32) Arg {

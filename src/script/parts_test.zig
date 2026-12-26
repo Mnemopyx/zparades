@@ -182,3 +182,150 @@ test "rules on arcs, between points, and turned a long way at once" {
     const tip = try t.p.r.gom.rt.read(t.p.object, "tip");
     try testing.expectApproxEqAbs(20, std.mem.bytesToValue(f64, tip.bytes), 1e-6);
 }
+
+const composites =
+    \\import { $prop, $derived, mm, deg, Length, Angle } from "gom4z";
+    \\import { Circle, Composite, Line, Part, PolarArray, Rect, RectArray, RegularPolygon, RoundRect, Sketch, Slot, Solid, cells, columns, direction, distance, fix, length, level, on, radius, sides, size } from "zparades";
+    \\
+;
+
+test "a composite's sizes, sides and counts follow, and a change that cannot be made leaves it" {
+    var t: Trial = undefined;
+    try t.start(composites ++
+        \\@gom class Flat extends Sketch {
+        \\  w: Length = $prop(40 * mm); r: Length = $prop(3 * mm); n: i32 = $prop(6); across: Length = $prop(10 * mm);
+        \\  edge: RoundRect = this.roundRect(1, 2, 30, 22, 2);
+        \\  nut: RegularPolygon = this.polygon(0, 0, 6, 6);
+        \\  hold(): void {
+        \\    size(this.edge, this.w, 20 * mm); radius(this.edge, this.r); fix(this.edge.centre, 0, 0);
+        \\    sides(this.nut, this.n); fix(this.nut.centre, 0, 0); level(this.nut.side(0));
+        \\    radius(this.nut.within, this.across / 2);
+        \\    if (this.w == 50 * mm) length(this.edge.top, 30 * mm);
+        \\    if (this.w == 60 * mm) radius(this.edge.topLeft, 5 * mm);
+        \\  }
+        \\}
+        \\@gom export class Nut extends Part {
+        \\  flat: Flat = new Flat();
+        \\  solid: Solid = $derived(this.flat.edge.extrude(1) - this.flat.nut.extrude(1));
+        \\  corner: Length = $derived(this.flat.edge.topLeft.centre.x);
+        \\  sides: i32 = $derived(this.flat.nut.sides);
+        \\}
+    );
+    defer t.end();
+    const flat = struct {
+        fn f(w: f64, r: f64, n: f64, across: f64) f64 {
+            return w * 20 - (4 - std.math.pi) * r * r - n * across * across / 4 * @tan(std.math.pi / n);
+        }
+    }.f;
+    try t.expect(flat(40, 3, 6, 10), null);
+    const corner = try t.p.r.gom.rt.read(t.p.object, "corner");
+    try testing.expectApproxEqAbs(-17, std.mem.bytesToValue(f64, corner.bytes), 1e-6);
+
+    // Made again with another count, more and fewer, and with new sizes.
+    try t.set(&.{.{ "flat.n", "8" }});
+    try t.expect(flat(40, 3, 8, 10), null);
+    try t.set(&.{ .{ "flat.n", "3" }, .{ "flat.w", "44" }, .{ "flat.across", "8" } });
+    try t.expect(flat(44, 3, 3, 8), null);
+    const n = try t.p.r.gom.rt.read(t.p.object, "sides");
+    try testing.expectEqual(3, std.mem.bytesToValue(i32, n.bytes));
+
+    // No such polygon; then one whose other rules cannot hold. It is still
+    // the one with three sides.
+    try t.set(&.{.{ "flat.n", "2" }});
+    try t.expect(flat(44, 3, 3, 8), "sides: 2 cannot be made");
+    try t.set(&.{ .{ "flat.n", "5" }, .{ "flat.w", "50" } });
+    try t.expect(flat(44, 3, 3, 8), "Flat: these rules cannot all hold: distance(edge.top.start, edge.top.end, 30 mm), edge.w = 50 mm, edge.h = 20 mm, edge.r = 3 mm");
+    const left = t.p.sketches.all.items[0];
+    try testing.expectEqual(3, for (left.s.groups.list.items) |g| {
+        if (g.prop("sides")) |x| break x;
+    } else 0);
+    try t.set(&.{.{ "flat.w", "60" }});
+    try t.expect(flat(44, 3, 3, 8), "Flat: these rules cannot all hold: radius(edge.topLeft, 5 mm), edge.r = 3 mm");
+    try t.set(&.{.{ "flat.w", "44" }});
+    try t.expect(flat(44, 3, 5, 8), null);
+
+    // Corners rounder than its sides are long.
+    try t.set(&.{.{ "flat.r", "11" }});
+    try t.expect(flat(44, 3, 5, 8), "Flat: these rules cannot all hold: edge.r = 11 mm");
+    try t.set(&.{.{ "flat.r", "10" }});
+    try t.expect(flat(44, 3, 5, 8), "Flat: these rules cannot all hold: edge.r = 10 mm");
+    try t.set(&.{.{ "flat.r", "0" }});
+    try t.expect(flat(44, 3, 5, 8), "edge.r: a size of 0 mm");
+    try t.set(&.{.{ "flat.r", "9.9" }});
+    try t.expect(flat(44, 9.9, 5, 8), null);
+}
+
+test "slots, turned rectangles, arrays, and any composite by its name" {
+    var t: Trial = undefined;
+    try t.start(composites ++
+        \\@gom class All extends Sketch {
+        \\  turn: Angle = $prop(0 * deg); n: i32 = $prop(4);
+        \\  bar: Rect = this.rect(0, 0, 10, 2).turning();
+        \\  grip: Slot = this.slot(20, 0, 30, 0, 2);
+        \\  bow: Composite = this.object("ArcSlot", [60, 0, 10, 0, Math.PI / 2, 2]);
+        \\  grid: RectArray = this.rectArray(0, 40, 30, 20, 3, 2);
+        \\  ring: PolarArray = this.polarArray(0, 100, 10, 4);
+        \\  hold(): void {
+        \\    size(this.bar, 10 * mm, 2 * mm); fix(this.bar.centre, 0, 0); direction(this.bar.bottom, this.turn);
+        \\    fix(this.grip.start, 20, 0); length(this.grip, 10); radius(this.grip, 2); direction(this.grip, this.turn);
+        \\    fix(this.bow.arc("outer").centre, 60, 0);
+        \\    size(this.bow, "r", 10); size(this.bow, "width", 2); size(this.bow, "start", 0 * deg); size(this.bow, "end", 90 * deg);
+        \\    cells(this.grid, this.n, 2); size(this.grid, 40, 20); fix(this.grid.topLeft, 0, 50);
+        \\    columns(this.ring, this.n); fix(this.ring.centre, 0, 100); length(this.ring.ray(0), 10); direction(this.ring.ray(0), 90);
+        \\  }
+        \\}
+        \\@gom export class Everything extends Part {
+        \\  all: All = new All();
+        \\  solid: Solid = $derived(this.all.bar.extrude(1) + this.all.grip.extrude(1) + this.all.bow.extrude(1));
+        \\  gridX: Length = $derived(this.all.grid.cell(this.all.n - 1, 1).x);
+        \\  gridY: Length = $derived(this.all.grid.cell(0, 1).y);
+        \\  ringX: Length = $derived(this.all.ring.ray(1).end.x);
+        \\  ringY: Length = $derived(this.all.ring.cell(0).y);
+        \\}
+    );
+    defer t.end();
+    const pi = std.math.pi;
+    const area = 20 + (40 + 4 * pi) + (10 * pi / 2.0 * 2 + pi);
+    for ([_][]const u8{ "0", "170", "90" }) |turn| {
+        try t.set(&.{.{ "all.turn", turn }});
+        try t.expect(area, null);
+    }
+    const read = struct {
+        fn f(x: *Trial, name: []const u8) !f64 {
+            return std.mem.bytesToValue(f64, (try x.p.r.gom.rt.read(x.p.object, name)).bytes);
+        }
+    }.f;
+    for ([_][]const u8{ "4", "5", "2" }, [_]f64{ 4, 5, 2 }) |n, v| {
+        try t.set(&.{.{ "all.n", n }});
+        try t.expect(area, null);
+        try testing.expectApproxEqAbs(40 - 20 / v, try read(&t, "gridX"), 1e-6);
+        try testing.expectApproxEqAbs(35, try read(&t, "gridY"), 1e-6);
+        try testing.expectApproxEqAbs(10 * @sin(2 * pi / v), try read(&t, "ringX"), 1e-6);
+        try testing.expectApproxEqAbs(100 + 5 * @cos(pi / v), try read(&t, "ringY"), 1e-6);
+    }
+}
+
+test "what a composite leaves free, and what it has not, is said by name" {
+    var t: Trial = undefined;
+    try t.start(composites ++
+        \\@gom class Loose extends Sketch {
+        \\  edge: Rect = this.rect(0, 0, 10, 2); part: i32 = $prop(0);
+        \\  hold(): void {
+        \\    size(this.edge, 10, 2);
+        \\    if (this.part == 1) fix(this.edge.line("lid").start, 0, 0);
+        \\    if (this.part == 2) size(this.edge, "r", 3);
+        \\  }
+        \\}
+        \\@gom export class P extends Part { flat: Loose = new Loose(); solid: Solid = $derived(this.flat.edge.extrude(1)); }
+    );
+    defer t.end();
+    try t.expect(20, null);
+    var text: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try testing.expect(try t.p.sketches.loose(t.p.sketches.all.items[0].object, &text.writer));
+    try testing.expectEqualStrings("edge", text.written());
+    try t.set(&.{.{ "flat.part", "1" }});
+    try t.expect(20, "edge has no lid");
+    try t.set(&.{.{ "flat.part", "2" }});
+    try t.expect(20, "it has no r");
+}

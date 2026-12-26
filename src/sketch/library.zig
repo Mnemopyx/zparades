@@ -399,7 +399,11 @@ pub const RoundRect = struct {
     pub const top = 4;
     pub const left = 6;
     /// The corner arcs: after the bottom, right, top and left sides.
-    pub const arcs = [4]u32{ 1, 3, 5, 7 };
+    pub const arcs = [4]u32{ bottom_right, top_right, top_left, bottom_left };
+    pub const bottom_right = 1;
+    pub const top_right = 3;
+    pub const top_left = 5;
+    pub const bottom_left = 7;
     pub const centre = 8;
 };
 

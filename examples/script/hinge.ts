@@ -1,7 +1,7 @@
 // A hinge that opens: two leaves that turn on one pin.
 // zparades hinge.ts side.open=120deg -o hinge.step
 import { $prop, $derived, mm, deg, Length, Angle } from "gom4z";
-import { Circle, Line, Outline, Part, Point, Sketch, Solid, direction, distance, fix, length, on, perpendicular, radius, tangent } from "zparades";
+import { Circle, Part, Rect, Sketch, Solid, direction, fix, on, radius, size, tangent } from "zparades";
 
 /// The hinge seen along its pin, which is at (0, 0). Each leaf lies against
 /// the barrel; the left one stays, and the right one turns.
@@ -19,17 +19,8 @@ import { Circle, Line, Outline, Part, Point, Sketch, Solid, direction, distance,
   // What the other leaf must keep clear of.
   clear: Circle = this.circle(0, 0, 5.2);
 
-  topA: Line = new Line();
-  endA: Line = new Line();
-  lowA: Line = new Line();
-  startA: Line = new Line();
-  a: Outline = this.path(0, 5).lineTo(-30, 5, this.topA).lineTo(-30, 2, this.endA).lineTo(0, 2, this.lowA).close(this.startA);
-
-  topB: Line = new Line();
-  endB: Line = new Line();
-  lowB: Line = new Line();
-  startB: Line = new Line();
-  b: Outline = this.path(0, 5).lineTo(30, 5, this.topB).lineTo(30, 2, this.endB).lineTo(0, 2, this.lowB).close(this.startB);
+  a: Rect = this.rect(-15, 3.5, 30, 3);
+  b: Rect = this.rect(15, 3.5, 30, 3).turning();
 
   hold(): void {
     const middle = this.round.centre;
@@ -42,20 +33,14 @@ import { Circle, Line, Outline, Part, Point, Sketch, Solid, direction, distance,
     radius(this.rod, this.pin);
     radius(this.clear, this.barrel + this.play);
 
-    this.leaf(this.topA, this.endA, this.lowA, this.startA);
-    this.leaf(this.topB, this.endB, this.lowB, this.startB);
-    direction(this.topA, 180 * deg);
-    direction(this.topB, this.open - 180 * deg); // it swings away from their tops
-  }
-  /// A plate that starts beside the pin, its top touching the barrel.
-  private leaf(top: Line, end: Line, low: Line, start: Line): void {
-    tangent(top, this.round);
-    on(this.round.centre, start);
-    perpendicular(top, end);
-    perpendicular(low, end);
-    perpendicular(top, start);
-    length(top, this.wide);
-    length(end, this.thick);
+    // A leaf starts beside the pin, its top touching the barrel.
+    size(this.a, this.wide, this.thick);
+    tangent(this.a.top, this.round);
+    on(middle, this.a.right);
+    size(this.b, this.wide, this.thick);
+    tangent(this.b.top, this.round);
+    on(middle, this.b.left);
+    direction(this.b.bottom, this.open - 180 * deg); // it swings away from their tops
   }
 }
 
@@ -69,7 +54,7 @@ import { Circle, Line, Outline, Part, Point, Sketch, Solid, direction, distance,
   rod: Solid = $derived(this.side.rod.face.extrude(this.long));
 
   /// A leaf with every other knuckle, cut away round the other's.
-  private leaf(plate: Outline, first: i32): Solid {
+  private leaf(plate: Rect, first: i32): Solid {
     const s = this.side, each = this.long / this.knuckles;
     let leaf = plate.extrude(this.long);
     for (let i = 0; i < this.knuckles; i++) {

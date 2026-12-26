@@ -1,7 +1,7 @@
 // A plate with a hole, following its parameters:
 // zparades parametric-plate.ts outline.width=80mm thick=0.25in -o plate.step
 import { $prop, $derived, mm, Length } from "gom4z";
-import { Axis, Circle, Line, Outline, Part, Sketch, Solid, distance, fix, length, level, radius, upright } from "zparades";
+import { Axis, Circle, Part, Rect, Sketch, Solid, distance, fix, radius, size } from "zparades";
 
 @gom class Profile extends Sketch {
   width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
@@ -9,27 +9,17 @@ import { Axis, Circle, Line, Outline, Part, Sketch, Solid, distance, fix, length
   bore: Length = $prop(8 * mm, 1 * mm);
   margin: Length = $derived(this.bore / 2 + 8 * mm);
 
-  // Drawn roughly. Each line is filled in by its step.
-  bottom: Line = new Line();
-  right: Line = new Line();
-  top: Line = new Line();
-  left: Line = new Line();
-  edge: Outline = this.path(0, 0)
-    .lineTo(60, 0, this.bottom).lineTo(60, 40, this.right).lineTo(0, 40, this.top).close(this.left);
+  // Drawn roughly, about a middle.
+  edge: Rect = this.rect(30, 20, 60, 40);
   hole: Circle = this.circle(15, 20, 4);
 
   // Then held.
   hold(): void {
-    fix(this.bottom.start, 0, 0);
-    level(this.bottom);
-    level(this.top);
-    upright(this.left);
-    upright(this.right);
-    length(this.bottom, this.width);
-    length(this.right, this.height);
+    fix(this.edge.bottomLeft, 0, 0);
+    size(this.edge, this.width, this.height);
     radius(this.hole, this.bore / 2);
-    distance(this.hole.centre, this.left, this.margin);
-    distance(this.hole.centre, this.bottom, this.height / 2);
+    distance(this.hole.centre, this.edge.left, this.margin);
+    distance(this.hole.centre, this.edge.bottom, this.height / 2);
   }
 }
 

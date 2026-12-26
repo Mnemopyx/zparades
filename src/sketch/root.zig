@@ -19,7 +19,7 @@
 
 const std = @import("std");
 const topo = @import("zparades_2d");
-const geom = @import("geom.zig");
+pub const geom = @import("geom.zig");
 pub const constraint = @import("zparades_constraint");
 pub const dual = constraint.dual;
 pub const solver = @import("solve.zig");

@@ -15,6 +15,8 @@ const sk = @import("zparades_sketch");
 const topo = @import("zparades");
 const castle_wamr = @import("castle_wamr");
 const host = @import("zparades_script");
+const gom4z = castle_wamr.gom.gom4z;
+const objects = sk.group.objects;
 const Gom = castle_wamr.gom.Gom;
 const Status = host.Status;
 const OutU32 = host.OutU32;
@@ -39,6 +41,8 @@ pub const Kind = enum(u32) {
     tangent,
     equal,
     symmetric,
+    /// A composite's (`a` its group) parameter (`c`) at a value.
+    size,
 
     fn shown(k: Kind) []const u8 {
         return switch (k) {
@@ -57,8 +61,8 @@ pub const Kind = enum(u32) {
     }
 };
 
-/// A point (`role` 1 its start, 2 its end, 3 its centre) or all (0) of what
-/// was drawn.
+/// A point (`role` 1 its start, 2 its end, 3 its centre, 4 itself, a
+/// composite's point) or all (0) of what was drawn.
 const Ref = struct {
     geom: u32 = 0,
     role: u32 = 0,
@@ -67,6 +71,7 @@ const Ref = struct {
         return .{ .geom = r.geom, .role = switch (r.role) {
             1 => .start,
             2 => .end,
+            4 => .point,
             else => .centre,
         } };
     }
@@ -90,6 +95,8 @@ pub const Drawing = struct {
     s: sk.Sketch,
     /// Of each geometry, the script's object that names it, or 0.
     who: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+    /// Of each composite, the script's object that is it.
+    objects: std.AutoHashMapUnmanaged(sk.GroupId, u32) = .empty,
     /// The rules it is held by, the last of its constraints.
     rules: std.ArrayList(Rule) = .empty,
     /// Those `hold()` is giving.
@@ -100,10 +107,29 @@ pub const Drawing = struct {
     /// Why it was not, the last time.
     why: []const u8 = "",
 
+    /// What it was before the `hold()` that is giving its rules changed a
+    /// composite's count, which makes that again.
+    before: ?struct { s: sk.Sketch, rules: std.ArrayList(Rule), who: std.AutoHashMapUnmanaged(u32, u32) } = null,
+
+    fn restore(d: *Drawing) void {
+        const b = d.before orelse return;
+        d.s = b.s;
+        d.rules = b.rules;
+        d.who = b.who;
+        d.before = null;
+    }
+
+    /// The composite something is in, with the script's object that is it.
+    fn objectOf(d: *const Drawing, geom: u32) ?struct { group: sk.GroupId, who: u32 } {
+        const g = d.s.geometry.items[geom].group;
+        return .{ .group = g, .who = d.objects.get(g) orelse return null };
+    }
+
     /// Its `hold()` is over, should it have stopped part way; why is kept.
     fn stopped(d: *Drawing) void {
         if (!d.holding) return;
         d.holding = false;
+        d.restore();
         const h = host.current.?;
         d.why = current.?.arena.allocator().dupe(u8, if (h.err_len > 0) h.err[0..h.err_len] else "its hold() stopped") catch "";
     }
@@ -135,7 +161,21 @@ pub const Sketches = struct {
     }
 
     fn describe(s: *const Sketches, d: *const Drawing, w: *std.Io.Writer, r: Ref) std.Io.Writer.Error!void {
-        try w.writeAll(s.name(d, r.geom) orelse switch (d.s.geometry.items[r.geom].kind) {
+        if (d.objectOf(r.geom)) |o| {
+            try s.describeObject(d, w, o.group);
+            const members = d.s.groups.get(o.group) catch return;
+            const k: u32 = @intCast(std.mem.indexOfScalar(sk.GeomId, members.geometry.items, r.geom) orelse return);
+            const n = called(members, k);
+            try w.print(".{f}", .{Camel{ .s = n }});
+            // Which, of several.
+            var before: u32 = 0;
+            var all: u32 = 0;
+            for (0..members.geometry.items.len) |i| if (std.mem.eql(u8, called(members, @intCast(i)), n)) {
+                if (i < k) before += 1;
+                all += 1;
+            };
+            if (all > 1) try w.print("({d})", .{before});
+        } else try w.writeAll(s.name(d, r.geom) orelse switch (d.s.geometry.items[r.geom].kind) {
             .circle => "a circle",
             .arc => "an arc",
             else => "a line",
@@ -148,7 +188,19 @@ pub const Sketches = struct {
         });
     }
 
+    fn describeObject(s: *const Sketches, d: *const Drawing, w: *std.Io.Writer, g: sk.GroupId) std.Io.Writer.Error!void {
+        const named = if (s.gom) |m| fieldOf(m, d.object, d.objects.get(g) orelse 0) else null;
+        if (named) |n| return w.writeAll(n);
+        const o = (d.s.groups.get(g) catch return).object.obj() orelse return;
+        try w.print("a {s}", .{objects.reg().get(o.type).?.name});
+    }
+
     fn describeRule(s: *const Sketches, d: *const Drawing, w: *std.Io.Writer, r: Rule) std.Io.Writer.Error!void {
+        if (r.kind == .size) {
+            const p = parameter(d, r) orelse return;
+            try s.describeObject(d, w, r.a.geom);
+            return w.print(".{s} = {d}{s}", .{ p.name, rounded(r.v[0]), if (p.dimension == .angle) "°" else " mm" });
+        }
         try w.print("{s}(", .{r.kind.shown()});
         try s.describe(d, w, r.a);
         if (r.b.geom != 0) {
@@ -176,9 +228,17 @@ pub const Sketches = struct {
         if (an.dof == 0) return false;
         var n: usize = 0;
         var unnamed: usize = 0;
+        var seen: std.ArrayList(sk.GroupId) = .empty;
         for (d.s.geometry.items, 0..) |g, i| {
             if (g.removed or std.mem.indexOfScalar(sk.GeomId, an.free, @intCast(i)) == null) continue;
-            if (s.name(d, @intCast(i))) |x| {
+            // A composite is named once, whatever of it is free.
+            if (d.objectOf(@intCast(i))) |o| {
+                if (std.mem.indexOfScalar(sk.GroupId, seen.items, o.group) != null) continue;
+                try seen.append(arena.allocator(), o.group);
+                if (n > 0) try w.writeAll(", ");
+                try s.describeObject(d, w, o.group);
+                n += 1;
+            } else if (s.name(d, @intCast(i))) |x| {
                 try w.print("{s}{s}", .{ if (n > 0) ", " else "", x });
                 n += 1;
             } else unnamed += 1;
@@ -187,6 +247,31 @@ pub const Sketches = struct {
         return true;
     }
 };
+
+/// What a composite calls its `k`th member.
+fn called(g: *const sk.group.Group, k: u32) []const u8 {
+    const o = g.object.obj() orelse return "";
+    return gom4z.methods.callOn(objects.reg(), o, objects.Composite, .called, .{k}) catch "";
+}
+
+/// `bottom_right` as scripts have it: `bottomRight`.
+const Camel = struct {
+    s: []const u8,
+    pub fn format(c: Camel, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        for (c.s, 0..) |x, i| {
+            if (x == '_') continue;
+            try w.writeByte(if (i > 0 and c.s[i - 1] == '_') std.ascii.toUpper(x) else x);
+        }
+    }
+    fn is(c: Camel, other: []const u8) bool {
+        var buf: [64]u8 = undefined;
+        return std.mem.eql(u8, std.fmt.bufPrint(&buf, "{f}", .{c}) catch return false, other);
+    }
+};
+
+fn parameter(d: *const Drawing, r: Rule) ?*const sk.group.Param {
+    return (d.s.groups.get(r.a.geom) catch return null).param(r.c);
+}
 
 fn rounded(v: f64) f64 {
     return @round(v * 1e4) / 1e4;
@@ -218,6 +303,11 @@ fn drawing(id: u32) ?*Drawing {
 
 fn hNew(object: u32, out: OutU32) Status {
     const s = current orelse return fail("a sketch: not in this program", .{});
+    // Its fields may have drawn in it before it was given its number.
+    for (s.all.items, 1..) |d, i| if (d.object == object) {
+        out.p.* = @intCast(i);
+        return .ok;
+    };
     const a = s.arena.allocator();
     const d = a.create(Drawing) catch return .full;
     d.* = .{ .object = object, .s = sk.Sketch.init(a) catch return .full };
@@ -300,7 +390,168 @@ fn hRule(id: u32, kind: u32, a: u32, a_role: u32, b: u32, b_role: u32, c: u32, v
     return .ok;
 }
 
-fn constraint(r: Rule) @FieldType(sk.Constraint, "kind") {
+/// A composite of the class called `name`, drawn from the numbers it asks
+/// for (`objects.Composite.draw`): any that says how it is drawn.
+fn hObject(id: u32, who: u32, name: host.Buf, at: host.F64s, out: OutU32) Status {
+    const d = open(id) orelse return .failed;
+    const a = current.?.arena.allocator();
+    const r = objects.reg();
+    const class = objects.drawable(name.s) orelse return fail("no composite called {s} is drawn from numbers", .{name.s});
+    var nums: [16]f64 = undefined;
+    if (at.s.len > nums.len) return fail("{s}: too many numbers", .{name.s});
+    for (at.s, nums[0..at.s.len]) |x, *y| y.* = x;
+    const o = r.create(a, class) catch return .full;
+    defer r.destroy(a, o);
+    const g = gom4z.methods.callOn(r, o, objects.Composite, .draw, .{ &d.s, a, nums[0..at.s.len] }) catch |e| return switch (e) {
+        error.WrongKind => fail("{s}: cannot be drawn with these numbers", .{name.s}),
+        else => fail("{s}: {t}", .{ name.s, e }),
+    };
+    d.objects.put(a, g, who) catch return .full;
+    out.p.* = g;
+    return .ok;
+}
+
+fn group(d: *Drawing, g: u32) ?*sk.group.Group {
+    if (d.objects.contains(g)) return d.s.groups.get(g) catch null;
+    _ = fail("a composite that no sketch has drawn", .{});
+    return null;
+}
+
+/// The `i`th of a composite's members that it calls `name`.
+fn hPart(id: u32, g: u32, name: host.Buf, i: u32, out: OutU32) Status {
+    const d = drawing(id) orelse return fail("a composite that is in no sketch", .{});
+    const of = group(d, g) orelse return .failed;
+    var n: u32 = 0;
+    for (of.geometry.items, 0..) |m, k| {
+        if (!(Camel{ .s = called(of, @intCast(k)) }).is(name.s)) continue;
+        if (n == i) {
+            out.p.* = m;
+            return .ok;
+        }
+        n += 1;
+    }
+    var buf: [80]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    current.?.describeObject(d, &w, g) catch {};
+    if (n == 0) return fail("{s} has no {s}", .{ w.buffered(), name.s });
+    return fail("{s} has no {s}({d}): they are 0 to {d}", .{ w.buffered(), name.s, @as(i32, @bitCast(i)), n - 1 });
+}
+
+/// No longer held level: what is outside a composite and holds a part of it
+/// along the sketch's x axis goes.
+fn hTurning(id: u32, g: u32) Status {
+    const d = open(id) orelse return .failed;
+    _ = group(d, g) orelse return .failed;
+    var i = d.s.constraints.items.len;
+    while (i > 0) {
+        i -= 1;
+        switch (d.s.constraints.items[i].kind) {
+            .parallel => |p| if (p.b == sk.h_axis and d.s.geometry.items[p.a].group == g)
+                d.s.removeConstraint(@intCast(i)) catch |e| return fail("turning: {t}", .{e}),
+            else => {},
+        }
+    }
+    return .ok;
+}
+
+/// A composite's parameter or count, by name, in its sketch's `hold()`:
+/// held at `v` (mm, degrees), or made again with that count.
+fn hSize(id: u32, g: u32, name: host.Buf, v: f64) Status {
+    const d = drawing(id) orelse return fail("a rule for what is in no sketch", .{});
+    const of = group(d, g) orelse return .failed;
+    if (!d.holding) return fail("{s}: rules are given in the sketch's hold()", .{name.s});
+    if (!std.math.isFinite(v)) return fail("{s}: {d} is no size", .{ name.s, v });
+    if (of.paramNamed(name.s)) |p| {
+        if (p.dimension != .angle and v <= 0) {
+            var buf: [80]u8 = undefined;
+            var w: std.Io.Writer = .fixed(&buf);
+            current.?.describeObject(d, &w, g) catch {};
+            return fail("{s}.{s}: a size of {d} mm", .{ w.buffered(), name.s, rounded(v) });
+        }
+        d.next.append(current.?.arena.allocator(), .{ .kind = .size, .a = .{ .geom = g }, .c = p.id, .v = .{ v, 0 } }) catch return .full;
+        return .ok;
+    }
+    const now = of.prop(name.s) orelse return fail("it has no {s}", .{name.s});
+    if (now == v) return .ok;
+    return recount(d, g, name.s, v) catch |e| switch (e) {
+        error.WrongKind => fail("{s}: {d} cannot be made", .{ name.s, v }),
+        else => fail("{s}: {t}", .{ name.s, e }),
+    };
+}
+
+fn recount(d: *Drawing, g: sk.GroupId, name: []const u8, v: f64) !Status {
+    const s = current.?;
+    const a = s.arena.allocator();
+    if (d.before == null) d.before = .{ .s = try d.s.clone(a), .rules = try d.rules.clone(a), .who = try d.who.clone(a) };
+    // It is made again with what holds its parts, which its rules are not:
+    // they come after.
+    try drop(s, d, d.s.constraints.items.len - d.rules.items.len);
+    d.rules.clearRetainingCapacity();
+    var remap: sk.composite.Remap = .{};
+    try sk.composite.setProp(&d.s, a, g, name, v, &remap);
+    for (d.next.items) |*r| {
+        if (r.kind == .size) continue;
+        for ([_]*u32{ &r.a.geom, &r.b.geom, &r.c }) |x| if (x.* != 0) {
+            x.* = remap.get(x.*) orelse return fail("{s} is given after a rule for a part that goes with it", .{name});
+        };
+    }
+    return .ok;
+}
+
+/// What a composite's parameter (mm, degrees) or count is.
+fn hValue(id: u32, g: u32, name: host.Buf, out: OutF64) Status {
+    // While its rules are given, a count is what they last said.
+    if (drawing(id)) |d| if (d.holding) if ((group(d, g) orelse return .failed).prop(name.s)) |v| {
+        out.p.* = v;
+        return .ok;
+    };
+    const d = placed(id) orelse return .failed;
+    const of = group(d, g) orelse return .failed;
+    if (of.paramNamed(name.s)) |p| {
+        const v = sk.library.measure(&d.s, p.measure) orelse return fail("{s}: nothing to measure", .{name.s});
+        out.p.* = if (p.dimension == .angle) std.math.radiansToDegrees(v) else v;
+    } else out.p.* = of.prop(name.s) orelse return fail("it has no {s}", .{name.s});
+    return .ok;
+}
+
+/// The middle of an array's cell.
+fn hCell(id: u32, g: u32, column: u32, row: u32, x: OutF64, y: OutF64) Status {
+    const d = placed(id) orelse return .failed;
+    const of = group(d, g) orelse return .failed;
+    const p = gom4z.methods.callOn(objects.reg(), of.object.obj().?, objects.Composite, .cell, .{ &d.s, of.geometry.items, column, row }) catch |e| return switch (e) {
+        error.NoMethod => fail("it has no cells", .{}),
+        error.NoSuchGeometry => fail("it has no cell {d}, {d}", .{ @as(i32, @bitCast(column)), @as(i32, @bitCast(row)) }),
+        else => fail("cell: {t}", .{e}),
+    };
+    x.p.* = p.x;
+    y.p.* = p.y;
+    return .ok;
+}
+
+/// The region a composite bounds.
+fn hObjectFace(id: u32, g: u32, out: OutU32) Status {
+    const d = placed(id) orelse return .failed;
+    const of = group(d, g) orelse return .failed;
+    return faceOf(d, of.geometry.items, out) catch |e| fail("its face: {t}", .{e});
+}
+
+/// The edges round it.
+fn hObjectWire(id: u32, g: u32, out: OutU32) Status {
+    const d = placed(id) orelse return .failed;
+    const of = group(d, g) orelse return .failed;
+    const h = host.current.?;
+    const edges = d.s.edges(h.session.arena.allocator()) catch return .full;
+    const ch = (closed(d, of.geometry.items, edges) catch |e| return fail("its wire: {t}", .{e})) orelse return .failed;
+    if (ch.len != 1) return fail("it is not one closed wire", .{});
+    out.p.* = topo.rpc.Session.narrow(h.session.putWire(ch[0]) catch return .full) orelse return .full;
+    return .ok;
+}
+
+fn constraint(d: *const Drawing, r: Rule) @FieldType(sk.Constraint, "kind") {
+    if (r.kind == .size) {
+        const x = parameter(d, r).?;
+        return sk.library.heldAt(&d.s, x.measure, if (x.dimension == .angle) std.math.degreesToRadians(r.v[0]) else r.v[0]).kind;
+    }
     const p = r.a.point();
     const q = r.b.point();
     const turn = std.math.degreesToRadians(r.v[0]);
@@ -322,6 +573,7 @@ fn constraint(r: Rule) @FieldType(sk.Constraint, "kind") {
         .tangent => .{ .tangent = .{ .a = r.a.geom, .b = r.b.geom } },
         .equal => .{ .equal = .{ .a = r.a.geom, .b = r.b.geom } },
         .symmetric => .{ .symmetric = .{ .p = p, .q = q, .line = r.c } },
+        .size => unreachable,
     };
 }
 
@@ -332,17 +584,21 @@ fn give(c: *sk.Constraint, from: Rule, to: Rule, t: f64) void {
     switch (c.kind) {
         .fixed => |*x| x.at = .{ .x = v[0], .y = v[1] },
         inline .angle, .direction => |*x| x.value = std.math.degreesToRadians(v[0]),
-        inline .distance, .distance_x, .distance_y, .line_distance, .radius => |*x| x.value = v[0],
+        inline .distance, .distance_x, .distance_y, .line_distance, .radius, .diameter => |*x| x.value = v[0],
         else => {},
     }
 }
 
 /// How many steps a change is made in at first: a turn of a quarter or more
 /// at once can end as another shape that holds the same rules.
-fn stepsFor(from: []const Rule, to: []const Rule) usize {
+fn stepsFor(d: *const Drawing, from: []const Rule, to: []const Rule) usize {
     var most: f64 = 0;
-    for (from, to) |a, b| if (a.kind == .angle or a.kind == .direction) {
-        most = @max(most, @abs(a.v[0] - b.v[0]));
+    for (from, to) |a, b| switch (a.kind) {
+        .angle, .direction => most = @max(most, @abs(a.v[0] - b.v[0])),
+        .size => if (parameter(d, a).?.dimension == .angle) {
+            most = @max(most, @abs(a.v[0] - b.v[0]));
+        },
+        else => {},
     };
     return @max(1, @as(usize, @intFromFloat(@min(@ceil(most / 15), 48))));
 }
@@ -351,6 +607,7 @@ fn hSolve(id: u32, out: OutU32) Status {
     const d = drawing(id) orelse return fail("not a sketch", .{});
     d.holding = false;
     const st = solve(current.?, d, out) catch |e| fail("{t}", .{e});
+    if (st == .ok) d.before = null else d.restore();
     const h = host.current.?;
     d.why = if (st == .ok) "" else current.?.arena.allocator().dupe(u8, h.err[0..h.err_len]) catch "";
     return st;
@@ -369,7 +626,7 @@ fn solve(s: *Sketches, d: *Drawing, out: OutU32) !Status {
         const old = try s.gpa.dupe(sk.Constraint, d.s.constraints.items[joins..]);
         defer s.gpa.free(old);
         try drop(s, d, joins);
-        for (d.next.items) |r| _ = d.s.addConstraint(a, .{ .kind = constraint(r) }) catch |e| {
+        for (d.next.items) |r| _ = d.s.addConstraint(a, .{ .kind = constraint(d, r) }) catch |e| {
             var buf: [160]u8 = undefined;
             var w: std.Io.Writer = .fixed(&buf);
             s.describeRule(d, &w, r) catch {};
@@ -385,7 +642,7 @@ fn solve(s: *Sketches, d: *Drawing, out: OutU32) !Status {
         return st;
     }
     const cs = d.s.constraints.items[joins..];
-    var steps = stepsFor(d.rules.items, d.next.items);
+    var steps = stepsFor(d, d.rules.items, d.next.items);
     for (0..2) |_| {
         const fine = for (1..steps + 1) |i| {
             const t = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(steps));
@@ -454,12 +711,14 @@ fn placed(id: u32) ?*Drawing {
         _ = fail("not in a sketch", .{});
         return null;
     };
+    const g = current.?.gom orelse return null;
+    const o = g.at(d.object) orelse return null;
+    // A hold() that was stopped is one no more.
+    if (d.holding and !g.working(o, "placed")) d.stopped();
     if (d.holding) {
         _ = fail("while its rules are being given, a sketch has no places or sizes to read", .{});
         return null;
     }
-    const g = current.?.gom orelse return null;
-    const o = g.at(d.object) orelse return null;
     _ = g.readFor(o, "placed") catch {
         d.stopped();
         if (d.why.len > 0) _ = fail("{s}", .{d.why}) else _ = fail("the sketch is not solved", .{});
@@ -497,7 +756,17 @@ fn hFaceOf(id: u32, ids: host.U32s, out: OutU32) Status {
 fn faceOf(d: *Drawing, ids: ?[]align(1) const u32, out: OutU32) !Status {
     const h = host.current.?;
     const a = h.session.arena.allocator();
-    var edges = try d.s.edges(a);
+    const wires = try closed(d, ids, try d.s.edges(a)) orelse return .failed;
+    const faces = try topo.facesEvenOdd(a, wires);
+    const n = topo.rpc.Session.narrow(try h.session.putFaces(faces)) orelse return .full;
+    out.p.* = n;
+    return .ok;
+}
+
+/// The closed wires of the drawing's edges, of those among `ids` where they
+/// are given; null: they are none, and why was told.
+fn closed(d: *Drawing, ids: ?[]align(1) const u32, all: []topo.Edge) !?[]const topo.Wire {
+    var edges = all;
     if (ids) |some| {
         var n: usize = 0;
         for (edges) |e| {
@@ -516,14 +785,13 @@ fn faceOf(d: *Drawing, ids: ?[]align(1) const u32, out: OutU32) !Status {
         current.?.describe(d, &w, .{ .geom = two[0] }) catch {};
         w.writeAll(" and ") catch {};
         current.?.describe(d, &w, .{ .geom = two[1] }) catch {};
-        return fail("the outline crosses itself: {s}", .{w.buffered()});
+        _ = fail("the outline crosses itself: {s}", .{w.buffered()});
+        return null;
     }
-    const ch = try topo.closedWires(a, edges, 1e-6);
-    if (ch.wires.len == 0) return fail("nothing drawn is closed", .{});
-    const faces = try topo.facesEvenOdd(a, ch.wires);
-    const n = topo.rpc.Session.narrow(try h.session.putFaces(faces)) orelse return .full;
-    out.p.* = n;
-    return .ok;
+    const ch = try topo.closedWires(host.current.?.session.arena.allocator(), edges, 1e-6);
+    if (ch.wires.len > 0) return ch.wires;
+    _ = fail("nothing drawn is closed", .{});
+    return null;
 }
 
 /// Two of the drawing's things that cross, not only touch, as near as
@@ -568,6 +836,14 @@ var natives = [_]host.NativeSymbol{
     host.sym("sketch_radius", hRadius, "(iii)i"),
     host.sym("sketch_face", hFace, "(ii)i"),
     host.sym("sketch_face_of", hFaceOf, "(iiii)i"),
+    host.sym("draw_object", hObject, "(iiiiiii)i"),
+    host.sym("object_part", hPart, "(iiiiii)i"),
+    host.sym("object_turning", hTurning, "(ii)i"),
+    host.sym("object_size", hSize, "(iiiiF)i"),
+    host.sym("object_value", hValue, "(iiiii)i"),
+    host.sym("object_cell", hCell, "(iiiiii)i"),
+    host.sym("object_face", hObjectFace, "(iii)i"),
+    host.sym("object_wire", hObjectWire, "(iii)i"),
 };
 
 /// With WAMR, beside the rest of module "zparades".

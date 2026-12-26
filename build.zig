@@ -204,7 +204,7 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
     b.step("script", "Build the zparades command: scripts to STEP (zig-out/bin/zparades)").dependOn(&install.step);
     const examples = b.step("script-test", "Run the example scripts, and the tests of parts");
     examples.dependOn(&b.addRunArtifact(b.addTest(.{ .name = "parts", .root_module = parts })).step);
-    for ([_][]const u8{ "bracket", "plate", "parametric-plate", "hinge", "gridfinity" }) |name| {
+    for ([_][]const u8{ "bracket", "plate", "parametric-plate", "hinge", "gridfinity", "composites" }) |name| {
         const run = b.addRunArtifact(exe);
         run.addFileArg(b.path(b.fmt("examples/script/{s}.ts", .{name})));
         examples.dependOn(&run.step);

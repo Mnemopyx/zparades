@@ -62,6 +62,15 @@ import { mm, deg, $derived } from "gom4z";
 @external("zparades", "sketch_face") declare function g_sketch_face(s: u32, out: usize): i32;
 @external("zparades", "sketch_face_of") declare function g_sketch_face_of(s: u32, ids: usize, n: usize, out: usize): i32;
 
+@external("zparades", "draw_object") declare function g_draw_object(s: u32, who: usize, name: usize, len: usize, at: usize, n: usize, out: usize): i32;
+@external("zparades", "object_part") declare function g_object_part(s: u32, o: u32, name: usize, len: usize, i: i32, out: usize): i32;
+@external("zparades", "object_turning") declare function g_object_turning(s: u32, o: u32): i32;
+@external("zparades", "object_size") declare function g_object_size(s: u32, o: u32, name: usize, len: usize, v: f64): i32;
+@external("zparades", "object_value") declare function g_object_value(s: u32, o: u32, name: usize, len: usize, out: usize): i32;
+@external("zparades", "object_cell") declare function g_object_cell(s: u32, o: u32, column: i32, row: i32, x: usize, y: usize): i32;
+@external("zparades", "object_face") declare function g_object_face(s: u32, o: u32, out: usize): i32;
+@external("zparades", "object_wire") declare function g_object_wire(s: u32, o: u32, out: usize): i32;
+
 // ── plumbing ────────────────────────────────────────────────────────────
 
 // Room for the host's out-parameters: a handle or an f64.
@@ -170,6 +179,7 @@ export class Circle extends Round {
 const START: u32 = 1;
 const END: u32 = 2;
 const CENTRE: u32 = 3;
+const ITSELF: u32 = 4;
 
 /// A point of something in a sketch; `x` and `y` are where it is once the
 /// sketch is solved.
@@ -516,15 +526,22 @@ function place(s: Sketch): u32 {
   placed: u32 = $derived(place(this));
 
   hold(): void {}
+  /// `sketch`, for what draws in it. The fields of a class that has a
+  /// constructor are given their values before those of the class it extends
+  /// (as asc does), so what they draw may come before the sketch's number.
+  protected get paper(): u32 {
+    if (!this.sketch) this.sketch = newSketch(changetype<usize>(this));
+    return this.sketch;
+  }
 
   /// A path drawn in it, starting at (x, y).
-  @multi path(x: f64, y: f64): Path { return Path.in(this.sketch, x, y); }
-  @multi path(x: f64<mm>, y: f64<mm>): Path { return Path.in(this.sketch, x as f64, y as f64); }
+  @multi path(x: f64, y: f64): Path { return Path.in(this.paper, x, y); }
+  @multi path(x: f64<mm>, y: f64<mm>): Path { return Path.in(this.paper, x as f64, y as f64); }
   @multi circle(x: f64, y: f64, r: f64, into: Circle | null = null): Circle {
     const c = into ? into : new Circle();
     fresh(c);
-    say(g_draw_circle(this.sketch, changetype<usize>(c), x, y, r, OUT));
-    c.sketch = this.sketch;
+    say(g_draw_circle(this.paper, changetype<usize>(c), x, y, r, OUT));
+    c.sketch = this.paper;
     c.id = load<u32>(OUT);
     c.drawn = true;
     return c;
@@ -532,11 +549,224 @@ function place(s: Sketch): u32 {
   @multi circle(x: f64<mm>, y: f64<mm>, r: f64<mm>, into: Circle | null = null): Circle {
     return this.circle(x as f64, y as f64, r as f64, into);
   }
+  /// Composites, each about (x, y), drawn roughly as all else is.
+  @multi rect(x: f64, y: f64, w: f64, h: f64): Rect { return new Rect(this.paper, x, y, w, h); }
+  @multi rect(x: f64<mm>, y: f64<mm>, w: f64<mm>, h: f64<mm>): Rect { return this.rect(x as f64, y as f64, w as f64, h as f64); }
+  @multi roundRect(x: f64, y: f64, w: f64, h: f64, r: f64): RoundRect { return new RoundRect(this.paper, x, y, w, h, r); }
+  @multi roundRect(x: f64<mm>, y: f64<mm>, w: f64<mm>, h: f64<mm>, r: f64<mm>): RoundRect {
+    return this.roundRect(x as f64, y as f64, w as f64, h as f64, r as f64);
+  }
+  /// A slot from one round end's middle to the other's.
+  @multi slot(x0: f64, y0: f64, x1: f64, y1: f64, r: f64): Slot { return new Slot(this.paper, x0, y0, x1, y1, r); }
+  @multi slot(x0: f64<mm>, y0: f64<mm>, x1: f64<mm>, y1: f64<mm>, r: f64<mm>): Slot {
+    return this.slot(x0 as f64, y0 as f64, x1 as f64, y1 as f64, r as f64);
+  }
+  /// A regular polygon, its corners `r` from (x, y), the first of them at
+  /// `first` degrees.
+  @multi polygon(x: f64, y: f64, r: f64, sides: i32, first: f64 = 0): RegularPolygon {
+    return new RegularPolygon(this.paper, x, y, r, sides, first * Math.PI / 180);
+  }
+  @multi polygon(x: f64<mm>, y: f64<mm>, r: f64<mm>, sides: i32, first: f64<deg> = 0): RegularPolygon {
+    return this.polygon(x as f64, y as f64, r as f64, sides, first as f64);
+  }
+  @multi rectArray(x: f64, y: f64, w: f64, h: f64, columns: i32, rows: i32): RectArray {
+    return new RectArray(this.paper, x, y, w, h, columns, rows);
+  }
+  @multi rectArray(x: f64<mm>, y: f64<mm>, w: f64<mm>, h: f64<mm>, columns: i32, rows: i32): RectArray {
+    return this.rectArray(x as f64, y as f64, w as f64, h as f64, columns, rows);
+  }
+  /// Columns over `sweep` degrees, clockwise from the direction `first`.
+  @multi polarArray(x: f64, y: f64, r: f64, columns: i32, rings: i32 = 1, sweep: f64 = 360, first: f64 = 0): PolarArray {
+    return new PolarArray(this.paper, x, y, r, columns, rings, sweep * Math.PI / 180, first * Math.PI / 180);
+  }
+  @multi polarArray(x: f64<mm>, y: f64<mm>, r: f64<mm>, columns: i32, rings: i32 = 1, sweep: f64<deg> = 360 * deg, first: f64<deg> = 0): PolarArray {
+    return this.polarArray(x as f64, y as f64, r as f64, columns, rings, sweep as f64, first as f64);
+  }
+  /// Any of zparades' composites that is drawn from numbers, by the name of
+  /// its class there: the numbers are in mm and radians.
+  object(name: string, at: StaticArray<f64>): Composite { return new Composite(this.paper, name, at); }
+
   /// The region within all that is drawn, what lies inside it cut out.
   get face(): Face {
     say(g_sketch_face(this.sketch, OUT));
     return new Face(load<u32>(OUT));
   }
+}
+
+// ── composites ──────────────────────────────────────────────────────────
+
+/// Several lines, arcs and points that keep their shape, drawn in one go:
+/// one of zparades' composite objects, by the name of its class there. What
+/// it is made of and what sizes it has are asked by name, so any of them
+/// that says how it is drawn from numbers can be used
+/// (`this.object("ArcSlot", […])`); the classes below only say it shorter.
+export class Composite {
+  id: u32 = 0;
+  constructor(public sketch: u32, kind: string, at: StaticArray<f64>) {
+    const name = String.UTF8.encode(kind);
+    say(g_draw_object(sketch, changetype<usize>(this), changetype<usize>(name), <usize>name.byteLength, changetype<usize>(at), <usize>at.length, OUT));
+    this.id = load<u32>(OUT);
+  }
+  /// The line it calls `name`: the `i`th of them, from 0, where there are several.
+  line(name: string, i: i32 = 0): Line { return this.part(new Line(), name, i) as Line; }
+  arc(name: string, i: i32 = 0): Arc { return this.part(new Arc(), name, i) as Arc; }
+  circle(name: string, i: i32 = 0): Circle { return this.part(new Circle(), name, i) as Circle; }
+  point(name: string, i: i32 = 0): Point { return new Point(this.part(new Spot(), name, i), ITSELF); }
+  /// A size, in mm or degrees, or a count.
+  value(name: string): f64 {
+    const b = String.UTF8.encode(name);
+    say(g_object_value(this.sketch, this.id, changetype<usize>(b), <usize>b.byteLength, OUT));
+    return load<f64>(OUT);
+  }
+  /// The region in it.
+  get face(): Face {
+    say(g_object_face(this.sketch, this.id, OUT));
+    return new Face(load<u32>(OUT));
+  }
+  /// The edges round it, for what is swept along them.
+  get wire(): Wire {
+    say(g_object_wire(this.sketch, this.id, OUT));
+    return new Wire(load<u32>(OUT));
+  }
+  @multi extrude(z0: f64, z1: f64): Solid { return this.face.extrude(z0, z1); }
+  @multi extrude(z0: f64<mm>, z1: f64<mm>): Solid { return this.face.extrude(z0, z1); }
+  @multi extrude(h: f64): Solid { return this.face.extrude(h); }
+  @multi extrude(h: f64<mm>): Solid { return this.face.extrude(h); }
+
+  private part(c: Curve, name: string, i: i32): Curve {
+    const b = String.UTF8.encode(name);
+    say(g_object_part(this.sketch, this.id, changetype<usize>(b), <usize>b.byteLength, i, OUT));
+    c.sketch = this.sketch;
+    c.id = load<u32>(OUT);
+    c.drawn = true;
+    return c;
+  }
+}
+/// What a point that is on nothing is a point of.
+class Spot extends Curve {}
+
+/// A rectangle. It is level unless it is `turning()`.
+export class Rect extends Composite {
+  constructor(sketch: u32, x: f64, y: f64, w: f64, h: f64) { super(sketch, "Rect", [x, y, w, h]); }
+  get bottom(): Line { return this.line("bottom"); }
+  get right(): Line { return this.line("right"); }
+  get top(): Line { return this.line("top"); }
+  get left(): Line { return this.line("left"); }
+  get bottomLeft(): Point { return this.bottom.start; }
+  get bottomRight(): Point { return this.right.start; }
+  get topRight(): Point { return this.top.start; }
+  get topLeft(): Point { return this.left.start; }
+  get centre(): Point { return this.point("centre"); }
+  get width(): f64<mm> { return this.value("w") as f64<mm>; }
+  get height(): f64<mm> { return this.value("h") as f64<mm>; }
+  /// Its rules say which way it lies.
+  turning(): Rect {
+    say(g_object_turning(this.sketch, this.id));
+    return this;
+  }
+}
+
+/// A rectangle with rounded corners, which are arcs. It is level unless it
+/// is `turning()`.
+export class RoundRect extends Composite {
+  constructor(sketch: u32, x: f64, y: f64, w: f64, h: f64, r: f64) { super(sketch, "RoundRect", [x, y, w, h, r]); }
+  get bottom(): Line { return this.line("bottom"); }
+  get right(): Line { return this.line("right"); }
+  get top(): Line { return this.line("top"); }
+  get left(): Line { return this.line("left"); }
+  get bottomLeft(): Arc { return this.arc("bottomLeft"); }
+  get bottomRight(): Arc { return this.arc("bottomRight"); }
+  get topRight(): Arc { return this.arc("topRight"); }
+  get topLeft(): Arc { return this.arc("topLeft"); }
+  get centre(): Point { return this.point("centre"); }
+  get width(): f64<mm> { return this.value("w") as f64<mm>; }
+  get height(): f64<mm> { return this.value("h") as f64<mm>; }
+  get radius(): f64<mm> { return this.value("r") as f64<mm>; }
+  turning(): RoundRect {
+    say(g_object_turning(this.sketch, this.id));
+    return this;
+  }
+}
+
+/// A slot: two half circles and the lines between them.
+export class Slot extends Composite {
+  constructor(sketch: u32, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) { super(sketch, "Slot", [x0, y0, x1, y1, r]); }
+  get first(): Arc { return this.arc("first"); }
+  get second(): Arc { return this.arc("second"); }
+  /// To the right, going from the first end to the second, and to the left.
+  get side(): Line { return this.line("side"); }
+  get back(): Line { return this.line("back"); }
+  /// The middles of its round ends.
+  get start(): Point { return this.first.centre; }
+  get end(): Point { return this.second.centre; }
+  /// Between those.
+  get length(): f64<mm> { return this.value("length") as f64<mm>; }
+  get radius(): f64<mm> { return this.value("r") as f64<mm>; }
+}
+
+/// A polygon with equal sides and angles, anticlockwise from the corner it
+/// was drawn with.
+export class RegularPolygon extends Composite {
+  constructor(sketch: u32, x: f64, y: f64, r: f64, sides: i32, first: f64) {
+    super(sketch, "RegularPolygon", [x, y, x + r * Math.cos(first), y + r * Math.sin(first), sides as f64]);
+  }
+  side(i: i32): Line { return this.line("side", i); }
+  corner(i: i32): Point { return this.side(i).start; }
+  /// The circle through its corners, and the one its sides touch.
+  get around(): Circle { return this.circle("around"); }
+  get within(): Circle { return this.circle("within"); }
+  get centre(): Point { return this.around.centre; }
+  get sides(): i32 { return this.value("sides") as i32; }
+}
+
+/// Where something is.
+export class Place {
+  constructor(public x: f64<mm>, public y: f64<mm>) {}
+}
+
+/// Equal cells to put things in. It is no part of what is drawn.
+export abstract class Cells extends Composite {
+  protected middle(column: i32, row: i32): Place {
+    say(g_object_cell(this.sketch, this.id, column, row, OUT, OUT + 8));
+    return new Place(load<f64>(OUT) as f64<mm>, load<f64>(OUT, 8) as f64<mm>);
+  }
+}
+
+/// Rows and columns; both count from the top left, from 0.
+export class RectArray extends Cells {
+  constructor(sketch: u32, x: f64, y: f64, w: f64, h: f64, columns: i32, rows: i32) {
+    super(sketch, "RectArray", [x, y, w, h, columns as f64, rows as f64]);
+  }
+  /// The middle of a cell.
+  cell(column: i32, row: i32): Place { return this.middle(column, row); }
+  /// The line to the left of a column (or, one past the last, to its
+  /// right), and the line above a row.
+  column(i: i32): Line { return this.line("column", i); }
+  row(i: i32): Line { return this.line("row", i); }
+  get left(): Line { return this.column(0); }
+  get right(): Line { return this.column(this.columns); }
+  get top(): Line { return this.row(0); }
+  get bottom(): Line { return this.row(this.rows); }
+  get topLeft(): Point { return this.top.start; }
+  get topRight(): Point { return this.top.end; }
+  get bottomLeft(): Point { return this.left.end; }
+  get bottomRight(): Point { return this.right.end; }
+  get columns(): i32 { return this.value("columns") as i32; }
+  get rows(): i32 { return this.value("rows") as i32; }
+}
+
+/// Columns round a centre, clockwise from its first ray, and rings out from it.
+export class PolarArray extends Cells {
+  constructor(sketch: u32, x: f64, y: f64, r: f64, columns: i32, rings: i32, sweep: f64, first: f64) {
+    super(sketch, "PolarArray", [x, y, r, first, sweep, columns as f64, rings as f64]);
+  }
+  /// The middle of a cell.
+  cell(column: i32, ring: i32 = 0): Place { return this.middle(column, ring); }
+  /// The line from the centre beside a column. It ends on the outer ring.
+  ray(i: i32): Line { return this.line("ray", i); }
+  get centre(): Point { return this.point("centre"); }
+  get columns(): i32 { return this.value("columns") as i32; }
+  get rings(): i32 { return this.value("rings") as i32; }
 }
 
 /// What a script exports to be made: its `$prop` fields are the parameters,
@@ -604,3 +834,37 @@ export function perpendicular(a: Line, b: Line): void { rule(Rule.perpendicular,
 @multi export function equal(a: Round, b: Round): void { rule(Rule.equal, a, 0, b); }
 /// Two points mirrored about a line.
 export function symmetric(p: Point, q: Point, about: Line): void { between(Rule.symmetric, p, q, 0, about); }
+
+/// A composite's size, or how many it has of something, by the name
+/// zparades gives it: mm, degrees or a count.
+@multi export function size(c: Composite, name: string, v: f64): void {
+  const b = String.UTF8.encode(name);
+  say(g_object_size(c.sketch, c.id, changetype<usize>(b), <usize>b.byteLength, v));
+}
+@multi export function size(c: Composite, name: string, v: f64<mm>): void { size(c, name, v as f64); }
+@multi export function size(c: Composite, name: string, v: f64<deg>): void { size(c, name, v as f64); }
+/// A width and a height.
+@multi export function size(c: Rect, w: f64<mm>, h: f64<mm>): void { size(c, "w", w); size(c, "h", h); }
+@multi export function size(c: Rect, w: f64, h: f64): void { size(c, "w", w); size(c, "h", h); }
+@multi export function size(c: RoundRect, w: f64<mm>, h: f64<mm>): void { size(c, "w", w); size(c, "h", h); }
+@multi export function size(c: RoundRect, w: f64, h: f64): void { size(c, "w", w); size(c, "h", h); }
+@multi export function size(c: RectArray, w: f64<mm>, h: f64<mm>): void { length(c.top, w); length(c.left, h); }
+@multi export function size(c: RectArray, w: f64, h: f64): void { length(c.top, w); length(c.left, h); }
+/// Its corners' radius, or its ends'.
+@multi export function radius(c: RoundRect, r: f64): void { size(c, "r", r); }
+@multi export function radius(c: RoundRect, r: f64<mm>): void { size(c, "r", r); }
+@multi export function radius(c: Slot, r: f64): void { size(c, "r", r); }
+@multi export function radius(c: Slot, r: f64<mm>): void { size(c, "r", r); }
+/// Between the middles of its ends, and the direction from the first to the second.
+@multi export function length(c: Slot, d: f64): void { size(c, "length", d); }
+@multi export function length(c: Slot, d: f64<mm>): void { size(c, "length", d); }
+@multi export function direction(c: Slot, t: f64): void { size(c, "angle", t); }
+@multi export function direction(c: Slot, t: f64<deg>): void { size(c, "angle", t); }
+/// How many. It is made again, where it was, and what held its parts holds
+/// the new ones; give it before the rules that name them.
+export function sides(c: RegularPolygon, n: i32): void { size(c, "sides", n as f64); }
+export function cells(c: RectArray, columns: i32, rows: i32): void {
+  size(c, "columns", columns as f64);
+  size(c, "rows", rows as f64);
+}
+export function columns(c: PolarArray, n: i32): void { size(c, "columns", n as f64); }

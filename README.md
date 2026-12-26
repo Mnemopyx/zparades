@@ -74,14 +74,13 @@ There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) c
 
 ### Parts, sketches and rules
 
-A part with parameters is a class (2026-12-25; `examples/script`: `parametric-plate.ts`, `hinge.ts`, `gridfinity.ts`):
+A part with parameters is a class (2026-12-25; `examples/script`: `parametric-plate.ts`, `hinge.ts`, `gridfinity.ts`, `composites.ts`):
 
 ```ts
 @gom class Profile extends Sketch {
   width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
-  bottom: Line = new Line(); right: Line = new Line(); top: Line = new Line(); left: Line = new Line();
-  edge: Outline = this.path(0, 0).lineTo(60, 0, this.bottom).lineTo(60, 40, this.right).lineTo(0, 40, this.top).close(this.left);
-  hold(): void { fix(this.bottom.start, 0, 0); level(this.bottom); length(this.bottom, this.width); /* … */ }
+  edge: Rect = this.rect(30, 20, 60, 40);
+  hold(): void { fix(this.edge.bottomLeft, 0, 0); size(this.edge, this.width, 40 * mm); }
 }
 @gom export class Plate extends Part {
   outline: Profile = new Profile();
@@ -92,6 +91,19 @@ A part with parameters is a class (2026-12-25; `examples/script`: `parametric-pl
 
 - **A path is a value.** Each step gives a new one and fills in the empty `Line` or `Arc` it is passed, so two paths can go on from the same start. `Path.new(x, y)` starts a free one, `this.path(x, y)` one of a sketch.
 - **A sketch's fields draw it once, roughly; `hold()` gives its rules:** `fix`, `join`, `on`, `level`, `upright`, `parallel`, `perpendicular`, `distance`, `distanceX`, `distanceY`, `length`, `radius`, `diameter`, `angle`, `direction`, `tangent`, `equal`, `symmetric`. `hold()` is asked again when a value it read has changed, and the sketch is solved from where it was, moving no more than the rules ask. What they leave free is told when the script is run.
+- **Composites are drawn whole** (Mnemopyx, 2026-12-26), and are the ones an editor draws (`constraint/objects.zig`, `sketch/library.zig`). Each is drawn about a middle, and its parts are lines, arcs and points for rules like any other:
+
+  | In a sketch | Its parts | Its rules |
+  | --- | --- | --- |
+  | `rect(x, y, w, h)` | `bottom`, `right`, `top`, `left`, corners (`bottomLeft` …), `centre` | `size(it, w, h)` |
+  | `roundRect(x, y, w, h, r)` | the same; the corners are arcs | `size`, `radius` (less than half the shorter side) |
+  | `slot(x0, y0, x1, y1, r)` | `first`, `second` (arcs), `side`, `back`, `start`, `end` | `length`, `radius`, `direction` |
+  | `polygon(x, y, r, sides)` | `side(i)`, `corner(i)`, `around`, `within` (circles), `centre` | `sides(it, n)`; `radius(it.within, …)` |
+  | `rectArray(x, y, w, h, columns, rows)` | `cell(i, j)` (a place), `column(i)`, `row(j)`, corners | `cells(it, columns, rows)`, `size` |
+  | `polarArray(x, y, r, columns, rings)` | `cell(i, ring)`, `ray(i)`, `centre` | `columns(it, n)`; `length(it.ray(0), …)` |
+
+  Rectangles are level; `this.rect(…).turning()` is not, and takes a `direction` on a side. `it.face`, `it.wire` and `it.extrude(…)` are of it alone. A count may follow a parameter: the composite is made again, and what held its parts holds the new ones; give counts before the rules that name parts. A sketch has these methods already, so a field cannot be called `rect` or `slot`.
+- **Any other composite** that says how it is drawn is there by its class's name: `this.object("ArcSlot", [cx, cy, r, from, to, width])` (mm and radians), then `line("start")`, `arc("outer")`, `size(it, "width", 3 * mm)`, `value("width")`. A new one in zparades needs a `draw` and a `called` in its class (`constraint/objects.zig`; for a library object, a line) and nothing in the scripts' library; only the shorter names above are written by hand there. Not reachable so: those made of other geometry (fillet, chamfer, symmetry, offset, tessellation, captions), which take more than numbers.
 - **Which solids are written:** the field `solid`, else every `$derived` field that is a `Solid`, each by its name.
 - **What cannot be worked out** (rules that cannot all hold, an outline that crosses itself, a fillet too large) ends the command with the reason. A program that shows a part (module `zparades_parts`: `Part.start`, `set`, `update`) keeps the new values and each solid as it last was, with why it is not up to date (Mnemopyx, 2026-12-25).
 

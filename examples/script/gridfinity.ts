@@ -1,7 +1,7 @@
 // A Gridfinity bin, its size in cells and units of height:
 // zparades gridfinity.ts x=2 y=1 units=3 -o bin.step
 import { $prop, $derived, mm, deg, Length } from "gom4z";
-import { Line, Outline, Part, Sketch, Solid, Wire, direction, fix, length, level, upright } from "zparades";
+import { Line, Outline, Part, RectArray, RoundRect, Sketch, Solid, cells, direction, fix, length, level, radius, size, upright } from "zparades";
 
 const cell = 42 * mm;
 const unit = 7 * mm;
@@ -63,6 +63,34 @@ const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
   }
 }
 
+/// The bin from above, its middle at (0, 0).
+@gom class Plan extends Sketch {
+  bin: Bin;
+  constructor(bin: Bin) { super(); this.bin = bin; }
+
+  outside: RoundRect = this.roundRect(0, 0, 80, 40, 4);
+  inside: RoundRect = this.roundRect(0, 0, 78, 38, 3);
+  cells: RectArray = this.rectArray(0, 0, 84, 42, 2, 1);
+  foot: RoundRect = this.roundRect(0, 0, 36, 36, 1);
+
+  hold(): void {
+    const bin = this.bin;
+    size(this.outside, bin.wide, bin.deep);
+    radius(this.outside, corner);
+    size(this.inside, bin.wide - 2 * bin.wall, bin.deep - 2 * bin.wall);
+    radius(this.inside, corner - bin.wall);
+    size(this.foot, foot, foot);
+    radius(this.foot, 0.8 * mm);
+    fix(this.outside.centre, 0, 0);
+    fix(this.inside.centre, 0, 0);
+    fix(this.foot.centre, 0, 0);
+
+    cells(this.cells, bin.x, bin.y);
+    size(this.cells, cell * bin.x, cell * bin.y);
+    fix(this.cells.topLeft, -cell / 2 * bin.x, cell / 2 * bin.y);
+  }
+}
+
 @gom export class Bin extends Part {
   x: i32 = $prop(2, 1, 8);
   y: i32 = $prop(1, 1, 8);
@@ -72,37 +100,33 @@ const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
   round: Length = $prop(2 * mm, 0 * mm);   // along the floor, inside
   lip: bool = $prop(true);
 
-  step: FootStep = new FootStep();
-  rim: LipStep = new LipStep();
-
   wide: Length = $derived(cell * this.x - gap);
   deep: Length = $derived(cell * this.y - gap);
   top: Length = $derived(unit * this.units);
 
-  oneFoot: Solid = $derived(this.makeFoot());
+  plan: Plan = new Plan(this);
+  step: FootStep = new FootStep();
+  rim: LipStep = new LipStep();
+
+  oneFoot: Solid = $derived(this.step.face.sweep(this.plan.foot.wire) + this.plan.foot.extrude(this.step.height));
   feet: Solid = $derived(this.makeFeet());
   solid: Solid = $derived(this.makeBin());
 
-  private makeFoot(): Solid {
-    const round = Wire.roundRect(foot, foot, 0.8 * mm);
-    return this.step.face.sweep(round) + round.face().extrude(this.step.height);
-  }
   private makeFeet(): Solid {
     let all: Solid | null = null;
     for (let i = 0; i < this.x; i++) for (let j = 0; j < this.y; j++) {
-      const one = this.oneFoot.moved(cell * (i - (this.x - 1) / 2.0), cell * (j - (this.y - 1) / 2.0));
+      const at = this.plan.cells.cell(i, j);
+      const one = this.oneFoot.moved(at.x, at.y);
       all = all ? all + one : one;
     }
     return all!;
   }
   private makeBin(): Solid {
-    const from = this.step.height, wall = this.wall;
-    const outside = Wire.roundRect(this.wide, this.deep, corner);
-    let inside = Wire.roundRect(this.wide - 2 * wall, this.deep - 2 * wall, corner - wall)
-      .face().extrude(from + this.floor, this.top + 1 * mm);
+    const plan = this.plan, from = this.step.height;
+    let inside = plan.inside.extrude(from + this.floor, this.top + 1 * mm);
     if (this.round > 0) inside = inside.edgesAt(from + this.floor).fillet(this.round);
-    let bin = this.feet + outside.face().extrude(from, this.top) - inside;
-    if (this.lip) bin = bin + this.rim.face.sweep(outside).moved(0, 0, this.top);
+    let bin = this.feet + plan.outside.extrude(from, this.top) - inside;
+    if (this.lip) bin = bin + this.rim.face.sweep(plan.outside.wire).moved(0, 0, this.top);
     return bin;
   }
 }

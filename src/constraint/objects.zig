@@ -29,12 +29,13 @@ const Sketch = sk.Sketch;
 const GeomId = sk.GeomId;
 const Placement = sk.composite.Placement;
 const OpError = sk.composite.Error;
+const DrawError = OpError || sk.library.Error;
 
 const Allocator = std.mem.Allocator;
 
 /// The base of every composite type: what all have.
 pub const Composite = struct {
-    pub const _class = .{ .scope = "zparades", .generics = .{ "validate", "placement", "build" } };
+    pub const _class = .{ .scope = "zparades", .generics = .{ "validate", "placement", "build", "draw", "called", "cell" } };
     /// Its geometry construction (drawn as such, never inked).
     construction: bool = false,
     /// Its parameters (`w`, `h`, `r` …), in the order shown: each a
@@ -60,7 +61,45 @@ pub const Composite = struct {
     /// without one (known only from a file) can't be made again: its
     /// count parameters are read-only.
     pub const build = fn (self: *const Composite, s: *Sketch, a: Allocator, where: Placement) OpError!void;
+
+    /// Makes a new one in the sketch, as an object, from the numbers its
+    /// class says (mm, radians and counts), for a caller that knows only
+    /// its name: a script. `self` is of its class, and otherwise unused. A
+    /// type without one is made of other geometry (a fillet, a symmetry).
+    pub const draw = fn (self: *const Composite, s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId;
+
+    /// What its `member`th member is called ("bottom"; every side of a
+    /// polygon is a "side"), or "".
+    pub const called = fn (self: *const Composite, member: u32) []const u8;
+
+    /// The middle of one of its cells, from its members.
+    pub const cell = fn (self: *const Composite, s: *const Sketch, members: []const GeomId, column: u32, row: u32) OpError!sk.geom.Point;
 };
+
+/// `at` as exactly `n` numbers.
+fn numbers(comptime n: usize, at: []const f64) OpError!*const [n]f64 {
+    if (at.len != n) return error.WrongKind;
+    for (at) |v| if (!std.math.isFinite(v)) return error.WrongKind;
+    return at[0..n];
+}
+fn count(v: f64) OpError!u32 {
+    if (!(v >= 1 and v <= 10_000)) return error.WrongKind;
+    return @intFromFloat(@round(v));
+}
+fn middle(c: anytype, column: u32, row: u32, columns: u32, rows: u32) sk.geom.Point {
+    const i = (@as(f64, @floatFromInt(column)) + 0.5);
+    const j = (@as(f64, @floatFromInt(row)) + 0.5);
+    switch (c) {
+        // Rows from the top, as they are made.
+        .rect => |b| return .{ .x = b.x0 + b.width() * i / @as(f64, @floatFromInt(columns)), .y = b.y1 - b.height() * j / @as(f64, @floatFromInt(rows)) },
+        // Columns clockwise from the first border, rings outwards.
+        .polar => |p| {
+            const t = p.first - p.step * i;
+            const r = p.r * j / @as(f64, @floatFromInt(rows));
+            return .{ .x = p.c.x + r * @cos(t), .y = p.c.y + r * @sin(t) };
+        },
+    }
+}
 
 /// A group made by hand, given a property (none of its own).
 pub const Plain = struct {
@@ -87,6 +126,18 @@ pub const RegularPolygon = struct {
         const p = where.polygon;
         _ = try sk.polygon.addRegular(s, a, p.c, p.corner, self.sides, gom.methods.base(self, Composite).construction);
     }
+
+    /// Its centre, a corner, and how many sides.
+    pub fn draw(self: *const RegularPolygon, s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        _ = self;
+        const n = try numbers(5, at);
+        return sk.composite.addPolygon(s, a, .{ .x = n[0], .y = n[1] }, .{ .x = n[2], .y = n[3] }, try count(n[4]), false);
+    }
+
+    /// The circles through its corners and touching its sides, and those.
+    pub fn called(self: *const RegularPolygon, member: u32) []const u8 {
+        return if (member == 0) "around" else if (member <= self.sides) "side" else if (member == self.sides + 1) "within" else "";
+    }
 };
 
 pub const RectArray = struct {
@@ -108,6 +159,23 @@ pub const RectArray = struct {
 
     pub fn build(self: *const RectArray, s: *Sketch, a: Allocator, where: Placement) OpError!void {
         _ = try sk.arrays.addRect(s, a, where.rect, self.columns, self.rows);
+    }
+
+    /// Its middle, width, height, columns and rows.
+    pub fn draw(self: *const RectArray, s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        _ = self;
+        const n = try numbers(6, at);
+        return sk.composite.addRect(s, a, try box(n[0..4]), try count(n[4]), try count(n[5]));
+    }
+
+    /// The lines beside its columns, left to right, and its rows, downwards.
+    pub fn called(self: *const RectArray, member: u32) []const u8 {
+        return if (member <= self.columns) "column" else if (member <= self.columns + 1 + self.rows) "row" else "";
+    }
+
+    pub fn cell(self: *const RectArray, s: *const Sketch, m: []const GeomId, column: u32, row: u32) OpError!sk.geom.Point {
+        if (m.len < self.columns + self.rows + 2 or column >= self.columns or row >= self.rows) return error.NoSuchGeometry;
+        return middle(try sk.arrays.cells(s, .{ .rect = .{ .left = m[0], .right = m[self.columns], .top = m[self.columns + 1], .bottom = m[self.columns + 1 + self.rows] } }), column, row, self.columns, self.rows);
     }
 };
 
@@ -135,6 +203,37 @@ pub const PolarArray = struct {
     pub fn build(self: *const PolarArray, s: *Sketch, a: Allocator, where: Placement) OpError!void {
         const p = where.polar;
         _ = try sk.arrays.addPolar(s, a, p.c, p.r, p.first, self.sweep, self.columns, self.rings);
+    }
+
+    /// Its centre, radius, the angle it starts at, how far round it goes
+    /// (clockwise), columns and rings.
+    pub fn draw(self: *const PolarArray, s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        _ = self;
+        const n = try numbers(7, at);
+        return sk.composite.addPolar(s, a, .{ .x = n[0], .y = n[1] }, n[2], n[3], n[4], try count(n[5]), try count(n[6]));
+    }
+
+    /// How many rays it has: one more than its columns where it does not go
+    /// all the way round.
+    fn rays(self: *const PolarArray) u32 {
+        return if (self.sweep >= 2 * std.math.pi - 1e-9) self.columns else self.columns + 1;
+    }
+
+    /// The point in its middle, the rays beside its columns, clockwise, and
+    /// its rings, outwards (with the points that mark them on the first ray).
+    pub fn called(self: *const PolarArray, member: u32) []const u8 {
+        const n = self.rays();
+        if (member == 0) return "centre";
+        if (member <= n) return "ray";
+        const k = member - n - 1;
+        if (n > self.columns) return if (k < self.rings) "ring" else "";
+        return if (k > 2 * (self.rings - 1)) "" else if (k % 2 == 0) "ring" else "mark";
+    }
+
+    pub fn cell(self: *const PolarArray, s: *const Sketch, m: []const GeomId, column: u32, row: u32) OpError!sk.geom.Point {
+        const n = self.rays();
+        if (m.len < n + 2 or column >= self.columns or row >= self.rings) return error.NoSuchGeometry;
+        return middle(try sk.arrays.cells(s, .{ .polar = .{ .centre = m[0], .first = m[1], .second = m[1 + (1 % n)], .outer = m[m.len - 1] } }), column, row, self.columns, self.rings);
     }
 };
 
@@ -223,17 +322,71 @@ fn Library(comptime class_name: []const u8, comptime name: []const u8) type {
     };
 }
 
-pub const Rect = Library("Rect", "rect");
-pub const RoundRect = Library("RoundRect", "round-rect");
+/// One a script may draw from numbers (`draw`), its members called as
+/// `library.zig` numbers them (`Members`).
+fn Drawn(comptime class_name: []const u8, comptime name: []const u8, comptime Members: type, comptime make: fn (*Sketch, Allocator, []const f64) DrawError!sk.GroupId) type {
+    return struct {
+        pub const _class = .{ .scope = "zparades", .name = class_name, .extends = LibraryObject };
+        pub const library_name = name;
+
+        pub fn draw(self: *const @This(), s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+            _ = self;
+            return make(s, a, at);
+        }
+        pub fn called(self: *const @This(), member: u32) []const u8 {
+            _ = self;
+            inline for (@typeInfo(Members).@"struct".decl_names) |n| if (@TypeOf(@field(Members, n)) == comptime_int and @field(Members, n) == member) return n;
+            return "";
+        }
+    };
+}
+
+/// A box of a middle, width and height.
+fn box(n: *const [4]f64) OpError!sk.geom.Box {
+    if (!(n[2] > 0) or !(n[3] > 0)) return error.WrongKind;
+    return .{ .x0 = n[0] - n[2] / 2, .y0 = n[1] - n[3] / 2, .x1 = n[0] + n[2] / 2, .y1 = n[1] + n[3] / 2 };
+}
+
+const library = sk.library;
+
+/// Its middle, width and height.
+pub const Rect = Drawn("Rect", "rect", library.Rect, struct {
+    fn f(s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        return library.addRect(s, a, .centre, try box(try numbers(4, at)), false);
+    }
+}.f);
+/// Its middle, width, height and corners' radius.
+pub const RoundRect = Drawn("RoundRect", "round-rect", library.RoundRect, struct {
+    fn f(s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        const n = try numbers(5, at);
+        return library.addRoundRect(s, a, .centre, try box(n[0..4]), n[4], false);
+    }
+}.f);
 pub const Circle = Library("Circle", "circle");
 pub const Arc = Library("Arc", "arc");
 pub const Arc3 = Library("ThreePointArc", "3-point arc");
 pub const TangentArc = Library("TangentArc", "tangent arc");
 pub const Ellipse = Library("Ellipse", "ellipse");
 pub const EllipticalArc = Library("EllipticalArc", "elliptical arc");
-pub const Slot = Library("Slot", "slot");
-pub const ArcSlot = Library("ArcSlot", "arc slot");
-pub const ArcSlotFlat = Library("ArcSlotFlatEnds", "arc slot, flat ends");
+/// Its ends' centres and radius.
+pub const Slot = Drawn("Slot", "slot", library.Slot, struct {
+    fn f(s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+        const n = try numbers(5, at);
+        return library.addSlot(s, a, .{ .x = n[0], .y = n[1] }, .{ .x = n[2], .y = n[3] }, n[4], false);
+    }
+}.f);
+fn arcSlot(comptime ends: library.ArcSlotEnds) fn (*Sketch, Allocator, []const f64) DrawError!sk.GroupId {
+    return struct {
+        fn f(s: *Sketch, a: Allocator, at: []const f64) DrawError!sk.GroupId {
+            const n = try numbers(6, at);
+            return library.addArcSlot(s, a, ends, .{ .x = n[0], .y = n[1] }, n[2], n[3], n[4], n[5], false);
+        }
+    }.f;
+}
+/// Its centre, radius, the angles it starts and ends at (anticlockwise),
+/// and width.
+pub const ArcSlot = Drawn("ArcSlot", "arc slot", library.ArcSlot, arcSlot(.round));
+pub const ArcSlotFlat = Drawn("ArcSlotFlatEnds", "arc slot, flat ends", library.ArcSlot, arcSlot(.flat));
 pub const Fillet = Library("Fillet", "fillet");
 pub const Chamfer = Library("Chamfer", "chamfer");
 
@@ -295,6 +448,14 @@ pub const Offset = struct {
 };
 
 pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset } ++ library_classes;
+
+/// The class called `name` that says how it is drawn from numbers.
+pub fn drawable(name: []const u8) ?gom.TypeId {
+    const r = reg();
+    const t = r.lookup(r.lookup(.none, "zparades").?, name) orelse return null;
+    if (!r.isA(t, classId(Composite)) or !gom.methods.respondsTo(r, t, Composite, .draw)) return null;
+    return t;
+}
 
 /// The registry composite objects are made in (the host's).
 pub var registry: ?*gom.Registry = null;
