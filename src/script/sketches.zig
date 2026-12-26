@@ -284,7 +284,7 @@ pub fn fieldOf(g: *Gom, object: u32, value: u32) ?[]const u8 {
     const o = g.at(object) orelse return null;
     for (g.fields) |*f| {
         if (f.holds != .object or f.role == .derived or g.field(o, f.name) != f) continue;
-        const at = g.rt.r.fieldOf(o, f.name) orelse continue;
+        const at = g.cx.rt.r.fieldOf(o, f.name) orelse continue;
         if (@as(*align(1) const u32, @ptrCast(at.ptr)).* == value) return f.name;
     }
     return null;

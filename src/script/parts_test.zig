@@ -179,7 +179,7 @@ test "rules on arcs, between points, and turned a long way at once" {
         try t.set(&.{.{ "slot.turn", turn }});
         try t.expect(area, null);
     }
-    const tip = try t.p.r.gom.rt.read(t.p.object, "tip");
+    const tip = try t.p.r.gom.cx.read(t.p.object, "tip");
     try testing.expectApproxEqAbs(20, std.mem.bytesToValue(f64, tip.bytes), 1e-6);
 }
 
@@ -218,7 +218,7 @@ test "a composite's sizes, sides and counts follow, and a change that cannot be 
         }
     }.f;
     try t.expect(flat(40, 3, 6, 10), null);
-    const corner = try t.p.r.gom.rt.read(t.p.object, "corner");
+    const corner = try t.p.r.gom.cx.read(t.p.object, "corner");
     try testing.expectApproxEqAbs(-17, std.mem.bytesToValue(f64, corner.bytes), 1e-6);
 
     // Made again with another count, more and fewer, and with new sizes.
@@ -226,7 +226,7 @@ test "a composite's sizes, sides and counts follow, and a change that cannot be 
     try t.expect(flat(40, 3, 8, 10), null);
     try t.set(&.{ .{ "flat.n", "3" }, .{ "flat.w", "44" }, .{ "flat.across", "8" } });
     try t.expect(flat(44, 3, 3, 8), null);
-    const n = try t.p.r.gom.rt.read(t.p.object, "sides");
+    const n = try t.p.r.gom.cx.read(t.p.object, "sides");
     try testing.expectEqual(3, std.mem.bytesToValue(i32, n.bytes));
 
     // No such polygon; then one whose other rules cannot hold. It is still
@@ -292,7 +292,7 @@ test "slots, turned rectangles, arrays, and any composite by its name" {
     }
     const read = struct {
         fn f(x: *Trial, name: []const u8) !f64 {
-            return std.mem.bytesToValue(f64, (try x.p.r.gom.rt.read(x.p.object, name)).bytes);
+            return std.mem.bytesToValue(f64, (try x.p.r.gom.cx.read(x.p.object, name)).bytes);
         }
     }.f;
     for ([_][]const u8{ "4", "5", "2" }, [_]f64{ 4, 5, 2 }) |n, v| {

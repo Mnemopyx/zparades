@@ -120,7 +120,7 @@ pub const Part = struct {
             const f = g.field(o, name) orelse return null;
             if (names.peek() == null) return .{ o, f };
             if (f.holds != .ref) return null;
-            const v = g.rt.read(o, name) catch return null;
+            const v = g.cx.read(o, name) catch return null;
             o = std.mem.bytesToValue(gom4z.RefSlot, v.bytes).get() orelse return null;
         }
         return null;
@@ -128,10 +128,10 @@ pub const Part = struct {
 
     /// Several changed as one: between these nothing is worked out.
     pub fn begin(p: *Part) void {
-        p.r.world.txns.begin();
+        p.r.world.cx.txns.begin();
     }
     pub fn commit(p: *Part) void {
-        p.r.world.txns.end();
+        p.r.world.cx.txns.end();
     }
 
     pub const SetError = error{ NoSuchParameter, NotAParameter } || castle_wamr.gom.Error;
@@ -164,7 +164,7 @@ pub const Part = struct {
                 }
                 try w.writeByte('\n');
             } else if (f.holds == .ref and f.role == .plain) {
-                const v = try g.rt.read(o, f.name);
+                const v = try g.cx.read(o, f.name);
                 const to = std.mem.bytesToValue(gom4z.RefSlot, v.bytes).get() orelse continue;
                 const path = try std.fmt.allocPrint(p.arena.allocator(), "{s}{s}.", .{ before, f.name });
                 try p.describeIn(to, path, deep + 1, w);
@@ -178,7 +178,7 @@ pub const Part = struct {
         for (p.shapes) |*s| {
             s.why = try p.read(p.object, s.name);
             if (s.why != null) fine = false;
-            const v = p.r.world.react.last(p.object, s.name) orelse continue;
+            const v = p.r.world.cx.last(p.object, s.name) orelse continue;
             s.solid = p.solidAt(std.mem.bytesToValue(u32, v.bytes));
         }
         return fine;
@@ -198,7 +198,7 @@ pub const Part = struct {
         p.host.err_len = 0;
         p.r.call.out = &p.said.writer;
         defer p.r.call.out = outer;
-        _ = p.r.gom.rt.read(o, name) catch |e| {
+        _ = p.r.gom.cx.read(o, name) catch |e| {
             if (e == error.OutOfMemory) return e;
             p.sketches.stopped();
             try p.r.stopped();
