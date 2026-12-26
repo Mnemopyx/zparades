@@ -1,67 +1,51 @@
 // A hinge that opens: two leaves that turn on one pin.
-// zparades hinge.ts side.open=120deg -o hinge.step
+// zparades hinge.ts open=120deg -o hinge.step
 import { $prop, $derived, mm, deg, Length, Angle } from "gom4z";
-import { Circle, Part, Rect, Sketch, Solid, direction, fix, on, radius, size, tangent } from "zparades";
+import { Hole, Part, Ray, Rect, Sketch, Solid, fix, size } from "zparades";
 
-/// The hinge seen along its pin, which is at (0, 0). Each leaf lies against
-/// the barrel; the left one stays, and the right one turns.
-@gom class Side extends Sketch {
-  open: Angle = $prop(180 * deg, 0 * deg, 180 * deg);
+/// The section of a leaf, beside the pin, which is at (0, 0): its top is
+/// level with the top of the barrel.
+@gom class LeafSection extends Sketch {
   wide: Length = $prop(30 * mm, 10 * mm);
   thick: Length = $prop(3 * mm, 1 * mm);
   barrel: Length = $prop(5 * mm, 2 * mm); // its radius
-  pin: Length = $prop(2 * mm, 0.5 * mm);  // its radius
-  play: Length = $prop(0.2 * mm, 0 * mm);
 
-  round: Circle = this.circle(0, 0, 5);
-  bore: Circle = this.circle(0, 0, 2.2);
-  rod: Circle = this.circle(0, 0, 2);
-  // What the other leaf must keep clear of.
-  clear: Circle = this.circle(0, 0, 5.2);
-
-  a: Rect = this.rect(-15, 3.5, 30, 3);
-  b: Rect = this.rect(15, 3.5, 30, 3).turning();
+  plate: Rect = this.rect(15, 3.5, 30, 3);
 
   hold(): void {
-    const middle = this.round.centre;
-    fix(middle, 0, 0);
-    fix(this.bore.centre, 0, 0);
-    fix(this.rod.centre, 0, 0);
-    fix(this.clear.centre, 0, 0);
-    radius(this.round, this.barrel);
-    radius(this.bore, this.pin + this.play);
-    radius(this.rod, this.pin);
-    radius(this.clear, this.barrel + this.play);
-
-    // A leaf starts beside the pin, its top touching the barrel.
-    size(this.a, this.wide, this.thick);
-    tangent(this.a.top, this.round);
-    on(middle, this.a.right);
-    size(this.b, this.wide, this.thick);
-    tangent(this.b.top, this.round);
-    on(middle, this.b.left);
-    direction(this.b.bottom, this.open - 180 * deg); // it swings away from their tops
+    size(this.plate, this.wide, this.thick);
+    fix(this.plate.topLeft, 0, this.barrel);
   }
 }
 
 @gom export class Hinge extends Part {
-  side: Side = new Side();
+  leaf: LeafSection = new LeafSection();
+  open: Angle = $prop(180 * deg, 0 * deg, 180 * deg);
   long: Length = $prop(60 * mm, 10 * mm);
   knuckles: i32 = $prop(5, 3, 15);
+  pin: Length = $prop(2 * mm, 0.5 * mm); // its radius
+  play: Length = $prop(0.2 * mm, 0 * mm); // between what turns
 
-  left: Solid = $derived(this.leaf(this.side.a, 0));
-  right: Solid = $derived(this.leaf(this.side.b, 1));
-  rod: Solid = $derived(this.side.rod.face.extrude(this.long));
+  // The left leaf is made as the right one is, and turned over end for end;
+  // the right one swings away from their tops.
+  left: Solid = $derived(this.makeLeaf((this.knuckles + 1) % 2)
+    .turned(new Ray(0, 0, this.long as f64 / 2, 0, 1, 0), 180 * deg));
+  right: Solid = $derived(this.makeLeaf(1).turned(this.axis(), this.open - 180 * deg));
+  rod: Solid = $derived(Solid.rod(this.axis(), 2 * this.pin, this.long));
+
+  /// What it all turns on.
+  private axis(): Ray { return new Ray(0, 0, 0, 0, 0, 1); }
 
   /// A leaf with every other knuckle, cut away round the other's.
-  private leaf(plate: Rect, first: i32): Solid {
-    const s = this.side, each = this.long / this.knuckles;
-    let leaf = plate.extrude(this.long);
+  private makeLeaf(first: i32): Solid {
+    const each = this.long / this.knuckles, half = this.play / 2;
+    const round = 2 * this.leaf.barrel;
+    let leaf = this.leaf.plate.extrude(this.long);
     for (let i = 0; i < this.knuckles; i++) {
-      const z0 = each * i, z1 = each * (i + 1);
-      if (i % 2 == first) leaf = leaf + s.round.face.extrude(z0 + s.play / 2, z1 - s.play / 2);
-      else leaf = leaf - s.clear.face.extrude(z0 - s.play / 2, z1 + s.play / 2);
+      const at = this.axis().on(each * i);
+      if (i % 2 == first) leaf = leaf + Solid.rod(at.on(half), round, each - this.play);
+      else leaf = leaf - Solid.rod(at.on(-half), round + 2 * this.play, each + this.play);
     }
-    return leaf - s.bore.face.extrude(-1 * mm, this.long + 1 * mm);
+    return leaf.hole(this.axis(), Hole.through(2 * this.pin).loose(this.play));
   }
 }

@@ -329,3 +329,97 @@ test "what a composite leaves free, and what it has not, is said by name" {
     try t.set(&.{.{ "flat.part", "2" }});
     try t.expect(20, "it has no r");
 }
+
+/// A block 40 × 30 × 20 with its corner at the origin, and what is done to it.
+fn holed(comptime done: []const u8) []const u8 {
+    return
+    \\import { $prop, $derived, mm, deg, Length } from "gom4z";
+    \\import { Hole, Part, Point, Ray, Rect, Sketch, Solid, fix } from "zparades";
+    \\@gom class Base extends Sketch {
+    \\  edge: Rect = this.rect(20, 15, 40, 30); at: Point = this.point(9, 9);
+    \\  hold(): void { fix(this.edge.bottomLeft, 0, 0); fix(this.edge.topRight, 40, 30); fix(this.at, 10, 12); }
+    \\}
+    \\@gom export class Block extends Part {
+    \\  base: Base = new Base(); d: Length = $prop(6 * mm); deep: Length = $prop(8 * mm); wide: Length = $prop(10 * mm);
+    \\  solid: Solid = $derived(this.go());
+    \\  go(): Solid { const s = this.base.edge.extrude(20 * mm), at = this.base.at; return
+++ " " ++ done ++ "; } }";
+}
+
+/// What is left of the block; `taken` in pi mm³.
+fn blockLess(taken: f64) f64 {
+    return 24000 - std.math.pi * taken;
+}
+
+fn expectHoled(comptime done: []const u8, taken: f64) !void {
+    var t: Trial = undefined;
+    try t.start(holed(done));
+    defer t.end();
+    try t.expect(blockLess(taken), null);
+}
+
+test "holes take what they should" {
+    const tan = std.math.tan(std.math.degreesToRadians(59.0));
+    // Through, from a sketch's point, a place on the top, the bottom, a side.
+    try expectHoled("s.hole(at, Hole.through(this.d))", 9 * 20);
+    try expectHoled("s.hole(at.down(20 * mm), Hole.through(this.d))", 9 * 20);
+    try expectHoled("s.hole(at.up(), Hole.through(this.d))", 9 * 20);
+    try expectHoled("s.hole(new Ray(0, 15, 10, 1, 0, 0), Hole.through(this.d))", 9 * 40);
+    // From the middle of it, only what is ahead.
+    try expectHoled("s.hole(at.down(15 * mm), Hole.through(this.d))", 9 * 15);
+    // Blind, with a flat end and a drill's: its point is beyond its depth.
+    try expectHoled("s.hole(at.down(20 * mm), Hole.blind(this.d, this.deep))", 9 * 8);
+    try expectHoled("s.hole(at.down(20 * mm), Hole.blind(this.d, this.deep).point())", 9 * 8 + 3.0 * 3.0 / tan);
+    try expectHoled("s.hole(at.down(20 * mm), Hole.blind(this.d, this.deep).point(90 * deg))", 9 * 8 + 9);
+    // Wider where it starts.
+    try expectHoled("s.hole(at.down(20 * mm), Hole.through(this.d).counterbore(this.wide, 4 * mm))", 25 * 4 + 9 * 16);
+    try expectHoled("s.hole(at.up(), Hole.blind(this.d, this.deep).counterbore(this.wide, 4 * mm))", 25 * 4 + 9 * 4);
+    // A cone 10 wide to 6 wide at 90 degrees is 2 deep.
+    try expectHoled("s.hole(at.down(20 * mm), Hole.through(this.d).countersink(this.wide))", (25.0 + 15 + 9) * 2.0 / 3.0 + 9 * 18);
+    // Looser, and several: apart, and across each other.
+    try expectHoled("s.hole(at.down(20 * mm), Hole.through(this.d).loose(1 * mm))", 16 * 20);
+    try expectHoled("s.hole([at.up(), new Ray(30, 12, 20, 0, 0, -1)], Hole.through(this.d))", 2 * 9 * 20);
+    // Two that cross at right angles share Steinmetz's solid, 16 r³ / 3.
+    try expectHoled("s.hole([at.up(), new Ray(0, 12, 10, 1, 0, 0)], Hole.through(this.d))", 9 * 20 + 9 * 40 - 16 * 27.0 / 3 / std.math.pi);
+    // A rod put back in.
+    try expectHoled("s.hole(at, Hole.through(this.d)) + Solid.rod(at.up(5 * mm), this.d, 10 * mm)", 9 * 10);
+}
+
+test "a solid turns about any line" {
+    // End for end about a line through its middle: where it was.
+    try expectHoled("s & s.turned(new Ray(20, 15, 10, 0, 1, 0), 180 * deg)", 0);
+    // A quarter about an edge along y, from under it: off it but for the edge, then back.
+    try expectHoled("s & s.turned(new Ray(0, 0, 0, 0, 1, 0), 90 * deg).turned(new Ray(0, 0, 0, 0, 1, 0), -90 * deg)", 0);
+    // Anticlockwise seen from where it points: about x, y goes to z.
+    try expectHoled("s & s.turned(new Ray(0, 0, 0, 1, 0, 0), 90 * deg).moved(0, 20, 0)", 24000.0 / std.math.pi - 40.0 * 20 * 20 / std.math.pi);
+}
+
+test "a hole that cannot be made says why, and the part keeps what it was" {
+    var t: Trial = undefined;
+    try t.start(holed("s.hole(at.down(20 * mm), Hole.blind(this.d, this.deep).counterbore(this.wide, 4 * mm))"));
+    defer t.end();
+    const was = blockLess(25 * 4 + 9 * 4);
+    try t.expect(was, null);
+    try t.set(&.{.{ "wide", "5 mm" }});
+    try t.expect(was, "a counterbore or countersink is wider than its hole");
+    try t.set(&.{ .{ "wide", "10 mm" }, .{ "deep", "3 mm" } });
+    try t.expect(was, "a counterbore or countersink is not as deep as its hole");
+    try t.set(&.{ .{ "d", "0 mm" }, .{ "deep", "8 mm" } });
+    try t.expect(was, "a hole needs a diameter");
+    try t.set(&.{.{ "d", "6 mm" }});
+    try t.expect(was, null);
+}
+
+fn expectNoHole(comptime done: []const u8, why: []const u8) !void {
+    var t: Trial = undefined;
+    try t.start(holed(done));
+    defer t.end();
+    try testing.expect(!try t.p.update());
+    try testing.expectEqualStrings(why, t.p.shapes[0].why.?);
+}
+
+test "holes that go nowhere" {
+    try expectNoHole("s.hole(at.up(20 * mm), Hole.through(this.d))", "a hole goes away from the solid");
+    try expectNoHole("s.hole(new Ray(80, 0, 20, 0, 0, -1), Hole.through(this.d))", "the hole meets nothing of the solid");
+    try expectNoHole("s.hole(at, Hole.blind(this.d, this.deep))", "a hole that is not the same all the way through needs to know where it starts and which way it goes");
+}

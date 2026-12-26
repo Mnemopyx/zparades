@@ -3,7 +3,7 @@
 // zparades composites.ts face.sides=8 face.screws=6 -o mount.step
 import { $prop, $derived, mm, deg, Length, Angle } from "gom4z";
 import {
-  Part, Path, PolarArray, RectArray, RegularPolygon, RoundRect, Sketch, Slot, Solid,
+  Hole, Part, Path, PolarArray, Ray, RectArray, RegularPolygon, RoundRect, Sketch, Slot, Solid,
   columns, direction, distance, fix, length, level, radius, sides, size,
 } from "zparades";
 
@@ -57,11 +57,9 @@ import {
   private make(): Solid {
     const f = this.face, low = -1 * mm, high = this.thick + 1 * mm;
     let made = f.edge.extrude(this.thick) - f.nut.extrude(this.thick / 2, high) - f.grip.extrude(low, high);
-    const screw = Path.new(-1.5, 0).arcAbout(0, 0, 1.5, 0).arcAbout(0, 0, -1.5, 0).close().extrude(low, high);
-    for (let i = 0; i < f.screws; i++) {
-      const at = f.ring.ray(i).end;
-      made = made - screw.moved(at.x, at.y);
-    }
+    const screws: Ray[] = [];
+    for (let i = 0; i < f.screws; i++) screws.push(f.ring.ray(i).end.down(this.thick));
+    made = made.hole(screws, Hole.through(3 * mm).countersink(5 * mm));
     const vent = Path.new(-2.5, -2.5).lineTo(2.5, -2.5).lineTo(2.5, 2.5).lineTo(-2.5, 2.5).close().extrude(low, high);
     for (let i = 0; i < f.vents.columns; i++) for (let j = 0; j < f.vents.rows; j++) {
       const at = f.vents.cell(i, j);

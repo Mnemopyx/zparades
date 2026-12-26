@@ -80,17 +80,25 @@ A part with parameters is a class (2026-12-25; `examples/script`: `parametric-pl
 @gom class Profile extends Sketch {
   width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
   edge: Rect = this.rect(30, 20, 60, 40);
-  hold(): void { fix(this.edge.bottomLeft, 0, 0); size(this.edge, this.width, 40 * mm); }
+  mount: Point = this.point(20, 20);
+  hold(): void {
+    fix(this.edge.bottomLeft, 0, 0); size(this.edge, this.width, 40 * mm);
+    distance(this.mount, this.edge.left, 20 * mm); distance(this.mount, this.edge.bottom, 20 * mm);
+  }
 }
 @gom export class Plate extends Part {
   outline: Profile = new Profile();
   thick: Length = $prop(5 * mm);
-  solid: Solid = $derived(this.outline.face.extrude(this.thick).edges(Axis.Z).fillet(4));
+  solid: Solid = $derived(this.outline.edge.extrude(this.thick).edges(Axis.Z).fillet(4)
+    .hole(this.outline.mount, Hole.through(8 * mm)));
 }
 ```
 
 - **A path is a value.** Each step gives a new one and fills in the empty `Line` or `Arc` it is passed, so two paths can go on from the same start. `Path.new(x, y)` starts a free one, `this.path(x, y)` one of a sketch.
 - **A sketch's fields draw it once, roughly; `hold()` gives its rules:** `fix`, `join`, `on`, `level`, `upright`, `parallel`, `perpendicular`, `distance`, `distanceX`, `distanceY`, `length`, `radius`, `diameter`, `angle`, `direction`, `tangent`, `equal`, `symmetric`. `hold()` is asked again when a value it read has changed, and the sketch is solved from where it was, moving no more than the rules ask. What they leave free is told when the script is run.
+- **Sketches give profiles and places; operations on solids make the shape** (Mnemopyx, 2026-12-26). A sketch is for what a precise profile is good for, and for where things go; a hole, a bar or a turn is made in space, not drawn as circles seen from one end.
+- **A hole** is what it is (`Hole`) made where it goes (a `Ray`: a place in space and a direction, where the hole starts and which way it goes). `solid.hole(at.down(z), Hole.through(d))`; `at.up(z)` and `at.down(z)` are the rays from a sketch's point, `new Ray(x, y, z, dx, dy, dz)` any other, and an array of them makes the same hole at each. A point alone does for a plain hole all the way through. Its options are divided as FreeCAD's Part Design Hole has them: `Hole.through(d)` or `Hole.blind(d, depth)`, whose end is flat or `.point(118 * deg)` (beyond the depth); `.counterbore(d, depth)` or `.countersink(d, 90 * deg)` where it starts; `.loose(play)` wider all round. Each gives a new `Hole`. Threads, the sizes that clear a screw, tapers and counterdrills are not there.
+- `Solid.rod(ray, d, length)` is a round bar, `solid.turned(ray, angle)` a copy turned about a line.
 - **Composites are drawn whole** (Mnemopyx, 2026-12-26), and are the ones an editor draws (`constraint/objects.zig`, `sketch/library.zig`). Each is drawn about a middle, and its parts are lines, arcs and points for rules like any other:
 
   | In a sketch | Its parts | Its rules |

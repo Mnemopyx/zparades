@@ -47,6 +47,9 @@ pub const Engine = struct {
             .roundAlong = roundAlong,
             .section = section,
             .cutFaces = cutFaces,
+            .hole = hole,
+            .rod = rod,
+            .turn = turn,
             .compound = compound,
             .roundAt = roundAt,
             .valid = valid,
@@ -279,6 +282,18 @@ pub const Engine = struct {
         defer arena.deinit();
         const fs = try read.runsOf(arena.allocator(), faces, null);
         return e.tracked(&.{x}, null, solid.cutFaces, .{ shape(x), plane(p), fs, d0, d1 });
+    }
+
+    fn hole(ctx: ?*anyopaque, x: Solid, rays: []const topo.block.Ray, h: topo.block.Hole) anyerror!Solid {
+        return of(ctx).tracked(&.{x}, null, solid.bore, .{ shape(x), rays, h });
+    }
+
+    fn rod(ctx: ?*anyopaque, ray: topo.block.Ray, diameter: f64, length: f64) anyerror!Solid {
+        return of(ctx).tracked(&.{}, null, solid.rod, .{ ray, diameter, length });
+    }
+
+    fn turn(ctx: ?*anyopaque, x: Solid, ray: topo.block.Ray, angle: f64) anyerror!Solid {
+        return of(ctx).tracked(&.{x}, null, solid.turn, .{ shape(x), ray, angle });
     }
 
     fn compound(ctx: ?*anyopaque, parts: []const Solid) anyerror!Solid {

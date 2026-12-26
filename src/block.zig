@@ -101,6 +101,12 @@ pub const Solids = struct {
     /// Faces drawn on a plane swept along its normal from d0 to d1 and cut
     /// out of the solid.
     cutFaces: ?*const fn (ctx: ?*anyopaque, s: Solid, plane: Plane, faces: []const Face, d0: f64, d1: f64) anyerror!Solid = null,
+    /// A copy with a hole along each of `rays`.
+    hole: ?*const fn (ctx: ?*anyopaque, s: Solid, rays: []const Ray, h: Hole) anyerror!Solid = null,
+    /// A round bar from the start of `ray`, `length` along it.
+    rod: ?*const fn (ctx: ?*anyopaque, ray: Ray, diameter: f64, length: f64) anyerror!Solid = null,
+    /// A copy turned about `ray` by `angle` radians.
+    turn: ?*const fn (ctx: ?*anyopaque, s: Solid, ray: Ray, angle: f64) anyerror!Solid = null,
     /// The parts as one solid, unjoined (a compound); the parts are kept.
     compound: ?*const fn (ctx: ?*anyopaque, parts: []const Solid) anyerror!Solid = null,
     /// A copy with every edge lying in the plane z rounded to radius
@@ -137,6 +143,29 @@ pub const Plane = struct {
     o: [3]f64,
     x: [3]f64,
     n: [3]f64,
+};
+
+/// A place in space and the way on from it (of any length but 0).
+pub const Ray = struct { o: [3]f64, d: [3]f64 };
+
+/// A hole's options, divided as FreeCAD's Hole has them: how wide, how
+/// deep and with what end, and what is cut where it starts (Mnemopyx,
+/// 2026-12-26). Threads and clearances are not there yet.
+pub const Hole = struct {
+    diameter: f64,
+    /// Where its full width ends; 0: through all that is ahead of it.
+    depth: f64 = 0,
+    /// Through all that is behind where it starts too.
+    both: bool = false,
+    /// The angle of the point a drill leaves beyond its depth; 0: flat.
+    point: f64 = 0,
+    cut: Cut = .none,
+    cut_diameter: f64 = 0,
+    /// A counterbore's; a countersink's follows from its angle.
+    cut_depth: f64 = 0,
+    cut_angle: f64 = 0,
+
+    pub const Cut = enum { none, counterbore, countersink };
 };
 
 /// Which face an operation made, by what made it: an extrusion's or a
@@ -957,6 +986,22 @@ pub const ops = struct {
         if (!(d1 > d0)) return error.Degenerate;
         return (eng.cutFaces orelse return error.Unsupported)(eng.ctx, s, plane, faces, d0, d1);
     }
+    fn rayAt(ns: []const f64) error{Degenerate}!Ray {
+        if (ns.len != 6 or !(ns[3] * ns[3] + ns[4] * ns[4] + ns[5] * ns[5] > 0)) return error.Degenerate;
+        return .{ .o = ns[0..3].*, .d = ns[3..6].* };
+    }
+    pub fn hole(eng: Solids, a: Allocator, s: Solid, rays: []const f64, diameter: f64, depth: f64, both: bool, point: f64, cut_: Hole.Cut, cut_diameter: f64, cut_depth: f64, cut_angle: f64) anyerror!Solid {
+        if (rays.len % 6 != 0) return error.Degenerate;
+        const rs = try a.alloc(Ray, rays.len / 6);
+        for (rs, 0..) |*r, i| r.* = try rayAt(rays[6 * i ..][0..6]);
+        return (eng.hole orelse return error.Unsupported)(eng.ctx, s, rs, .{ .diameter = diameter, .depth = depth, .both = both, .point = point, .cut = cut_, .cut_diameter = cut_diameter, .cut_depth = cut_depth, .cut_angle = cut_angle });
+    }
+    pub fn rod(eng: Solids, ray: []const f64, diameter: f64, length: f64) anyerror!Solid {
+        return (eng.rod orelse return error.Unsupported)(eng.ctx, try rayAt(ray), diameter, length);
+    }
+    pub fn turnSolid(eng: Solids, s: Solid, ray: []const f64, angle: f64) anyerror!Solid {
+        return (eng.turn orelse return error.Unsupported)(eng.ctx, s, try rayAt(ray), angle);
+    }
     pub fn compound(eng: Solids, parts: []const Solid) anyerror!Solid {
         return (eng.compound orelse return error.Unsupported)(eng.ctx, parts);
     }
@@ -1366,6 +1411,46 @@ pub const api = [_]Binding{
             .{ .name = "faces", .description = "The faces, in the plane's u, v." },
             .{ .name = "d0", .description = "Start along the normal.", .dimension = .length },
             .{ .name = "d1", .description = "End along the normal, beyond the start.", .dimension = .length },
+        },
+    }),
+    bind("hole", .{
+        .name = "solids.hole",
+        .domain = .solids,
+        .title = "Holes in a solid",
+        .description = "A copy with a hole along each of some lines, all the same: plain, or with a counterbore or countersink where it starts.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "rays", .description = "Where each starts and its direction: 6 numbers a hole." },
+            .{ .name = "diameter", .description = "How wide.", .dimension = .length },
+            .{ .name = "depth", .description = "How far its full width goes; 0: through all.", .dimension = .length },
+            .{ .name = "both", .description = "true: through what is behind where it starts too." },
+            .{ .name = "point", .description = "The angle of the point a drill leaves beyond the depth, radians; 0: flat." },
+            .{ .name = "cut", .description = "What it has where it starts." },
+            .{ .name = "cut_diameter", .description = "How wide that is; 0 for none.", .dimension = .length },
+            .{ .name = "cut_depth", .description = "How deep a counterbore is.", .dimension = .length },
+            .{ .name = "cut_angle", .description = "A countersink's whole angle, radians." },
+        },
+    }),
+    bind("rod", .{
+        .name = "solids.rod",
+        .domain = .solids,
+        .title = "Rod",
+        .description = "A round bar along a line.",
+        .params = &.{
+            .{ .name = "ray", .description = "Where it starts and its direction: 6 numbers." },
+            .{ .name = "diameter", .description = "How wide.", .dimension = .length },
+            .{ .name = "length", .description = "How long.", .dimension = .length },
+        },
+    }),
+    bind("turnSolid", .{
+        .name = "solids.turn",
+        .domain = .solids,
+        .title = "Turn a solid",
+        .description = "A copy turned about a line, anticlockwise seen from where it points.",
+        .params = &.{
+            .{ .name = "solid", .description = "The solid." },
+            .{ .name = "ray", .description = "A place on the line and its direction: 6 numbers." },
+            .{ .name = "angle", .description = "How far, radians." },
         },
     }),
     bind("compound", .{

@@ -721,6 +721,152 @@ pub fn cutFaces(s: *const Shape, plane: Plane, faces: []const []const []const Se
     return cut(s, &all);
 }
 
+// Holes and rods: what is round about a line in space, with no sketch of
+// it (Mnemopyx, 2026-12-26: sketches give profiles and positions, and
+// operations on solids make the shape).
+
+pub const Ray = topo.block.Ray;
+pub const Hole = topo.block.Hole;
+
+/// How far along `ray` the furthest corner of the box round `s` is.
+fn reachAlong(s: *const Shape, ray: Ray, back: bool) Error!f64 {
+    const b = (try s.box()) orelse return 1;
+    const u = scale3(unit(ray.d), if (back) -1 else 1);
+    var far: f64 = 0;
+    for (0..8) |i| {
+        const p: [3]f64 = .{ b[if (i & 1 == 0) 0 else 3], b[if (i & 2 == 0) 1 else 4], b[if (i & 4 == 0) 2 else 5] };
+        far = @max(far, dot3(add3(p, scale3(ray.o, -1)), u));
+    }
+    return far + 1;
+}
+
+/// What is within `profile` turned all the way round `ray`: its points are
+/// (from the line, along it), anticlockwise, the first and last on the line.
+fn turned(ray: Ray, profile: []const Point) Error!Shape {
+    if (!(norm3(ray.d) > 0)) return error.Degenerate;
+    const u = unit(ray.d);
+    // Any direction across it.
+    const least: [3]f64 = if (@abs(u[0]) < 0.9) .{ 1, 0, 0 } else .{ 0, 1, 0 };
+    const f: Frame = .{ .o = ray.o, .x = unit(cross3(u, least)), .y = u };
+    var segs: [8]Segment = undefined;
+    for (profile, 0..) |p, i| segs[i] = .{ .line = .{ p, profile[(i + 1) % profile.len] } };
+    var prof = try faceAsGiven(f, &.{segs[0..profile.len]}, null, undefined);
+    defer prof.deinit();
+    const ax: d.gp_Ax1 = .{ .loc = pnt(ray.o[0], ray.o[1], ray.o[2]), .vdir = try gpDir(u) };
+    var op: d.BRepPrimAPI_MakeRevol = undefined;
+    try op.init(shapeOf(&prof), &ax, 2 * std.math.pi, false);
+    defer op.deinit();
+    return madeBy(&op, "turning a profile about a line");
+}
+
+/// A round bar from the start of `ray`, `length` along it.
+pub fn rod(ray: Ray, diameter: f64, length: f64) Error!Shape {
+    if (!(diameter > 0)) return notDone("a rod needs a diameter");
+    if (!(length > 0)) return notDone("a rod needs a length");
+    const r = diameter / 2;
+    return turned(ray, &.{ .{ .x = 0, .y = 0 }, .{ .x = r, .y = 0 }, .{ .x = r, .y = length }, .{ .x = 0, .y = length } });
+}
+
+/// `s` with a hole along each of `rays`, all the same. A ray starts where
+/// its hole does: what the solid has before that stays.
+pub fn bore(s: *const Shape, rays: []const Ray, h: Hole) Error!Shape {
+    const through = h.depth == 0;
+    if (rays.len == 0) return notDone("no place for a hole");
+    if (!(h.diameter > 0)) return notDone("a hole needs a diameter");
+    if (!(h.depth >= 0)) return notDone("a hole's depth is below 0");
+    if (h.both and (!through or h.cut != .none)) return notDone("a hole that is not the same all the way through needs to know where it starts and which way it goes");
+    if (!through and h.point != 0 and !(h.point > 0 and h.point < std.math.pi)) return notDone("a drill's point is between 0 and 180 degrees");
+    const r = h.diameter / 2;
+    // From the line out and along: what the wide part at its start is.
+    const wide = h.cut_diameter / 2;
+    const deep = switch (h.cut) {
+        .none => 0,
+        .counterbore => h.cut_depth,
+        .countersink => if (h.cut_angle > 0 and h.cut_angle < std.math.pi) (wide - r) / @tan(h.cut_angle / 2) else return notDone("a countersink's angle is between 0 and 180 degrees"),
+    };
+    if (h.cut != .none) {
+        if (!(wide > r)) return notDone("a counterbore or countersink is wider than its hole");
+        if (!(deep > 0)) return notDone("a counterbore needs a depth");
+        if (!through and !(deep < h.depth)) return notDone("a counterbore or countersink is not as deep as its hole");
+    }
+    const whole = try s.volume();
+    var made = s.clone();
+    errdefer made.deinit();
+    // Holes that keep clear of each other are cut at once.
+    const once = clear(rays, 2 * @max(r, wide));
+    var tools: Compound = undefined;
+    try tools.init();
+    defer tools.deinit();
+    for (rays) |ray| {
+        var from: f64 = 0;
+        const to = if (through) try reachAlong(s, ray, false) else h.depth;
+        if (h.both) from = -try reachAlong(s, ray, true);
+        if (through and !(to > @max(deep, 1) + 1e-6)) return notDone("a hole goes away from the solid");
+        var pts: [7]Point = undefined;
+        var n: usize = 0;
+        const add = struct {
+            fn f(all: *[7]Point, k: *usize, x: f64, y: f64) void {
+                all[k.*] = .{ .x = x, .y = y };
+                k.* += 1;
+            }
+        }.f;
+        add(&pts, &n, 0, from);
+        if (h.cut != .none) add(&pts, &n, wide, 0);
+        if (h.cut == .counterbore) add(&pts, &n, wide, deep);
+        add(&pts, &n, r, if (h.cut == .none) from else deep);
+        add(&pts, &n, r, to);
+        add(&pts, &n, 0, if (!through and h.point > 0) to + r / @tan(h.point / 2) else to);
+        var tool = try turned(ray, pts[0..n]);
+        defer tool.deinit();
+        if (once) {
+            try tools.add(&tool.s);
+        } else {
+            const next = try cut(&made, &tool);
+            made.deinit();
+            made = next;
+        }
+    }
+    if (once) {
+        var all = tools.finish();
+        defer all.deinit();
+        const next = try cut(&made, &all);
+        made.deinit();
+        made = next;
+    }
+    if (whole - try made.volume() < 1e-9 * whole) return notDone("the hole meets nothing of the solid");
+    return made;
+}
+
+/// Whether holes `width` across along `rays`, all one way, keep clear of
+/// each other.
+fn clear(rays: []const Ray, width: f64) bool {
+    for (rays, 0..) |a, i| for (rays[i + 1 ..]) |b| {
+        const u = unit(a.d);
+        if (norm3(cross3(u, unit(b.d))) > 1e-9) return false;
+        if (norm3(cross3(add3(b.o, scale3(a.o, -1)), u)) < width + 1e-6) return false;
+    };
+    return true;
+}
+
+/// A copy of `s` turned about `ray`, anticlockwise seen from where it points.
+pub fn turn(s: *const Shape, ray: Ray, angle: f64) Error!Shape {
+    if (!(norm3(ray.d) > 0)) return error.Degenerate;
+    const u = unit(ray.d);
+    const least: [3]f64 = if (@abs(u[0]) < 0.9) .{ 1, 0, 0 } else .{ 0, 1, 0 };
+    const x = unit(cross3(u, least));
+    const y = cross3(u, x);
+    const now: Plane = .{ .o = ray.o, .x = x, .n = u };
+    const then: Plane = .{ .o = ray.o, .x = add3(scale3(x, @cos(angle)), scale3(y, @sin(angle))), .n = u };
+    // Into the frame it has now, and out of the one it gets.
+    var into = d.gp_Trsf.init();
+    try into.SetTransformation(&try now.ax3());
+    var t = d.gp_Trsf.init();
+    try t.SetTransformation(&try then.ax3());
+    try t.Invert();
+    try t.Multiply(&into);
+    return transform(s, &t);
+}
+
 /// A solid's edges, numbered from 0 as `fillet` and `chamfer` take them:
 /// each one's ends and middle point (along its parameter), for picking.
 pub const EdgeInfo = struct {

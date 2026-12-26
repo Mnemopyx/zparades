@@ -42,6 +42,9 @@ import { mm, deg, $derived } from "gom4z";
 @external("zparades", "round_at") declare function g_round_at(s: u32, z: f64, size: f64, chamfer: u32, out: usize): i32;
 @external("zparades", "faces_boolean") declare function g_faces_boolean(a: u32, b: u32, op: u32, out: usize): i32;
 @external("zparades", "cut_faces") declare function g_cut_faces(s: u32, plane: usize, n: usize, face: u32, d0: f64, d1: f64, out: usize): i32;
+@external("zparades", "hole") declare function g_hole(s: u32, rays: usize, n: usize, sizes: usize, six: usize, cut: u32, both: u32, out: usize): i32;
+@external("zparades", "rod") declare function g_rod(ray: usize, six: usize, d: f64, length: f64, out: usize): i32;
+@external("zparades", "turn") declare function g_turn(s: u32, ray: usize, six: usize, angle: f64, out: usize): i32;
 @external("zparades", "volume") declare function g_volume(s: u32, out: usize): i32;
 @external("zparades", "release") declare function g_release(h: u32): i32;
 @external("zparades", "result") declare function g_result(s: u32): i32;
@@ -52,6 +55,7 @@ import { mm, deg, $derived } from "gom4z";
 @external("zparades", "draw_line") declare function g_draw_line(s: u32, who: usize, x0: f64, y0: f64, x1: f64, y1: f64, out: usize): i32;
 @external("zparades", "draw_arc") declare function g_draw_arc(s: u32, who: usize, cx: f64, cy: f64, x0: f64, y0: f64, x1: f64, y1: f64, out: usize): i32;
 @external("zparades", "draw_circle") declare function g_draw_circle(s: u32, who: usize, cx: f64, cy: f64, r: f64, out: usize): i32;
+@external("zparades", "draw_point") declare function g_draw_point(s: u32, who: usize, x: f64, y: f64, out: usize): i32;
 @external("zparades", "sketch_join") declare function g_sketch_join(s: u32, a: u32, aRole: u32, b: u32, bRole: u32): i32;
 @external("zparades", "sketch_guide") declare function g_sketch_guide(s: u32, id: u32): i32;
 @external("zparades", "sketch_hold") declare function g_sketch_hold(s: u32): i32;
@@ -187,6 +191,11 @@ export class Point {
   constructor(public curve: Curve, public role: u32) {}
   get x(): f64<mm> { this.find(); return load<f64>(OUT) as f64<mm>; }
   get y(): f64<mm> { this.find(); return load<f64>(OUT, 8) as f64<mm>; }
+  /// The line up, or down, from it at height `z`.
+  @multi up(z: f64 = 0): Ray { return new Ray(this.x as f64, this.y as f64, z, 0, 0, 1); }
+  @multi up(z: f64<mm>): Ray { return this.up(z as f64); }
+  @multi down(z: f64): Ray { return new Ray(this.x as f64, this.y as f64, z, 0, 0, -1); }
+  @multi down(z: f64<mm>): Ray { return this.down(z as f64); }
   private find(): void { say(g_sketch_point(this.curve.sketch, this.curve.id, this.role, OUT, OUT + 8)); }
 }
 
@@ -444,6 +453,77 @@ export class Box3 {
 
 export enum Axis { X, Y, Z }
 
+/// A place in space and the way on from it: where a hole starts and which
+/// way it goes, or a line to turn about.
+export class Ray {
+  constructor(
+    public x: f64, public y: f64, public z: f64,
+    public dx: f64, public dy: f64, public dz: f64,
+  ) {}
+  /// The same line, starting `d` further on.
+  @multi on(d: f64): Ray {
+    const k = d / Math.sqrt(this.dx * this.dx + this.dy * this.dy + this.dz * this.dz);
+    return new Ray(this.x + k * this.dx, this.y + k * this.dy, this.z + k * this.dz, this.dx, this.dy, this.dz);
+  }
+  @multi on(d: f64<mm>): Ray { return this.on(d as f64); }
+}
+
+/// What a hole is, wherever it goes: how wide, how deep, and what is cut
+/// where it starts. Each step gives a new one:
+/// `Hole.through(5 * mm).counterbore(10 * mm, 4 * mm)`.
+export class Hole {
+  /// Diameter, depth (0: through), point; the wide part's diameter, depth, angle.
+  protected sizes: StaticArray<f64> = [0, 0, 0, 0, 0, 0];
+  protected cut: u32 = 0;
+  protected constructor() {}
+
+  @multi static through(diameter: f64): Hole { return new Hole().with(0, diameter); }
+  @multi static through(diameter: f64<mm>): Hole { return Hole.through(diameter as f64); }
+  /// `depth` is how far its full width goes. Its end is flat, or a `point()`.
+  @multi static blind(diameter: f64, depth: f64): Hole {
+    if (!(depth > 0)) abort("a blind hole needs a depth");
+    return new Hole().with(0, diameter).with(1, depth);
+  }
+  @multi static blind(diameter: f64<mm>, depth: f64<mm>): Hole { return Hole.blind(diameter as f64, depth as f64); }
+
+  /// Ends in the point a drill leaves, beyond its depth.
+  @multi point(angle: f64 = 118): Hole { return this.with(2, angle * Math.PI / 180); }
+  @multi point(angle: f64<deg>): Hole { return this.point(angle as f64); }
+  /// Wider where it starts, for a screw's head.
+  @multi counterbore(diameter: f64, depth: f64): Hole { return this.with(3, diameter, 1).with(4, depth, 1); }
+  @multi counterbore(diameter: f64<mm>, depth: f64<mm>): Hole { return this.counterbore(diameter as f64, depth as f64); }
+  /// The same for a flat head: a cone `diameter` wide where it starts.
+  @multi countersink(diameter: f64, angle: f64 = 90): Hole { return this.with(3, diameter, 2).with(5, angle * Math.PI / 180, 2); }
+  @multi countersink(diameter: f64<mm>, angle: f64<deg> = 90 * deg): Hole { return this.countersink(diameter as f64, angle as f64); }
+  /// Wider by `play` all round, for something its size to turn or slide in.
+  @multi loose(play: f64): Hole { return this.with(0, this.sizes[0] + 2 * play); }
+  @multi loose(play: f64<mm>): Hole { return this.loose(play as f64); }
+
+  /// Made in a solid along these; `both`: also behind where they start.
+  in(solid: Solid, rays: StaticArray<f64>, both: bool = false): Solid {
+    say(g_hole(solid.h, changetype<usize>(rays), <usize>rays.length, changetype<usize>(this.sizes), 6, this.cut, both ? 1 : 0, OUT));
+    return new Solid(load<u32>(OUT));
+  }
+  private with(i: i32, v: f64, cut: u32 = this.cut): Hole {
+    const h = new Hole();
+    for (let k = 0; k < 6; k++) h.sizes[k] = this.sizes[k];
+    h.sizes[i] = v;
+    h.cut = cut;
+    return h;
+  }
+}
+
+/// A ray as the host takes it.
+function numbers(rays: Ray[]): StaticArray<f64> {
+  const n = new StaticArray<f64>(6 * rays.length);
+  for (let i = 0; i < rays.length; i++) {
+    const r = rays[i];
+    n[6 * i] = r.x; n[6 * i + 1] = r.y; n[6 * i + 2] = r.z;
+    n[6 * i + 3] = r.dx; n[6 * i + 4] = r.dy; n[6 * i + 5] = r.dz;
+  }
+  return n;
+}
+
 /// Edges of a solid chosen to be rounded or bevelled, which gives a new solid.
 export class Edges {
   /// All those at height `z`, or where that is NaN those along an axis.
@@ -470,6 +550,28 @@ export class Solid extends Shape {
     return new Solid(handle(g_translate(this.h, dx, dy, dz, OUT), "translate"));
   }
   @multi moved(dx: f64<mm>, dy: f64<mm>, dz: f64<mm> = 0): Solid { return this.moved(dx as f64, dy as f64, dz as f64); }
+  /// A round bar `length` long.
+  @multi static rod(along: Ray, diameter: f64, length: f64): Solid {
+    const n = numbers([along]);
+    say(g_rod(changetype<usize>(n), 6, diameter, length, OUT));
+    return new Solid(load<u32>(OUT));
+  }
+  @multi static rod(along: Ray, diameter: f64<mm>, length: f64<mm>): Solid { return Solid.rod(along, diameter as f64, length as f64); }
+  /// With a hole that starts where the ray does and goes its way.
+  @multi hole(along: Ray, h: Hole): Solid { return h.in(this, numbers([along])); }
+  /// The same hole along each.
+  @multi hole(along: Ray[], h: Hole): Solid { return h.in(this, numbers(along)); }
+  /// Straight up and down through all of it, at a point of a sketch. Any
+  /// other hole has to be told where it starts: `at.down(z)`.
+  @multi hole(at: Point, h: Hole): Solid { return h.in(this, numbers([at.up()]), true); }
+  @multi hole(at: Place, h: Hole): Solid { return h.in(this, numbers([at.up()]), true); }
+  /// Turned about a line, anticlockwise seen from where it points.
+  @multi turned(about: Ray, angle: f64): Solid {
+    const n = numbers([about]);
+    say(g_turn(this.h, changetype<usize>(n), 6, angle * Math.PI / 180, OUT));
+    return new Solid(load<u32>(OUT));
+  }
+  @multi turned(about: Ray, angle: f64<deg>): Solid { return this.turned(about, angle as f64); }
   /// Its straight edges along an axis.
   edges(along: Axis): Edges { return new Edges(this, along); }
   /// Its edges that lie at height z.
@@ -549,6 +651,16 @@ function place(s: Sketch): u32 {
   @multi circle(x: f64<mm>, y: f64<mm>, r: f64<mm>, into: Circle | null = null): Circle {
     return this.circle(x as f64, y as f64, r as f64, into);
   }
+  /// A place for rules to hold: where a hole goes, say.
+  @multi point(x: f64, y: f64): Point {
+    const p = new Point(new Spot(), ITSELF);
+    say(g_draw_point(this.paper, changetype<usize>(p), x, y, OUT));
+    p.curve.sketch = this.paper;
+    p.curve.id = load<u32>(OUT);
+    p.curve.drawn = true;
+    return p;
+  }
+  @multi point(x: f64<mm>, y: f64<mm>): Point { return this.point(x as f64, y as f64); }
   /// Composites, each about (x, y), drawn roughly as all else is.
   @multi rect(x: f64, y: f64, w: f64, h: f64): Rect { return new Rect(this.paper, x, y, w, h); }
   @multi rect(x: f64<mm>, y: f64<mm>, w: f64<mm>, h: f64<mm>): Rect { return this.rect(x as f64, y as f64, w as f64, h as f64); }
@@ -722,6 +834,10 @@ export class RegularPolygon extends Composite {
 /// Where something is.
 export class Place {
   constructor(public x: f64<mm>, public y: f64<mm>) {}
+  @multi up(z: f64 = 0): Ray { return new Ray(this.x as f64, this.y as f64, z, 0, 0, 1); }
+  @multi up(z: f64<mm>): Ray { return this.up(z as f64); }
+  @multi down(z: f64): Ray { return new Ray(this.x as f64, this.y as f64, z, 0, 0, -1); }
+  @multi down(z: f64<mm>): Ray { return this.down(z as f64); }
 }
 
 /// Equal cells to put things in. It is no part of what is drawn.

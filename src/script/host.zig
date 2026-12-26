@@ -57,6 +57,16 @@
 //!                                           swept along its normal from d0
 //!                                           to d1 (infinite: through all)
 //!                                           and cut out of the solid
+//!   hole(solid, *rays, n, *sizes, 6, cut, both, *solid)
+//!                                           a hole along each ray (6 numbers:
+//!                                           a place and a direction); sizes:
+//!                                           diameter, depth (0: through),
+//!                                           point angle, then the diameter,
+//!                                           depth and angle of what is cut
+//!                                           where it starts (cut 1: a
+//!                                           counterbore, 2: a countersink)
+//!   rod(*ray, 6, diameter, length, *solid)  a round bar
+//!   turn(solid, *ray, 6, angle, *solid)     a copy turned about a line
 //!   volume(solid, *f64)                     its volume, mm³
 //!   release(handle)                         done with it
 //!   result(solid)                           what the script made, given to
@@ -325,6 +335,26 @@ fn hCutFaces(sh: u32, p: F64s, fh: u32, d0: f64, d1: f64, out: OutU32) Status {
     return toHandle("solids.cut_faces", &.{ hd(sh), pl, hd(fh), .{ .num = d0 }, .{ .num = d1 } }, out);
 }
 
+fn hHole(sh: u32, rays: F64s, sizes: F64s, cut: u32, both: u32, out: OutU32) Status {
+    const z = sizes.s;
+    if (z.len != 6) return host().fail("hole: its sizes are 6 numbers", .{});
+    const word: []const u8 = switch (cut) {
+        0 => "none",
+        1 => "counterbore",
+        else => "countersink",
+    };
+    const at = nums(rays) catch return .failed;
+    return toHandle("solids.hole", &.{ hd(sh), at, .{ .num = z[0] }, .{ .num = z[1] }, .{ .word = if (both != 0) "true" else "false" }, .{ .num = z[2] }, .{ .word = word }, .{ .num = z[3] }, .{ .num = z[4] }, .{ .num = z[5] } }, out);
+}
+
+fn hRod(ray: F64s, diameter: f64, length: f64, out: OutU32) Status {
+    return toHandle("solids.rod", &.{ nums(ray) catch return .failed, .{ .num = diameter }, .{ .num = length } }, out);
+}
+
+fn hTurn(sh: u32, ray: F64s, angle: f64, out: OutU32) Status {
+    return toHandle("solids.turn", &.{ hd(sh), nums(ray) catch return .failed, .{ .num = angle } }, out);
+}
+
 fn hVolume(sh: u32, out: OutF64) Status {
     out.p.* = toNum("solids.volume", &.{hd(sh)}) catch |e| return statusOf("volume", e);
     return .ok;
@@ -459,6 +489,9 @@ var natives = [_]c.NativeSymbol{
     sym("faces_count", hFacesCount, "(ii)i"),
     sym("area", hArea, "(ii)i"),
     sym("cut_faces", hCutFaces, "(iiiiFFi)i"),
+    sym("hole", hHole, "(iiiiiiii)i"),
+    sym("rod", hRod, "(iiFFi)i"),
+    sym("turn", hTurn, "(iiiFi)i"),
     sym("volume", hVolume, "(ii)i"),
     sym("release", hRelease, "(i)i"),
     sym("result", hResult, "(i)i"),

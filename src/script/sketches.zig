@@ -178,6 +178,7 @@ pub const Sketches = struct {
         } else try w.writeAll(s.name(d, r.geom) orelse switch (d.s.geometry.items[r.geom].kind) {
             .circle => "a circle",
             .arc => "an arc",
+            .point => "a point",
             else => "a line",
         });
         try w.writeAll(switch (r.role) {
@@ -347,6 +348,12 @@ fn hCircle(id: u32, who: u32, cx: f64, cy: f64, r: f64, out: OutU32) Status {
     const d = open(id) orelse return .failed;
     if (!(r > 0)) return fail("a circle of radius {d}", .{r});
     return drew(d, d.s.addCircle(current.?.arena.allocator(), .{ .x = cx, .y = cy }, r, false), who, out);
+}
+
+/// A place, no part of an outline.
+fn hPointAt(id: u32, who: u32, x: f64, y: f64, out: OutU32) Status {
+    const d = open(id) orelse return .failed;
+    return drew(d, d.s.addPoint(current.?.arena.allocator(), .{ .x = x, .y = y }, true), who, out);
 }
 
 /// Two ends that are one point, whatever the rules say.
@@ -827,6 +834,7 @@ var natives = [_]host.NativeSymbol{
     host.sym("draw_line", hLine, "(iiFFFFi)i"),
     host.sym("draw_arc", hArc, "(iiFFFFFFi)i"),
     host.sym("draw_circle", hCircle, "(iiFFFi)i"),
+    host.sym("draw_point", hPointAt, "(iiFFi)i"),
     host.sym("sketch_join", hJoin, "(iiiii)i"),
     host.sym("sketch_guide", hGuide, "(ii)i"),
     host.sym("sketch_hold", hHold, "(i)i"),
