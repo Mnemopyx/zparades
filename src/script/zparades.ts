@@ -185,6 +185,30 @@ function regionOf(sketch: u32, ids: StaticArray<u32>): Face {
   return new Face(load<u32>(OUT));
 }
 
+/// What a path is drawn in, beside itself. Apart from `Path`, so that a
+/// script with no sketch asks its host for nothing of theirs.
+abstract class Paper {
+  constructor(public sketch: u32) {}
+  abstract line(into: Line | null, x0: f64, y0: f64, x1: f64, y1: f64): u32;
+  /// Anticlockwise.
+  abstract arc(into: Arc | null, cx: f64, cy: f64, x0: f64, y0: f64, x1: f64, y1: f64): u32;
+  /// The end of `a` is the start of `b`, whatever the rules do.
+  abstract join(a: Curve, b: Curve): void;
+  abstract region(ids: StaticArray<u32>): Face;
+}
+class SketchPaper extends Paper {
+  line(into: Line | null, x0: f64, y0: f64, x1: f64, y1: f64): u32 {
+    say(g_draw_line(this.sketch, into ? changetype<usize>(into) : 0, x0, y0, x1, y1, OUT));
+    return load<u32>(OUT);
+  }
+  arc(into: Arc | null, cx: f64, cy: f64, x0: f64, y0: f64, x1: f64, y1: f64): u32 {
+    say(g_draw_arc(this.sketch, into ? changetype<usize>(into) : 0, cx, cy, x0, y0, x1, y1, OUT));
+    return load<u32>(OUT);
+  }
+  join(a: Curve, b: Curve): void { say(g_sketch_join(this.sketch, a.id, endOf(a), b.id, startOf(b))); }
+  region(ids: StaticArray<u32>): Face { return regionOf(this.sketch, ids); }
+}
+
 enum Step { Start, Line, Arc, Cubic }
 
 /// Edges drawn one after another: `Path.new(0, 0).lineTo(60, 0)…`. Each step
@@ -203,35 +227,32 @@ export class Path {
   protected v: f64 = 0;
   protected cw: bool = false;
   protected curve: Curve | null = null;
-  protected constructor(protected sketch: u32, protected before: Path | null, protected step: Step, x: f64, y: f64) {
+  protected constructor(protected paper: Paper | null, protected before: Path | null, protected step: Step, x: f64, y: f64) {
     this.x = x;
     this.y = y;
   }
 
-  @multi static new(x: f64, y: f64): Path { return new Path(0, null, Step.Start, x, y); }
+  @multi static new(x: f64, y: f64): Path { return new Path(null, null, Step.Start, x, y); }
   @multi static new(x: f64<mm>, y: f64<mm>): Path { return Path.new(x as f64, y as f64); }
   /// For `Sketch.path`.
-  static in(sketch: u32, x: f64, y: f64): Path { return new Path(sketch, null, Step.Start, x, y); }
+  static in(sketch: u32, x: f64, y: f64): Path { return new Path(new SketchPaper(sketch), null, Step.Start, x, y); }
 
   @multi lineTo(x: f64, y: f64, into: Line | null = null): Path {
-    return this.line(new Path(this.sketch, this, Step.Line, x, y), into);
+    return this.line(new Path(this.paper, this, Step.Line, x, y), into);
   }
   @multi lineTo(x: f64<mm>, y: f64<mm>, into: Line | null = null): Path { return this.lineTo(x as f64, y as f64, into); }
 
   /// An arc about (cx, cy) to (x, y), anticlockwise unless `cw`.
   @multi arcAbout(cx: f64, cy: f64, x: f64, y: f64, cw: bool = false, into: Arc | null = null): Path {
-    const next = new Path(this.sketch, this, Step.Arc, x, y);
+    const next = new Path(this.paper, this, Step.Arc, x, y);
     next.p = cx;
     next.q = cy;
     next.cw = cw;
     const arc = into ? into : new Arc();
     fresh(arc);
     arc.clockwise = cw;
-    if (this.sketch != 0) {
-      const who = into ? changetype<usize>(into) : 0;
-      say(cw ? g_draw_arc(this.sketch, who, cx, cy, x, y, this.x, this.y, OUT) : g_draw_arc(this.sketch, who, cx, cy, this.x, this.y, x, y, OUT));
-      arc.id = load<u32>(OUT);
-    }
+    const paper = this.paper;
+    if (paper) arc.id = cw ? paper.arc(into, cx, cy, x, y, this.x, this.y) : paper.arc(into, cx, cy, this.x, this.y, x, y);
     this.joined(next, arc);
     return next;
   }
@@ -272,8 +293,8 @@ export class Path {
   }
   @multi tangentArcTo(x: f64<mm>, y: f64<mm>, into: Arc | null = null): Path { return this.tangentArcTo(x as f64, y as f64, into); }
   @multi cubicTo(x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64): Path {
-    if (this.sketch != 0) abort("cubicTo: not in a sketch yet");
-    const next = new Path(0, this, Step.Cubic, x, y);
+    if (this.paper) abort("cubicTo: not in a sketch yet");
+    const next = new Path(null, this, Step.Cubic, x, y);
     next.p = x1;
     next.q = y1;
     next.u = x2;
@@ -293,12 +314,13 @@ export class Path {
     if (Math.hypot(first.x - this.x, first.y - this.y) > 1e-9) last = this.lineTo(first.x, first.y, into);
     else if (into) abort("close: it is back at its start already, and there is no line to fill in");
     const out = new Outline(last);
-    if (this.sketch != 0) out.meet(steps[1]);
+    const paper = this.paper;
+    if (paper) paper.join(last.curve!, steps[1].curve!);
     return out;
   }
   /// The edges, for what is swept along them.
   wire(): Wire {
-    if (this.sketch != 0) abort("wire: not of a sketch's path yet");
+    if (this.paper) abort("wire: not of a sketch's path yet");
     const steps = this.steps();
     const p = handle(g_path_new(OUT), "path_new");
     for (let i = 0; i < steps.length; i++) {
@@ -323,19 +345,19 @@ export class Path {
   private line(next: Path, into: Line | null): Path {
     const l = into ? into : new Line();
     fresh(l);
-    if (this.sketch != 0) {
-      say(g_draw_line(this.sketch, into ? changetype<usize>(into) : 0, this.x, this.y, next.x, next.y, OUT));
-      l.id = load<u32>(OUT);
-    }
+    const paper = this.paper;
+    if (paper) l.id = paper.line(into, this.x, this.y, next.x, next.y);
     this.joined(next, l);
     return next;
   }
   private joined(next: Path, c: Curve): void {
-    c.sketch = this.sketch;
+    const paper = this.paper, last = this.curve;
+    if (paper) {
+      c.sketch = paper.sketch;
+      if (last) paper.join(last, c);
+    }
     c.drawn = true;
     next.curve = c;
-    const last = this.curve;
-    if (this.sketch != 0 && last) say(g_sketch_join(this.sketch, last.id, endOf(last), c.id, startOf(c)));
   }
 }
 
@@ -348,7 +370,7 @@ function endOf(c: Curve): u32 { return c instanceof Arc && (c as Arc).clockwise 
 /// A path that is closed, and so has a region in it.
 export class Outline extends Path {
   constructor(last: Path) {
-    super(last.sketch, last.before, last.step, last.x, last.y);
+    super(last.paper, last.before, last.step, last.x, last.y);
     this.p = last.p;
     this.q = last.q;
     this.u = last.u;
@@ -356,18 +378,14 @@ export class Outline extends Path {
     this.cw = last.cw;
     this.curve = last.curve;
   }
-  /// Its end is its start, whatever a sketch's rules do.
-  meet(first: Path): void {
-    const a = this.curve!, b = first.curve!;
-    say(g_sketch_join(this.sketch, a.id, endOf(a), b.id, startOf(b)));
-  }
   /// The region in it.
   get face(): Face {
-    if (this.sketch == 0) return this.wire().face();
+    const paper = this.paper;
+    if (!paper) return this.wire().face();
     const steps = this.steps();
     const ids = new StaticArray<u32>(steps.length - 1);
     for (let i = 1; i < steps.length; i++) ids[i - 1] = steps[i].curve!.id;
-    return regionOf(this.sketch, ids);
+    return paper.region(ids);
   }
   @multi extrude(z0: f64, z1: f64): Solid { return this.face.extrude(z0, z1); }
   @multi extrude(z0: f64<mm>, z1: f64<mm>): Solid { return this.face.extrude(z0, z1); }
