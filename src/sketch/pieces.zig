@@ -1079,6 +1079,16 @@ const Edge = struct {
     k: Carrier,
     t0: f64,
     t1: f64,
+
+    fn mid(e: Edge) Point {
+        return e.k.at((e.t0 + e.t1) / 2);
+    }
+
+    /// Whether `q`, on or near its curve, is by this part of it.
+    fn has(e: Edge, q: Point) bool {
+        const t = e.k.param(q);
+        return (t >= e.t0 and t < e.t1) or (e.k.closed() and t + 2 * std.math.pi >= e.t0 and t + 2 * std.math.pi < e.t1);
+    }
 };
 
 fn edges(s: *const Sketch, a: Allocator, nodes: *std.ArrayList(Point), which: Which) Allocator.Error![]Edge {
@@ -1187,6 +1197,147 @@ pub fn encloses(s: *const Sketch, a: Allocator, found: []const Found) Allocator.
     if (segs.items.len == 0) return false;
     const ch = try Sketch.chain(a, segs.items);
     return ch.wires.len > 0 and ch.open == 0;
+}
+
+/// A piece that goes when another is taken away (`orphans`): from `p0` to
+/// `p1`, `mid` on it between them. `image`: a copy's, which goes as its
+/// original does.
+pub const Taken = struct { f: Found, p0: Point, p1: Point, mid: Point, image: bool = false };
+
+/// The piece of curve `g` at `q`, and the pieces joined to it, one to the
+/// next, that are on a closed path now and would be on none without it: up
+/// to where a path still closes. The piece itself alone when it is
+/// construction or on no closed path. What was on none already stays, and
+/// construction curves neither close a path nor go. Copies in a symmetry
+/// go with their originals, which `may` says whether to take. In order
+/// along each curve; empty when there is no piece there.
+pub fn orphans(s: *const Sketch, a: Allocator, g: GeomId, q: Point, may: *const fn (*const Sketch, GeomId) bool) Allocator.Error![]Taken {
+    var nodes: std.ArrayList(Point) = .empty;
+    const es = try edges(s, a, &nodes, if (g < s.geometry.items.len and s.geometry.items[g].construction) .all else .drawn);
+    const first = for (es, 0..) |e, i| {
+        if (e.f.geom == g and e.has(q)) break i;
+    } else return &.{};
+    // The original each is a copy of; itself when it is none.
+    const of = try a.alloc(usize, es.len);
+    for (es, of, 0..) |e, *o, i| {
+        const from = root.symmetry.originalAt(s, e.f.geom, e.mid());
+        o.* = i;
+        if (from.g != e.f.geom) for (es, 0..) |x, j| if (x.f.geom == from.g and x.has(from.at)) {
+            o.* = j;
+            break;
+        };
+    }
+    const going = try a.alloc(bool, es.len);
+    for (going, of) |*x, o| x.* = o == of[first];
+    if (!s.geometry.items[g].construction) {
+        const before = try onLoops(a, es, nodes.items.len, null);
+        const after = try onLoops(a, es, nodes.items.len, going);
+        // Only what goes with all its copies.
+        const lost = try a.alloc(bool, es.len);
+        for (lost, 0..) |*l, i| l.* = before[i] and !after[i] and !going[i] and may(s, es[of[i]].f.geom);
+        for (es, of, 0..) |_, o, i| if (!lost[i]) {
+            for (of, lost) |x, *l| if (x == o) {
+                l.* = false;
+            };
+        };
+        const reached = try a.alloc(bool, nodes.items.len);
+        @memset(reached, false);
+        for (es, going) |e, x| if (x) {
+            reached[e.n0] = true;
+            reached[e.n1] = true;
+        };
+        var more = true;
+        while (more) {
+            more = false;
+            for (es, 0..) |e, i| {
+                if (going[i] or !lost[i] or !(reached[e.n0] or reached[e.n1])) continue;
+                for (es, of, going) |x, o, *w| if (o == of[i]) {
+                    w.* = true;
+                    reached[x.n0] = true;
+                    reached[x.n1] = true;
+                };
+                more = true;
+            }
+        }
+    }
+    var out: std.ArrayList(Taken) = .empty;
+    for (es, of, going, 0..) |e, o, x, i| if (x) try out.append(a, .{ .f = e.f, .p0 = e.p0, .p1 = e.p1, .mid = e.mid(), .image = o != i });
+    return out.items;
+}
+
+/// Which of edges `es`, between `n` nodes, are on a closed path of those
+/// not `gone`: those that are no bridge (Tarjan's, without recursion).
+fn onLoops(a: Allocator, es: []const Edge, n: usize, gone: ?[]const bool) Allocator.Error![]bool {
+    const out = try a.alloc(bool, es.len);
+    for (out, 0..) |*o, i| o.* = gone == null or !gone.?[i];
+    // Each node's edges, one after another.
+    const starts = try a.alloc(usize, n + 1);
+    @memset(starts, 0);
+    for (es, out) |e, here| if (here and e.n0 != e.n1) {
+        starts[e.n0 + 1] += 1;
+        starts[e.n1 + 1] += 1;
+    };
+    for (1..n + 1) |i| starts[i] += starts[i - 1];
+    const at = try a.dupe(usize, starts);
+    const list = try a.alloc(usize, starts[n]);
+    for (es, out, 0..) |e, here, i| if (here and e.n0 != e.n1) {
+        for ([_]usize{ e.n0, e.n1 }) |v| {
+            list[at[v]] = i;
+            at[v] += 1;
+        }
+    };
+    // When each node was come to (0: not yet), and the earliest that it
+    // and what is past it lead back to.
+    const seen = try a.alloc(usize, n);
+    const low = try a.alloc(usize, n);
+    @memset(seen, 0);
+    @memcpy(at, starts);
+    var clock: usize = 0;
+    const Way = struct { v: usize, by: ?usize };
+    var path: std.ArrayList(Way) = .empty;
+    for (0..n) |v0| {
+        if (seen[v0] != 0) continue;
+        clock += 1;
+        seen[v0] = clock;
+        low[v0] = clock;
+        try path.append(a, .{ .v = v0, .by = null });
+        while (path.items.len > 0) {
+            const w = path.items[path.items.len - 1];
+            if (at[w.v] < starts[w.v + 1]) {
+                const i = list[at[w.v]];
+                at[w.v] += 1;
+                if (w.by == i) continue;
+                const u = if (es[i].n0 == w.v) es[i].n1 else es[i].n0;
+                if (seen[u] != 0) {
+                    low[w.v] = @min(low[w.v], seen[u]);
+                } else {
+                    clock += 1;
+                    seen[u] = clock;
+                    low[u] = clock;
+                    try path.append(a, .{ .v = u, .by = i });
+                }
+            } else {
+                _ = path.pop();
+                const i = w.by orelse continue;
+                const u = path.items[path.items.len - 1].v;
+                low[u] = @min(low[u], low[w.v]);
+                if (low[w.v] > seen[u]) out[i] = false;
+            }
+        }
+    }
+    return out;
+}
+
+/// What is on curve `g` at `p` that is not its own end, if anything.
+pub fn otherAt(s: *const Sketch, a: Allocator, g: GeomId, p: Point) Allocator.Error!?Cut {
+    const k = curveCarrier(s, .{ .geom = g }) orelse return null;
+    var list: std.ArrayList(CutAt) = .empty;
+    try othersOn(s, a, g, k, &list);
+    var out: ?Cut = null;
+    for (list.items) |c| if (std.math.hypot(c.at.x - p.x, c.at.y - p.y) < eps) {
+        if (out == null or (out.? == .cross and c.cut == .point)) out = c.cut;
+    };
+    return out;
 }
 
 /// The chain through curve `g` (a double-click's, the owner, 2026-12-01):

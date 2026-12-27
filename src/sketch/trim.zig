@@ -102,37 +102,141 @@ pub fn trim(s: *Sketch, a: Allocator, g: GeomId, q: Point) Error!Made {
     const o = root.symmetry.originalAt(s, g, q);
     if (o.g != g) return trim(s, a, o.g, o.at);
     const f = try target(s, a, g, q);
+    if (f.whole()) return takeOut(s, a, g, null, null);
+    const p0 = pieces.cutPoint(s, f.from.?) orelse return error.NoSuchPoint;
+    const p1 = pieces.cutPoint(s, f.to.?) orelse return error.NoSuchPoint;
+    return takeOut(s, a, g, .{ p0, p1 }, .{ .now = .{ f.from.?, f.to.? } });
+}
+
+/// The piece a trim of curve `g` at `q` takes away, then those that go
+/// with it (`trimWithOrphans`). Copies among them, for showing.
+pub fn orphans(s: *const Sketch, a: Allocator, g: GeomId, q: Point) Error![]pieces.Taken {
+    try check(s, root.symmetry.originalAt(s, g, q).g);
+    return pieces.orphans(s, a, g, q, mayTrim);
+}
+
+fn mayTrim(s: *const Sketch, g: GeomId) bool {
+    check(s, g) catch return false;
+    return true;
+}
+
+/// Trims, and takes away with the piece those joined to it that it leaves
+/// on no closed path (Mnemopyx, 2026-12-27), following them to where a path
+/// still closes. What becomes of each curve is added to `changes`; the
+/// `Made` is of the curve asked for, `dropped` and `exploded` of all.
+pub fn trimWithOrphans(s: *Sketch, a: Allocator, g: GeomId, q: Point, changes: *std.ArrayList(outline.Change)) Error!Made {
+    const o = root.symmetry.originalAt(s, g, q);
+    // Each run of pieces next to each other on a curve goes as one, so
+    // nothing is kept at a place between two that go.
+    const Run = struct { g: GeomId, p0: Point, p1: Point, whole: bool };
+    var runs: std.ArrayList(Run) = .empty;
+    var i: usize = 0;
+    const all = try orphans(s, a, g, q);
+    while (i < all.len) {
+        const h = all[i].f.geom;
+        const start = runs.items.len;
+        while (i < all.len and all[i].f.geom == h) : (i += 1) {
+            const t = all[i];
+            if (t.image) continue;
+            if (runs.items.len > start) {
+                const r = &runs.items[runs.items.len - 1];
+                if (dist(r.p1, t.p0) < pieces.eps) {
+                    r.p1 = t.p1;
+                    continue;
+                }
+            }
+            try runs.append(a, .{ .g = h, .p0 = t.p0, .p1 = t.p1, .whole = t.f.whole() });
+        }
+        // Round a closed curve, the last goes on into the first.
+        const on = runs.items[start..];
+        if (on.len > 1 and dist(on[on.len - 1].p1, on[0].p0) < pieces.eps) {
+            on[0].p0 = on[on.len - 1].p0;
+            _ = runs.pop();
+        }
+        if (on.len == 1 and dist(on[0].p0, on[0].p1) < pieces.eps) on[0].whole = true;
+    }
+    if (runs.items.len == 0) {
+        const made = try trim(s, a, g, q);
+        if (made.change) |c| try changes.append(a, c);
+        return made;
+    }
+    var made: Made = .{};
+    var ends: std.ArrayList(PointRef) = .empty;
+    var part: GeomId = 0;
+    for (runs.items, 0..) |r, n| {
+        // Cut in its middle before, the rest of it is the second part.
+        if (n == 0 or runs.items[n - 1].g != r.g) part = r.g;
+        const m = try takeOut(s, a, part, if (r.whole) null else .{ r.p0, r.p1 }, .{ .later = &ends });
+        if (m.change) |c| try changes.append(a, c);
+        made.dropped += m.dropped;
+        made.exploded = made.exploded or m.exploded;
+        if (r.g == o.g) {
+            if (part == r.g) made.geom = m.geom;
+            made.second = m.second orelse made.second;
+            made.change = m.change;
+        }
+        part = m.second orelse part;
+    }
+    // Held on what is there once all of them, and their copies, are gone.
+    if (runs.items.len > 1) root.symmetry.sync(s, a) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => {},
+    };
+    for (ends.items) |e| {
+        if (s.geometry.items[e.geom].removed) continue;
+        if (try pieces.otherAt(s, a, e.geom, try s.point(e))) |c| try hold(s, a, e, c);
+    }
+    return made;
+}
+
+/// What a new end is held on: what cut it, at once, or left to be seen to
+/// later.
+const Holding = union(enum) {
+    now: [2]Cut,
+    later: *std.ArrayList(PointRef),
+
+    fn end(h: Holding, s: *Sketch, a: Allocator, e: PointRef, which: u1) Error!void {
+        switch (h) {
+            .now => |cuts| try hold(s, a, e, cuts[which]),
+            .later => |l| try l.append(a, e),
+        }
+    }
+};
+
+/// Takes away curve `g` between places `ps` on it (null: all of it), each
+/// new end held as `holding` says.
+fn takeOut(s: *Sketch, a: Allocator, g: GeomId, ps: ?[2]Point, holding: ?Holding) Error!Made {
     var made: Made = .{};
     try free(s, a, g, &made);
     const e0: PointRef = .{ .geom = g, .role = .start };
     const e1: PointRef = .{ .geom = g, .role = .end };
     const closed = s.pointOf(e0) == error.NoSuchPoint;
-    const at_start = !closed and !f.whole() and isAt(s, f.from.?, e0);
-    const at_end = !closed and !f.whole() and isAt(s, f.to.?, e1);
-    if (f.whole() or (at_start and at_end)) {
+    const at_start = !closed and ps != null and dist(ps.?[0], try s.point(e0)) < pieces.eps;
+    const at_end = !closed and ps != null and dist(ps.?[1], try s.point(e1)) < pieces.eps;
+    if (ps == null or (at_start and at_end)) {
         try s.removeGeometry(g);
         return followed(s, a, made, .{ .cut = .{ .g = g } });
     }
     made.geom = g;
-    const p0 = pieces.cutPoint(s, f.from.?) orelse return error.NoSuchPoint;
-    const p1 = pieces.cutPoint(s, f.to.?) orelse return error.NoSuchPoint;
+    const p0, const p1 = ps.?;
+    const h = holding.?;
     if (closed) {
         // Opened: what is left runs from the piece's far cut round to its
         // near one.
         try open(s, a, g, p1, p0);
-        try hold(s, a, e0, f.to.?);
-        try hold(s, a, e1, f.from.?);
+        try h.end(s, a, e0, 1);
+        try h.end(s, a, e1, 0);
     } else if (at_start) {
         _ = try moveEnd(s, a, e0, p1, &made);
-        try hold(s, a, e0, f.to.?);
+        try h.end(s, a, e0, 1);
     } else if (at_end) {
         _ = try moveEnd(s, a, e1, p0, &made);
-        try hold(s, a, e1, f.from.?);
+        try h.end(s, a, e1, 0);
     } else {
         const g2 = try cutOut(s, a, g, p0, p1, &made);
         made.second = g2;
-        try hold(s, a, e1, f.from.?);
-        try hold(s, a, .{ .geom = g2, .role = .start }, f.to.?);
+        try h.end(s, a, e1, 0);
+        try h.end(s, a, .{ .geom = g2, .role = .start }, 1);
         try copied(s, a, g, g2);
     }
     return followed(s, a, made, .{ .cut = .{ .g = g, .second = made.second } });
@@ -261,13 +365,6 @@ fn dist(p: Point, q: Point) f64 {
 
 fn same(x: PointRef, y: PointRef) bool {
     return x.geom == y.geom and x.role == y.role and x.i == y.i and x.j == y.j;
-}
-
-/// Whether cut `c` is at point `r`.
-fn isAt(s: *const Sketch, c: Cut, r: PointRef) bool {
-    const p = pieces.cutPoint(s, c) orelse return false;
-    const q = s.point(r) catch return false;
-    return dist(p, q) < pieces.eps;
 }
 
 /// Curve `g` made ordinary: every object holding it exploded.
@@ -823,4 +920,148 @@ test "split a rectangle's side: the object exploded, its shape held" {
     const m = try split(s, b.a(), side, .{ .x = 5, .y = 0 });
     try testing.expect(m.exploded);
     _ = try b.dof();
+}
+
+/// How many curves there are, and how many of them have an end that
+/// nothing else is at (each such end).
+fn leftover(b: *Bench) ![2]usize {
+    var n: [2]usize = .{ 0, 0 };
+    for (b.s.geometry.items, 0..) |g, i| {
+        if (g.removed or g.construction or g.kind == .point) continue;
+        n[0] += 1;
+        for ([_]Role{ .start, .end }) |r| {
+            const p = b.s.point(.{ .geom = @intCast(i), .role = r }) catch continue;
+            if (try pieces.otherAt(&b.s, b.a(), @intCast(i), p) == null) n[1] += 1;
+        }
+    }
+    return n;
+}
+
+fn line(b: *Bench, x0: f64, y0: f64, x1: f64, y1: f64) !GeomId {
+    return b.s.addSegment(b.a(), .{ .x = x0, .y = y0 }, .{ .x = x1, .y = y1 }, false);
+}
+
+fn trimAll(b: *Bench, g: GeomId, x: f64, y: f64) !Made {
+    var changes: std.ArrayList(outline.Change) = .empty;
+    const m = try trimWithOrphans(&b.s, b.a(), g, .{ .x = x, .y = y }, &changes);
+    _ = try b.dof();
+    return m;
+}
+
+test "trim with what it orphans: a chain up to where a path still closes" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    // A square, a bump of three lines on its right side, and a line out
+    // from the bump's corner, on no closed path before.
+    const right = try line(&b, 10, 0, 10, 10);
+    _ = try line(&b, 0, 0, 10, 0);
+    _ = try line(&b, 10, 10, 0, 10);
+    _ = try line(&b, 0, 10, 0, 0);
+    const p = try line(&b, 10, 7, 15, 7);
+    const q = try line(&b, 15, 7, 15, 3);
+    const r = try line(&b, 15, 3, 10, 3);
+    const out = try line(&b, 15, 7, 20, 9);
+    try testing.expectEqual(3, (try orphans(&b.s, b.a(), q, .{ .x = 15, .y = 5 })).len);
+    _ = try trimAll(&b, q, 15, 5);
+    for ([_]GeomId{ p, q, r }) |g| try testing.expect(b.s.geometry.items[g].removed);
+    try testing.expect(!b.s.geometry.items[out].removed);
+    try testing.expect(!b.s.geometry.items[right].removed);
+    try near(try b.end(right, .start), 10, 0);
+    try near(try b.end(right, .end), 10, 10);
+    try testing.expectEqual([2]usize{ 5, 2 }, try leftover(&b));
+    // On no closed path: it goes alone.
+    try testing.expectEqual(1, (try orphans(&b.s, b.a(), out, .{ .x = 17, .y = 7.8 })).len);
+    // A side of the square: all of it.
+    _ = try trimAll(&b, right, 10, 5);
+    try testing.expectEqual([2]usize{ 1, 2 }, try leftover(&b));
+}
+
+test "trim with what it orphans: parts of curves, those that overshoot left" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    // Lines crossing at the corners of two rooms, each running on past.
+    const top = try line(&b, -2, 10, 22, 10);
+    const bottom = try line(&b, -2, 0, 22, 0);
+    const left = try line(&b, 0, -2, 0, 12);
+    const wall = try line(&b, 10, -2, 10, 12);
+    const right = try line(&b, 20, -2, 20, 12);
+    // The right room's far side: its floor and ceiling go too.
+    _ = try trimAll(&b, right, 20, 5);
+    try testing.expect(!b.s.geometry.items[right].removed);
+    try near(try b.end(top, .end), 10, 10);
+    try near(try b.end(bottom, .end), 10, 0);
+    try near(try b.end(right, .end), 20, 0);
+    // What ran on past the far corners is there still, and the left room.
+    try testing.expectEqual(8, (try leftover(&b))[0]);
+    try testing.expectEqual(4, (try orphans(&b.s, b.a(), left, .{ .x = 0, .y = 5 })).len);
+    // The wall between is shared: taken from the left room now, all goes.
+    _ = try trimAll(&b, wall, 10, 5);
+    for ([_]GeomId{ top, bottom, left, wall }) |g| if (!b.s.geometry.items[g].removed) {
+        const e = try b.end(g, .start);
+        const f = try b.end(g, .end);
+        try testing.expect(dist(e, f) < 3);
+    };
+}
+
+test "trim with what it orphans: round curves, and what two circles share" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const c = try b.s.addCircle(b.a(), .{ .x = 0, .y = 0 }, 5, false);
+    const d = try b.s.addCircle(b.a(), .{ .x = 6, .y = 0 }, 5, false);
+    // The first's far side: what is left of it, inside the second, still
+    // closes with that.
+    try testing.expectEqual(1, (try orphans(&b.s, b.a(), c, .{ .x = -5, .y = 0 })).len);
+    _ = try trimAll(&b, c, -5, 0);
+    try testing.expectEqual([2]usize{ 2, 0 }, try leftover(&b));
+    // Then the lens's own arc goes alone, and the circle after it whole.
+    _ = try trimAll(&b, c, 5, 0);
+    try testing.expect(b.s.geometry.items[c].removed);
+    _ = try trimAll(&b, d, 11, 0);
+    try testing.expectEqual([2]usize{ 0, 0 }, try leftover(&b));
+}
+
+test "trim with what it orphans: a construction line closes nothing, and a dimensioned one goes clean" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const x = try line(&b, 0, 0, 10, 0);
+    const y = try line(&b, 10, 0, 5, 8);
+    const z = try line(&b, 5, 8, 0, 0);
+    const k = try b.s.addSegment(b.a(), .{ .x = 5, .y = -3 }, .{ .x = 5, .y = 12 }, true);
+    _ = try b.s.addConstraint(b.a(), .{ .kind = .{ .distance = .{ .a = .{ .geom = x, .role = .start }, .b = .{ .geom = x, .role = .end }, .value = 10 } } });
+    _ = try b.s.addConstraint(b.a(), .{ .kind = .{ .coincident = .{ .{ .geom = x, .role = .end }, .{ .geom = y, .role = .start } } } });
+    // x is cut by the construction line; both its halves go.
+    _ = try trimAll(&b, y, 7.5, 4);
+    for ([_]GeomId{ x, y, z }) |g| try testing.expect(b.s.geometry.items[g].removed);
+    try testing.expect(!b.s.geometry.items[k].removed);
+    var points: usize = 0;
+    for (b.s.geometry.items) |g| if (!g.removed and g.kind == .point) {
+        points += 1;
+    };
+    var fresh = try Bench.init();
+    defer fresh.arena.deinit();
+    for (fresh.s.geometry.items) |g| if (!g.removed and g.kind == .point) {
+        points -= 1;
+    };
+    try testing.expectEqual(0, points);
+    // The construction line alone.
+    try testing.expectEqual(1, (try orphans(&b.s, b.a(), k, .{ .x = 5, .y = 4 })).len);
+}
+
+test "trim with what it orphans: copies in a symmetry go with their originals" {
+    var b = try Bench.init();
+    defer b.arena.deinit();
+    const u = try line(&b, 2, 0, 6, 4);
+    const v = try line(&b, 6, 4, 2, 8);
+    const ax = try line(&b, 0, -5, 0, 15);
+    b.s.geometry.items[ax].construction = true;
+    const j = try line(&b, -2, 0, 2, 0);
+    const l = try line(&b, -2, 8, 2, 8);
+    _ = try root.symmetry.add(&b.s, b.a(), &.{ u, v }, .{ .line = ax, .copies = 1, .mirrored = true });
+    const before = try leftover(&b);
+    try testing.expectEqual([2]usize{ 6, 0 }, before);
+    // (The axis cuts the lines across it in two.)
+    try testing.expectEqual(8, (try orphans(&b.s, b.a(), u, .{ .x = 4, .y = 2 })).len);
+    _ = try trimAll(&b, u, 4, 2);
+    for ([_]GeomId{ u, v, j, l }) |g| try testing.expect(b.s.geometry.items[g].removed);
+    try testing.expectEqual(0, (try leftover(&b))[0]);
 }
