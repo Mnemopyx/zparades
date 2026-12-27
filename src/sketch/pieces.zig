@@ -1158,10 +1158,12 @@ pub fn loopAround(s: *const Sketch, a: Allocator, q: Point) Allocator.Error!?[]F
 pub const Area = struct {
     pub const Kind = enum { face, path };
     kind: Kind,
-    /// Its boundary, end to end.
+    /// Its boundary, end to end (`tileAreas`: that of its holes too).
     found: []Found,
     /// mm², enclosed.
     area: f64,
+    /// The place asked about is in a hole of it (`tileAreas`).
+    round: bool = false,
 };
 
 /// The areas round `q`, smallest first: the face it is in, then each
@@ -1187,6 +1189,117 @@ const Which = enum {
         return w == .all or !s.geometry.items[cv.geom].construction;
     }
 };
+
+/// The areas a pattern centred at `q` may fill, the one meant first
+/// (Mnemopyx, 2026-12-27: its centre is within an enclosed face or space;
+/// in an empty one, a hole, the fill starts outside of that and goes to
+/// the next outline). Which spaces are empty is even-odd: inside one
+/// outline is a face, inside two a hole, inside three a face again. The
+/// outlines are of drawn curves; of construction too where none of those
+/// is round `q`.
+///
+/// First the face, what is drawn in it left out of it (its holes); for a
+/// hole, the face round it (`Area.round`), then the hole itself. Then each
+/// closed path round `q`, smallest first, with all that is in it.
+/// `joining`: for an area to be joined to others, so a hole is itself, not
+/// what is round it. Empty: nothing encloses `q`. Allocated from `a`.
+pub fn tileAreas(s: *const Sketch, a: Allocator, q: Point, joining: bool) Allocator.Error![]Area {
+    const out = try tileAreasOf(s, a, q, .drawn, joining);
+    return if (out.len > 0) out else tileAreasOf(s, a, q, .all, joining);
+}
+
+fn tileAreasOf(s: *const Sketch, a: Allocator, q: Point, which: Which, joining: bool) Allocator.Error![]Area {
+    var nodes: std.ArrayList(Point) = .empty;
+    const es = try edges(s, a, &nodes, which);
+    const parts = try joined(a, es, nodes.items.len);
+    // The face round q in each of them that has one, innermost first: apart
+    // from each other, one is inside the next.
+    const Round = struct { part: usize, face: Face };
+    var rounds: std.ArrayList(Round) = .empty;
+    for (parts, 0..) |p, i| if (try faceAround(a, p, q)) |f| try rounds.append(a, .{ .part = i, .face = f });
+    if (rounds.items.len == 0) return &.{};
+    std.mem.sort(Round, rounds.items, {}, struct {
+        fn lt(_: void, x: Round, y: Round) bool {
+            return x.face.area < y.face.area;
+        }
+    }.lt);
+    const outsides = try a.alloc(?Face, parts.len);
+    for (parts, outsides) |p, *o| o.* = try outside(a, p);
+    var out: std.ArrayList(Area) = .empty;
+    if (!joining and rounds.items.len % 2 == 0) {
+        const r = rounds.items[1];
+        var x = try lessHoles(a, r.face, r.part, parts, outsides);
+        x.round = true;
+        try out.append(a, x);
+    }
+    const own = rounds.items[0];
+    try out.append(a, try lessHoles(a, own.face, own.part, parts, outsides));
+    for (try areasAroundOf(s, a, q, which)) |x| {
+        if (x.kind == .path and for (out.items) |o| {
+            if (@abs(o.area - x.area) <= 1e-3 * @max(1, x.area)) break false;
+        } else true) try out.append(a, x);
+    }
+    return out.items;
+}
+
+/// Edges `es` in the sets joined by their ends (of `n` nodes).
+fn joined(a: Allocator, es: []const Edge, n: usize) Allocator.Error![]const []const Edge {
+    const set = try a.alloc(usize, n);
+    for (set, 0..) |*x, i| x.* = i;
+    const top = struct {
+        fn f(xs: []usize, i: usize) usize {
+            var x = i;
+            while (xs[x] != x) {
+                xs[x] = xs[xs[x]];
+                x = xs[x];
+            }
+            return x;
+        }
+    }.f;
+    for (es) |e| set[top(set, e.n0)] = top(set, e.n1);
+    const lists = try a.alloc(std.ArrayList(Edge), n);
+    @memset(lists, .empty);
+    for (es) |e| try lists[top(set, e.n0)].append(a, e);
+    var out: std.ArrayList([]const Edge) = .empty;
+    for (lists) |l| if (l.items.len > 0) try out.append(a, l.items);
+    return out.items;
+}
+
+/// The outline round all of joined edges `es`; null when they close
+/// nothing.
+fn outside(a: Allocator, es: []const Edge) Allocator.Error!?Face {
+    const been = try a.alloc([2]bool, es.len);
+    @memset(been, .{ false, false });
+    for (0..es.len) |i| for ([_]bool{ true, false }) |fwd| {
+        if (been[i][@intFromBool(fwd)]) continue;
+        const path = (try walk(a, es, i, fwd)) orelse continue;
+        for (path) |h| been[h.e][@intFromBool(h.fwd)] = true;
+        // The one way round that goes clockwise.
+        const f = (try boundary(a, es, path)) orelse continue;
+        if (f.area < 0) return .{ .found = f.found, .area = -f.area, .poly = f.poly };
+    };
+    return null;
+}
+
+/// Face `f`, of edges `parts[own]`, less what the others in it enclose.
+fn lessHoles(a: Allocator, f: Face, own: usize, parts: []const []const Edge, outsides: []const ?Face) Allocator.Error!Area {
+    var found: std.ArrayList(Found) = .empty;
+    try found.appendSlice(a, f.found);
+    var area = f.area;
+    for (parts, outsides, 0..) |p, o, i| {
+        const h = o orelse continue;
+        const at = p[0].mid();
+        if (i == own or !insidePoly(f.poly, at)) continue;
+        // Inside another hole: a matter of its own.
+        const deeper = for (outsides, 0..) |x, j| {
+            if (j != i and j != own and x != null and x.?.area > h.area and insidePoly(x.?.poly, at) and insidePoly(f.poly, parts[j][0].mid())) break true;
+        } else false;
+        if (deeper) continue;
+        try found.appendSlice(a, h.found);
+        area -= h.area;
+    }
+    return .{ .kind = .face, .found = found.items, .area = area };
+}
 
 /// Whether the pieces `found`, end to end, close round an area (Fill's
 /// test of a selection).
@@ -1614,6 +1727,14 @@ fn walk(a: Allocator, es: []const Edge, e0: usize, f0: bool) Allocator.Error!?[]
 /// The face path `path` of edges `es` goes round: its pieces, its area
 /// and its polygon. Null when it goes clockwise (the outside of it).
 fn faceOf(a: Allocator, es: []const Edge, path: []const Step) Allocator.Error!?Face {
+    const f = (try boundary(a, es, path)) orelse return null;
+    // Travelled clockwise: the outside of what it went round.
+    return if (f.area > 0) f else null;
+}
+
+/// What path `path` of edges `es` goes round, its area negative when it
+/// goes clockwise. Null when it encloses nothing.
+fn boundary(a: Allocator, es: []const Edge, path: []const Step) Allocator.Error!?Face {
     // Pieces travelled both ways (spurs) are not part of the boundary.
     var out: std.ArrayList(Found) = .empty;
     var poly: std.ArrayList(Point) = .empty;
@@ -1646,8 +1767,7 @@ fn faceOf(a: Allocator, es: []const Edge, path: []const Step) Allocator.Error!?F
         };
         if (!dup) try out.append(a, e.f);
     }
-    // Travelled clockwise: the outside of what it went round.
-    if (!(area > 0) or out.items.len == 0) return null;
+    if (area == 0 or out.items.len == 0) return null;
     return .{ .found = out.items, .area = area, .poly = poly.items };
 }
 
@@ -1843,6 +1963,50 @@ test "areas round a place: a regular polygon's face, its path and its circles, s
     _ = try r.addCircle(a, .{ .x = 3, .y = 0 }, 2, false);
     const ring = (try loopAround(&r, a, .{ .x = -5, .y = 0 })).?;
     try testing.expectEqual(@as(usize, 1), ring.len);
+}
+
+test "what a pattern centred at a place fills: a face less its holes, or what is round a hole" {
+    const testing = std.testing;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pi = std.math.pi;
+    var s = try Sketch.init(a);
+    // A plate, a hole in it with a boss in that, and another hole, cut
+    // across.
+    const c = [_]Point{ .{ .x = -50, .y = -30 }, .{ .x = 50, .y = -30 }, .{ .x = 50, .y = 30 }, .{ .x = -50, .y = 30 } };
+    for (c, 0..) |p, i| _ = try s.addSegment(a, p, c[(i + 1) % 4], false);
+    const hole = try s.addCircle(a, .{ .x = -20, .y = 0 }, 10, false);
+    const boss = try s.addCircle(a, .{ .x = -20, .y = 0 }, 4, false);
+    _ = try s.addCircle(a, .{ .x = 25, .y = 0 }, 8, false);
+    _ = try s.addSegment(a, .{ .x = 17, .y = 0 }, .{ .x = 33, .y = 0 }, false);
+    // Construction bounds nothing here; an open line encloses nothing.
+    _ = try s.addCircle(a, .{ .x = 0, .y = 22 }, 5, true);
+    _ = try s.addSegment(a, .{ .x = 0, .y = -20 }, .{ .x = 5, .y = -20 }, false);
+    const plate = 6000 - pi * (100 + 64);
+    for ([_]struct { Point, bool, f64, bool }{
+        .{ .{ .x = 0, .y = 22 }, false, plate, false },
+        // In a hole, round its boss or in half of the other.
+        .{ .{ .x = -20, .y = 7 }, false, plate, true },
+        .{ .{ .x = 25, .y = 2 }, false, plate, true },
+        .{ .{ .x = -20, .y = 1 }, false, pi * 16, false },
+        // To be joined to others, a hole is itself.
+        .{ .{ .x = -20, .y = 7 }, true, pi * (100 - 16), false },
+    }) |x| {
+        const got = try tileAreas(&s, a, x[0], x[1]);
+        try testing.expectApproxEqRel(x[2], got[0].area, 1e-3);
+        try testing.expectEqual(x[3], got[0].round);
+        try testing.expect(try encloses(&s, a, got[0].found));
+    }
+    const in_hole = try tileAreas(&s, a, .{ .x = -20, .y = 7 }, false);
+    // The hole itself next, less its boss; then the paths, whole.
+    try testing.expectEqual(4, in_hole.len);
+    try testing.expectEqual(2, in_hole[1].found.len);
+    try testing.expectEqual(hole, in_hole[1].found[0].geom);
+    try testing.expectEqual(boss, in_hole[1].found[1].geom);
+    try testing.expectApproxEqRel(pi * 100, in_hole[2].area, 1e-3);
+    try testing.expectApproxEqRel(6000, in_hole[3].area, 1e-3);
+    try testing.expectEqual(0, (try tileAreas(&s, a, .{ .x = 80, .y = 0 }, false)).len);
 }
 
 test "drawn areas leave construction out; a chain stops at a branch" {
