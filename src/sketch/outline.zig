@@ -65,6 +65,7 @@ pub fn followAll(s: *Sketch, a: Allocator, c: Change) Allocator.Error!void {
     for (s.wires.items) |*w| if (!w.removed) {
         _ = try follow(s, a, &w.pieces, c, .path);
     };
+    for (s.named_faces.items) |*f| _ = try follow(s, a, &f.pieces, c, .area);
 }
 
 /// Path `list` (from `a`) after change `c` to `s`: whether it is another.

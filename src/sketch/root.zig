@@ -54,6 +54,7 @@ pub const enclosed = @import("enclosed.zig");
 pub const tessellation = @import("tessellation.zig");
 /// Paths marked in equal parts: grids along paths (wires).
 pub const wires = @import("wires.zig");
+pub const face = @import("face.zig");
 pub const from_path = @import("from_path.zig");
 /// Sketches written as programs: steps recorded, lazy references, one
 /// check at the end (`Block`).
@@ -175,6 +176,9 @@ pub const Sketch = struct {
     tilings: std.ArrayList(tessellation.Outline) = .empty,
     /// Paths marked in equal parts (`wires.zig`): grids along paths.
     wires: std.ArrayList(wires_.Wire) = .empty,
+    /// Its named faces (`face.zig`): what lies on one (a panel, say) names
+    /// it by its index here.
+    named_faces: std.ArrayList(face.Face) = .empty,
     /// Its pictures' names and images (`library.addPicture`): by name a
     /// piece's sheet row gives a picture its image (a reference column of
     /// that name); `image` the document's image (its ID) shown otherwise.
@@ -281,6 +285,8 @@ pub const Sketch = struct {
         s.tilings.deinit(a);
         for (s.wires.items) |*w| w.pieces.deinit(a);
         s.wires.deinit(a);
+        for (s.named_faces.items) |*f| f.pieces.deinit(a);
+        s.named_faces.deinit(a);
         for (s.symmetries.items) |*y| y.deinit(a);
         s.symmetries.deinit(a);
         for (s.offsets.items) |*y| y.deinit(a);
@@ -324,6 +330,12 @@ pub const Sketch = struct {
             copy.pieces = .empty;
             try copy.pieces.appendSlice(a, w.pieces.items);
             try c.wires.append(a, copy);
+        }
+        for (s.named_faces.items) |f| {
+            var copy = f;
+            copy.pieces = .empty;
+            try copy.pieces.appendSlice(a, f.pieces.items);
+            try c.named_faces.append(a, copy);
         }
         for (s.symmetries.items) |y| try c.symmetries.append(a, try y.clone(a));
         for (s.offsets.items) |y| try c.offsets.append(a, try y.clone(a));
@@ -1345,6 +1357,7 @@ test {
     _ = enclosed;
     _ = tessellation;
     _ = wires;
+    _ = face;
     _ = from_path;
 }
 
