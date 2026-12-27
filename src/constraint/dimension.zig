@@ -35,7 +35,9 @@ pub const Placement = struct {
     /// A radius's or diameter's line: its direction from the centre,
     /// radians anticlockwise from +x (`radial`); null for its default (a
     /// circle's 45°, an arc's middle). For them `text` is the value's
-    /// distance from the centre along it (0: its default place).
+    /// distance from the centre along it (0: its default place). An
+    /// angle's (`angular`): the way to its value from the corner, from the
+    /// middle of the angle measured, and `text` how far out it is.
     angle: ?f64 = null,
     /// A sigil's place (a constraint drawn as a mark, not a dimension:
     /// horizontal, vertical, tangent …): its centre's offset from its
@@ -79,6 +81,8 @@ pub const Style = struct {
     /// The value's width as drawn, and the room it wants on each side.
     text_width: f64,
     text_clear: f64,
+    /// The value's height, for one that stands level whatever it measures.
+    text_height: f64 = 0,
 
     /// Screen sizes (pixels) at `ppm` pixels per unit: the drafting sizes
     /// Graven draws with.
@@ -90,6 +94,7 @@ pub const Style = struct {
             .arrow_half = 2.7 / ppm,
             .text_width = text_width_px / ppm,
             .text_clear = 4 / ppm,
+            .text_height = 9 / ppm,
         };
     }
 };
@@ -230,14 +235,41 @@ pub fn textAt(m: Measure, place: Placement, at: Point) Placement {
 /// further than `reach` beyond the farther feature across, its value no
 /// further than `reach` beyond either end along.
 pub fn withinReach(m: Measure, place: Placement, reach: f64) Placement {
+    return withinReachOf(m, null, place, reach);
+}
+
+/// The corners of a box, least then most.
+pub const Box = [2]Point;
+
+/// `withinReach`, of all of a drawing as well (`box`: what it covers), so a
+/// dimension of something inside can be put outside the whole (Mnemopyx,
+/// 2026-12-27).
+pub fn withinReachOf(m: Measure, box: ?Box, place: Placement, reach: f64) Placement {
     var p = place;
     const mid = mul(add(m.p0, m.p1), 0.5);
     const n0 = dot(sub(m.p0, mid), m.normal);
     const n1 = dot(sub(m.p1, mid), m.normal);
-    p.offset = std.math.clamp(p.offset, @min(n0, n1) - reach, @max(n0, n1) + reach);
+    var lo = @min(n0, n1);
+    var hi = @max(n0, n1);
+    const c = dot(mid, m.normal);
+    for (m.extent) |e| if (e) |r| for (r) |v| if (std.math.isFinite(v)) {
+        lo = @min(lo, v - c);
+        hi = @max(hi, v - c);
+    };
+    if (box) |b| {
+        lo = @min(lo, -support(b, mid, mul(m.normal, -1)));
+        hi = @max(hi, support(b, mid, m.normal));
+    }
+    p.offset = std.math.clamp(p.offset, lo - reach, hi + reach);
     const half = @abs(dot(sub(m.p1, m.p0), m.dir)) / 2;
     p.text = std.math.clamp(p.text, -(half + reach), half + reach);
     return p;
+}
+
+/// How far box `b` goes from `at` the way `u` points.
+fn support(b: Box, at: Point, u: Point) f64 {
+    const far: Point = .{ .x = if (u.x > 0) b[1].x else b[0].x, .y = if (u.y > 0) b[1].y else b[0].y };
+    return dot(sub(far, at), u);
 }
 
 /// What a radius or diameter measures: a circle (or an arc's circle).
@@ -352,8 +384,145 @@ pub fn radialTextAt(m: Round, place: Placement, at: Point) Placement {
 /// `place` with a radius's or diameter's value no further than `reach`
 /// (mm) beyond its curve.
 pub fn radialWithinReach(m: Round, place: Placement, reach: f64) Placement {
+    return radialWithinReachOf(m, null, place, reach);
+}
+
+/// `radialWithinReach`, of all of a drawing as well (`withinReachOf`).
+pub fn radialWithinReachOf(m: Round, box: ?Box, place: Placement, reach: f64) Placement {
     var p = place;
-    p.text = @min(p.text, @abs(m.r) + reach);
+    const a = place.angle orelse m.default_angle;
+    const out = if (box) |b| support(b, m.centre, .{ .x = @cos(a), .y = @sin(a) }) else 0;
+    p.text = @min(p.text, @max(@abs(m.r), out) + reach);
+    return p;
+}
+
+/// What an angle measures: where its two lines meet, and the turn from one
+/// to the other.
+pub const Corner = struct {
+    vertex: Point,
+    /// The first line's direction (radians), and the turn anticlockwise
+    /// from there to the second's, more than 0.
+    from: f64,
+    sweep: f64,
+    /// How far each runs, from the vertex along its direction here (from,
+    /// to; infinite for a line without end).
+    runs: [2][2]f64,
+    /// The lines are on the other side of the vertex: the angle is marked
+    /// there, opposite, until it is placed.
+    opposite: bool = false,
+
+    fn middle(m: Corner) f64 {
+        return m.from + m.sweep / 2;
+    }
+};
+
+/// An angle's geometry to stroke.
+pub const Angled = struct {
+    /// Extension lines, carrying the lines measured out (or in) to the arc.
+    ext: [2]?[2]Point,
+    /// The dimension line: an arc about `centre`, from direction `from`
+    /// anticlockwise through `sweep` (radians).
+    centre: Point,
+    r: f64,
+    from: f64,
+    sweep: f64,
+    arrows: [2]Arrow,
+    /// The middle of the value, which reads level.
+    text_at: Point,
+
+    /// How far `q` is from the arc.
+    pub fn off(d: Angled, q: Point) f64 {
+        const v = sub(q, d.centre);
+        const tau = 2 * std.math.pi;
+        if (@mod(std.math.atan2(v.y, v.x) - d.from, tau) <= d.sweep) return @abs(@sqrt(dot(v, v)) - d.r);
+        const a = sub(q, d.at(0));
+        const b = sub(q, d.at(1));
+        return @sqrt(@min(dot(a, a), dot(b, b)));
+    }
+
+    /// The place `t` of the way (0 to 1) along the arc.
+    pub fn at(d: Angled, t: f64) Point {
+        return add(d.centre, polar(d.from + d.sweep * t, d.r));
+    }
+};
+
+fn polar(a: f64, r: f64) Point {
+    return .{ .x = r * @cos(a), .y = r * @sin(a) };
+}
+
+/// `a` as an angle from -π to π.
+fn turned(a: f64) f64 {
+    return std.math.atan2(@sin(a), @cos(a));
+}
+
+/// An angle after drafting practice (ISO 129-1): an arc about the corner
+/// between extension lines that carry the two lines to it, arrowheads on
+/// its ends, the value level just outside it. Placed on the other side of
+/// the corner it is the angle opposite, which is the same; placed beside
+/// either, the arc runs on to the value.
+pub fn angular(m: Corner, place: Placement, st: Style) Angled {
+    const t = turned(place.angle orelse if (m.opposite) std.math.pi else 0);
+    // The one it is in or nearest to, and the value's turn from its middle.
+    const across = m.sweep < std.math.pi and @abs(t) > std.math.pi / 2.0;
+    const base = m.middle() + if (across) @as(f64, std.math.pi) else 0;
+    const by = if (across) turned(t - std.math.pi) else t;
+    var runs = m.runs;
+    if (across) for (&runs, m.runs) |*r, x| {
+        r.* = .{ -x[1], -x[0] };
+    };
+    const u = polar(m.middle() + t, 1);
+    const clear = @abs(u.x) * st.text_width / 2 + @abs(u.y) * st.text_height / 2 + st.text_clear;
+    var r = place.text - clear;
+    var text_r = place.text;
+    if (place.text == 0) {
+        r = 3.25 * st.arrow;
+        // Out to where both lines are, when they stop short of the corner.
+        for (runs) |x| if (std.math.isFinite(x[0])) {
+            r = @max(r, x[0]);
+        };
+        text_r = r + clear;
+    } else r = @max(r, 1.25 * st.arrow);
+    const half = m.sweep / 2;
+    const ends = [2]f64{ base - half, base + half };
+    const outside = place.outside or r * m.sweep < 2 * st.arrow + st.text_clear;
+    const stub = if (outside) @min(2 * st.arrow / r, 0.5) else 0;
+    const lo = @min(-half - stub, by);
+    const hi = @max(half + stub, by);
+    var out: Angled = .{ .ext = .{ null, null }, .centre = m.vertex, .r = r, .from = base + lo, .sweep = hi - lo, .arrows = undefined, .text_at = add(m.vertex, polar(m.middle() + t, text_r)) };
+    // An arrowhead lies along the arc: turned to half its own length on.
+    const lean = @min(st.arrow / (2 * r), 0.6);
+    for (&out.arrows, ends, [2]f64{ -1, 1 }) |*w, a, way| {
+        const points = if (outside) -way else way;
+        const n = a - points * lean;
+        const along: Point = .{ .x = -@sin(n) * points, .y = @cos(n) * points };
+        w.* = arrowAt(add(m.vertex, polar(a, r)), along, polar(n, 1), st);
+    }
+    for (&out.ext, ends, runs) |*e, a, x| {
+        if (r > x[1] + st.gap) {
+            e.* = .{ add(m.vertex, polar(a, x[1] + st.gap)), add(m.vertex, polar(a, r + st.overshoot)) };
+        } else if (r < x[0] - st.gap) {
+            e.* = .{ add(m.vertex, polar(a, x[0] - st.gap)), add(m.vertex, polar(a, @max(r - st.overshoot, 0))) };
+        }
+    }
+    return out;
+}
+
+/// The placement that puts an angle's value at `at` (a drag of it): the arc
+/// just inside it, no further than `reach` beyond the lines measured or the
+/// drawing (`box`).
+pub fn angularTextAt(m: Corner, box: ?Box, place: Placement, at: Point, reach: f64) Placement {
+    var p = place;
+    const v = sub(at, m.vertex);
+    const d = @sqrt(dot(v, v));
+    if (d < 1e-9) return p;
+    const a = std.math.atan2(v.y, v.x);
+    p.angle = turned(a - m.middle());
+    var far: f64 = 0;
+    for (m.runs) |r| for (r) |x| if (std.math.isFinite(x)) {
+        far = @max(far, @abs(x));
+    };
+    if (box) |b| far = @max(far, support(b, m.vertex, polar(a, 1)));
+    p.text = @min(d, far + reach);
     return p;
 }
 
@@ -484,4 +653,42 @@ test "an arc's diameter: one arrow, past the centre, when the far side has no ar
     // Turned to lie along its ends: both on the arc, both arrows.
     const across = radial(m, .{ .angle = 0 }, test_style);
     try testing.expect(across.arrows[0] != null);
+}
+
+test "an angle: its arc between extension lines, opposite, and beside" {
+    const st: Style = .{ .gap = 0.1, .overshoot = 0.2, .arrow = 0.5, .arrow_half = 0.2, .text_width = 2, .text_clear = 0.2, .text_height = 0.5 };
+    // A right angle at the origin, its lines 4 and 10 long.
+    const m: Corner = .{ .vertex = .{ .x = 0, .y = 0 }, .from = 0, .sweep = std.math.pi / 2.0, .runs = .{ .{ 0, 4 }, .{ 0, 10 } } };
+    const d = angular(m, angularTextAt(m, null, .{}, .{ .x = 6, .y = 6 }, 5), st);
+    try testing.expectApproxEqAbs(6, d.text_at.x, 1e-9);
+    try testing.expectApproxEqAbs(6, d.text_at.y, 1e-9);
+    // The arc is inside the value, past the short line, which is carried on.
+    try testing.expect(d.r > 6 and d.r < 8.3);
+    try testing.expectApproxEqAbs(4.1, d.ext[0].?[0].x, 1e-9);
+    try testing.expectApproxEqAbs(d.r + 0.2, d.ext[0].?[1].x, 1e-9);
+    try testing.expect(d.ext[1] == null);
+    try testing.expectApproxEqAbs(std.math.pi / 2.0, d.sweep, 1e-9);
+    try testing.expectApproxEqAbs(0, d.off(d.at(0.3)), 1e-9);
+    // Opposite: both carried through the corner.
+    const o = angular(m, angularTextAt(m, null, .{}, .{ .x = -3, .y = -3 }, 5), st);
+    try testing.expectApproxEqAbs(-3, o.text_at.x, 1e-9);
+    try testing.expect(o.at(0.5).x < 0 and o.at(0.5).y < 0);
+    try testing.expect(o.ext[0].?[1].x < 0 and o.ext[1].?[1].y < 0);
+    try testing.expectApproxEqAbs(std.math.pi / 2.0, o.sweep, 1e-9);
+    // Beside it: the arc goes on to the value.
+    const b = angular(m, angularTextAt(m, null, .{}, .{ .x = -1, .y = 6 }, 5), st);
+    try testing.expect(b.sweep > std.math.pi / 2.0);
+    try testing.expectApproxEqAbs(0, b.from, 1e-9);
+    // No further than it reaches.
+    try testing.expectApproxEqAbs(15, angularTextAt(m, null, .{}, .{ .x = 99, .y = 0 }, 5).text, 1e-9);
+}
+
+test "a dimension of something inside a drawing goes outside the whole, and no further than its reach" {
+    const m: Measure = .{ .p0 = .{ .x = 4, .y = 5 }, .p1 = .{ .x = 6, .y = 5 }, .dir = .{ .x = 1, .y = 0 }, .normal = .{ .x = 0, .y = 1 }, .extent = .{ .{ 4, 6 }, .{ 4, 6 } } };
+    const box: Box = .{ .{ .x = -10, .y = -20 }, .{ .x = 30, .y = 40 } };
+    try testing.expectApproxEqAbs(35 + 3, withinReachOf(m, box, .{ .offset = 99 }, 3).offset, 1e-9);
+    try testing.expectApproxEqAbs(-25 - 3, withinReachOf(m, box, .{ .offset = -99 }, 3).offset, 1e-9);
+    try testing.expectApproxEqAbs(1 + 3, withinReach(m, .{ .offset = 99 }, 3).offset, 1e-9);
+    const r: Round = .{ .centre = .{ .x = 0, .y = 0 }, .r = 2, .diameter = false, .default_angle = 0 };
+    try testing.expectApproxEqAbs(33, radialWithinReachOf(r, box, .{ .text = 99 }, 3).text, 1e-9);
 }
