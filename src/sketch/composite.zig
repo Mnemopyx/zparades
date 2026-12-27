@@ -438,7 +438,7 @@ pub fn objectOf(s: *const Sketch, g: GeomId) ?GroupId {
 // be either (a polygon, a library object, external geometry), its tag
 // that of its profile members; its own construction (a polygon's circles,
 // a centre point) stays construction. Arrays and macros are guides, their
-// tag fixed. One path for every kind: `tagOf` reads, `setTags` sets.
+// tag fixed; a tessellation is a fill and has none (Mnemopyx, 2026-12-27). One path for every kind: `tagOf` reads, `setTags` sets.
 
 /// Whether object `o`'s tag can be changed (its kind can be drawn as
 /// construction or as profile).
@@ -466,13 +466,13 @@ fn ownConstruction(s: *const Sketch, o: GroupId, m: GeomId) bool {
 
 /// Geometry `g`'s construction tag as a toggle shows it: null where it
 /// has none to change (a point, the sketch's reference, a removed one, a
-/// guide's part, an object's own construction). Infinite lines and rays
-/// are construction.
+/// guide's part, a fill, an object's own construction). Infinite lines and
+/// rays are construction.
 pub fn tagOf(s: *const Sketch, g: GeomId) ?bool {
     if (g >= s.geometry.items.len) return null;
     const geo = s.geometry.items[g];
     if (geo.removed or geo.reference) return null;
-    if (geo.kind == .point or geo.kind == .affine) return null;
+    if (geo.kind == .point or geo.kind == .affine or geo.isFill()) return null;
     if (objectOf(s, g)) |o| {
         if (!tagged(s, o) or ownConstruction(s, o, g)) return null;
     }

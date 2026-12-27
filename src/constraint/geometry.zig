@@ -148,6 +148,18 @@ pub const Geometry = struct {
     physical_when: []const u8 = "",
     /// The innermost group holding it (`group.zig`), or none.
     group: GroupId = no_group,
+
+    /// A fill's lines (a tessellation's): no edge of the sketch, and no
+    /// guide either, so what is or is not construction passes it by
+    /// (Mnemopyx, 2026-12-27). It is kept with `construction` on.
+    pub fn isFill(g: Geometry) bool {
+        return g.kind == .tessellation;
+    }
+
+    /// Construction geometry that guides, drawn as such.
+    pub fn guides(g: Geometry) bool {
+        return g.construction and !g.isFill();
+    }
 };
 
 /// How an arc was drawn, which is how it is shown and edited (the owner,

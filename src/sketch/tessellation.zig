@@ -31,8 +31,8 @@ pub fn validSides(n: u32) bool {
 
 /// Adds a tessellation geometry filling the closed path `outline` (its
 /// pieces, made lasting: `pieces.attach`), one tile centred at `c`, tiles
-/// of `sides` `spacing` apart. Construction geometry: its edges are
-/// output when inked, as any construction is.
+/// of `sides` `spacing` apart. A fill (`Geometry.isFill`): kept as
+/// construction is, no edge of the sketch, its own output when inked.
 pub fn add(s: *Sketch, a: Allocator, outline: []const pieces.Piece, c: Point, sides: u32, spacing: f64, whole: bool) root.Error!GeomId {
     if (!validSides(sides) or !(spacing > 0) or outline.len == 0) return error.WrongKind;
     var o: Outline = .{};
@@ -223,6 +223,30 @@ test "a grid fill's corners: bind points that hold constraints and keep their na
     const now = try s.point(.{ .geom = g, .role = .node, .i = ref[0], .j = ref[1] });
     try testing.expectApproxEqAbs(0, now.x, 1e-6);
     try testing.expectApproxEqAbs(0, now.y, 1e-6);
+}
+
+test "a tessellation is a fill: no construction tag to change, and no edge of the sketch either way" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var s = try Sketch.init(a);
+    const sq = [4]GeomId{
+        try s.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 30, .y = 0 }, false),
+        try s.addSegment(a, .{ .x = 30, .y = 0 }, .{ .x = 30, .y = 30 }, false),
+        try s.addSegment(a, .{ .x = 30, .y = 30 }, .{ .x = 0, .y = 30 }, false),
+        try s.addSegment(a, .{ .x = 0, .y = 30 }, .{ .x = 0, .y = 0 }, false),
+    };
+    var ps: [4]pieces.Piece = undefined;
+    for (sq, &ps) |g, *p| p.* = .{ .geom = g };
+    const g = try add(&s, a, &ps, .{ .x = 5, .y = 5 }, 4, 10, false);
+    try testing.expect(s.geometry.items[g].isFill() and !s.geometry.items[g].guides());
+    try testing.expectEqual(null, root.composite.tagOf(&s, g));
+    for ([_]bool{ false, true }) |on| {
+        // The square's side is changed, the fill beside it is not.
+        try root.composite.setTags(&s, a, &.{ g, sq[0] }, on);
+        try testing.expectEqual(on, root.composite.tagOf(&s, sq[0]).?);
+        try testing.expect(!s.isOutput(s.geometry.items[g]));
+    }
 }
 
 const testing = std.testing;
