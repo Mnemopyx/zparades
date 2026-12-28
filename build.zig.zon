@@ -8,16 +8,16 @@
         // uses gom4z): sketch elements and constraints are its objects.
         // Pinned by commit; a package depending on both pins the same one.
         .gom4z = .{
-            .url = "git+https://github.com/Mnemopyx/gom4z#68fa328a791a35d7ce8bd0458d6f00d41402c3bd",
-            .hash = "gom4z-0.1.0-EMBLUcMZDgAiG-5eYV5wGp5JOW8ewT2bolx-8_-vBi2_",
+            .url = "git+https://github.com/Mnemopyx/gom4z#29589770799a846cba1c4bb9e1d4d6ff97f21bb1",
+            .hash = "gom4z-0.1.0-EMBLUX-pDgBOFiUeh2HEObGgC4exUSVkXIZ5jGJamwkG",
         },
         // Castle (Mnemopyx, 2026-12-25), the AssemblyScript compiler and what
         // runs its Wasm: for scripts (src/script). Pinned by commit; a
         // package depending on both pins the same one. To change both at
         // once: zig build --fork=../castle.
         .castle = .{
-            .url = "git+https://github.com/Mnemopyx/castle#e06aafb84fd23a57fb0df2bd8de9dacdf90b0a94",
-            .hash = "castle-0.1.0--D5MnUAGIgBnEPLzvpwhSkRezTx7irU0v8zd8E86wFo2",
+            .url = "git+https://github.com/Mnemopyx/castle#2e7b0f5a484cfd30563186be72e0562cb8d6742d",
+            .hash = "castle-0.1.0--D5MnUAGIgAh0QhDvCK-Qm9erbYl0WtrM5Q5mGCPbWL9",
             .lazy = true,
         },
         // Prebuilt OCCT 8.0.1, x86_64 Linux (glibc 2.28), baseline CPU,
