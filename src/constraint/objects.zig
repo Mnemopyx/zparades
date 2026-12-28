@@ -412,8 +412,7 @@ pub fn libraryClass(name: []const u8) Allocator.Error!gom.TypeId {
     defer lock.unlock();
     const scope = r.lookup(.none, "zparades").?;
     if (r.lookup(scope, name)) |t| return t;
-    const kept = try std.heap.page_allocator.dupe(u8, name);
-    return r.defineClass(std.heap.page_allocator, kept, scope, classId(LibraryObject), &.{}, 0, .@"1") catch |e| switch (e) {
+    return r.define(std.heap.page_allocator, &.{ .name = name, .scope = .{ .id = scope }, .kind = .{ .class = .{ .parent = .{ .id = classId(LibraryObject) } } } }) catch |e| switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         else => @panic("library class refused"),
     };
@@ -457,30 +456,17 @@ pub fn drawable(name: []const u8) ?gom.TypeId {
     return t;
 }
 
-/// The registry composite objects are made in (the host's).
+/// The registry composite objects are made in: the host's, set before any
+/// is made, with `classes` in its table (`gom.StaticWith`); else their own.
 pub var registry: ?*gom.Registry = null;
-var own: gom.Registry = .{ .track = false };
+/// Every composite class, in a table made at compile time.
+const Types = gom.Static(classes);
+var own: gom.Registry = .{ .base = &Types.table, .track = false };
 var lock: std.atomic.Mutex = .unlocked;
 
 /// The registry in use, every composite class in it.
 pub fn reg() *gom.Registry {
-    if (registry) |r| return r;
-    while (!lock.tryLock()) std.atomic.spinLoopHint();
-    defer lock.unlock();
-    if (registry == null) {
-        register(&own) catch @panic("out of memory making the composite types");
-        registry = &own;
-    }
-    return registry.?;
-}
-
-/// Puts every composite class in `r` (once, before objects are made: the
-/// host calls this when it sets `registry`).
-pub fn register(r: *gom.Registry) Allocator.Error!void {
-    inline for (classes) |C| _ = r.class(std.heap.page_allocator, C) catch |e| switch (e) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => @panic("composite class refused"),
-    };
+    return registry orelse &own;
 }
 
 pub fn classId(comptime C: type) gom.TypeId {
