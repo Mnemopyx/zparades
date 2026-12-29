@@ -186,6 +186,8 @@ pub const Report = struct {
     /// height down to twice its radius: the shape its own constraints
     /// describe is gone; its values put back).
     no_room: bool = false,
+    /// Whether everything holds.
+    solved: bool = true,
 
     pub fn whatGave(r: *const Report) []const Gave {
         return r.gave[0..r.gave_n];

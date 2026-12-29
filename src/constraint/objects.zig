@@ -289,6 +289,26 @@ pub const Symmetry = struct {
     }
 };
 
+/// A guide for symmetric drawing (`guide.zig`): its line, and the copies of
+/// what is drawn in it.
+pub const Guide = struct {
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
+    /// Its sections.
+    copies: u32 = 4,
+    /// What is drawn is turned into each section.
+    rotary: bool = true,
+    /// What is drawn is reflected, across a line `angle` (radians) from the
+    /// guide's own.
+    mirrored: bool = false,
+    angle: f64 = 0,
+    /// It takes what is drawn in it.
+    on: bool = true,
+
+    pub fn validate(self: *const Guide) bool {
+        return self.copies >= 1 and self.copies <= 360;
+    }
+};
+
 pub const Tessellation = struct {
     pub const _class = .{ .scope = "zparades", .extends = Composite };
     sides: u32 = 0,
@@ -446,7 +466,7 @@ pub const Offset = struct {
     }
 };
 
-pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset } ++ library_classes;
+pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset, Guide } ++ library_classes;
 
 /// The class called `name` that says how it is drawn from numbers.
 pub fn drawable(name: []const u8) ?gom.TypeId {

@@ -549,7 +549,7 @@ fn sealedBy(s: *const Sketch, o: GroupId) bool {
 
 /// A macro object: driving geometry and counts, made by no constraints.
 pub fn isMacro(kind: group.Kind) bool {
-    return kind == .polar_grid or kind == .dial or kind == .tessellation or kind == .symmetry or kind == .offset;
+    return kind == .polar_grid or kind == .dial or kind == .tessellation or kind == .symmetry or kind == .guide or kind == .offset;
 }
 
 /// Where object `id` is now.
@@ -565,6 +565,14 @@ const Map = struct {
     yy: f64 = 1,
     tx: f64 = 0,
     ty: f64 = 0,
+
+    fn of(m: geom.Affine) Map {
+        return .{ .xx = m.a, .xy = m.c, .yx = m.b, .yy = m.d, .tx = m.e, .ty = m.f };
+    }
+
+    fn affine(m: Map) geom.Affine {
+        return .{ .a = m.xx, .b = m.yx, .c = m.xy, .d = m.yy, .e = m.tx, .f = m.ty };
+    }
 
     fn at(m: Map, p: Point) Point {
         return .{ .x = m.xx * p.x + m.xy * p.y + m.tx, .y = m.yx * p.x + m.yy * p.y + m.ty };
@@ -632,6 +640,18 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
         .affine => return error.WrongKind,
         else => {},
     };
+    mapEach(s, members.items, map.affine(), false);
+}
+
+/// Geometry `gs`, each once, put where `m` takes it (as drawn). Nothing is
+/// solved.
+pub fn mapGeometry(s: *Sketch, gs: []const GeomId, m: geom.Affine) void {
+    mapEach(s, gs, m, true);
+}
+
+/// `mapGeometry`; not `drawn`: in its object's own coordinates.
+fn mapEach(s: *Sketch, gs: []const GeomId, by: geom.Affine, drawn: bool) void {
+    const whole: Map = .of(by);
     const v = s.vars.items;
     const P = struct {
         fn set(vars: []f64, m: Map, p: root.Pt) void {
@@ -640,9 +660,12 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
             vars[p.y] = q.y;
         }
     };
-    for (members.items) |g| {
+    for (gs) |g| {
         const geo = s.geometry.items[g];
         if (geo.removed or geo.reference) continue;
+        // In its object's own coordinates, before that one's transform.
+        const mat = s.groups.matrix(geo.group);
+        const map = if (!drawn or std.meta.eql(mat, geom.Affine.identity)) whole else Map.of(mat.then(whole.affine()).then(mat.inverse() orelse continue));
         switch (geo.kind) {
             .point => |p| P.set(v, map, p),
             .segment => |sg| {
@@ -651,7 +674,7 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
             },
             .circle => |c| {
                 P.set(v, map, c.c);
-                v[c.r] *= map.scale().?;
+                v[c.r] *= map.scale() orelse 1;
             },
             .arc => |ar| {
                 P.set(v, map, ar.c);
@@ -705,7 +728,7 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
                 v[t.spacing] *= map.scale() orelse 1;
                 v[t.angle] += std.math.atan2(map.yx, map.xx);
             },
-            .affine => unreachable,
+            .affine => {},
         }
     }
 }
@@ -713,6 +736,9 @@ pub fn place(s: *Sketch, a: Allocator, id: GroupId, to: Placement) Error!void {
 /// Removes object (or group) `id` whole: every member, the constraints on
 /// them (its own and outside ones), and the group with those inside it.
 pub fn removeObject(s: *Sketch, a: Allocator, id: GroupId) Error!void {
+    // A guide goes alone: what was drawn in it stays, its copies ordinary
+    // geometry once `symmetry.sync` has seen it gone.
+    if (root.symmetry.ofGroup(s, id)) |y| if (y.guide) |g| return s.removeGeometry(g);
     var geoms: std.ArrayList(GeomId) = .empty;
     defer geoms.deinit(a);
     try s.groups.internalGeometry(a, id, &geoms);
@@ -731,7 +757,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (g.kind == .plain or g.kind == .connection or g.kind == .caption) return error.NotAnObject;
     if (g.kind == .polar_grid or g.kind == .dial) return setCount(s, a, id, name, value, remap);
     if (g.kind == .tessellation) return setTessellation(s, a, id, name, value);
-    if (g.kind == .symmetry) return root.symmetry.setProp(s, a, id, name, value);
+    if (g.kind == .symmetry or g.kind == .guide) return root.symmetry.setProp(s, a, id, name, value);
     if (g.kind == .offset) return root.offset.setProp(s, a, id, name, value);
     // A type with no build routine (known only from a file) can't be made
     // again: refused before anything changes.

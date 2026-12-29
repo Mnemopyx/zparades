@@ -38,6 +38,7 @@ pub const library = @import("library.zig");
 pub const fillet = @import("fillet.zig");
 /// Linked copies: reflected, or turned about a centre.
 pub const symmetry = @import("symmetry.zig");
+pub const guide = @import("guide.zig");
 pub const offset = @import("offset.zig");
 /// Curves trimmed back to their crossings, and extended to the next.
 pub const trim = @import("trim.zig");
@@ -609,6 +610,11 @@ pub const Sketch = struct {
         });
     }
 
+    pub fn hasGuides(s: *const Sketch) bool {
+        for (s.symmetries.items) |y| if (!y.removed and y.guide != null) return true;
+        return false;
+    }
+
     /// Geometry `gs` moved by `by` together, as far as its constraints let
     /// it (a selected path dragged as a unit, the owner, 2026-12-01): every
     /// point defining each held at its place moved, in one solve. A point
@@ -959,6 +965,7 @@ pub const Sketch = struct {
     pub fn solve(s: *Sketch, gpa: Allocator) Error!solver.Result {
         s.applyExpressions();
         const res = try solver.solveHolding(s, gpa);
+        s.last.solved = res.solved;
         s.updateReferences();
         return res;
     }
@@ -1352,6 +1359,7 @@ test {
     _ = trim;
     _ = sets;
     _ = symmetry;
+    _ = guide;
     _ = offset;
     _ = pieces;
     _ = enclosed;

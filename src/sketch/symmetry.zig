@@ -59,21 +59,44 @@ pub const Image = struct {
     flip: bool,
 };
 
+/// A copy that is not made: of member `of`, after `turn` turns.
+pub const Without = struct {
+    pub const _fields = .{ .of = .{ .index_of = Geometry } };
+    of: GeomId,
+    turn: u32,
+    flip: bool,
+};
+
 pub const Symmetry = struct {
-    pub const _fields = .{ .line = .{ .index_of = Geometry }, .members = .{ .index_of = Geometry }, .group = .{ .index_of = root.group.Group } };
+    pub const _fields = .{ .line = .{ .index_of = Geometry }, .members = .{ .index_of = Geometry }, .whole = .{ .index_of = Geometry }, .single = .{ .index_of = Geometry }, .guide = .{ .index_of = Geometry }, .group = .{ .index_of = root.group.Group } };
     /// The point it is turned about, if it is.
     centre: ?PointRef = null,
     /// The line it is reflected across (with a centre: its direction, the
     /// axis through the centre). None: the object's `angle`.
     line: ?GeomId = null,
     members: std.ArrayList(GeomId) = .empty,
+    /// A guide's (`guide.zig`): what is symmetric about its centre by
+    /// itself, so has no copies.
+    whole: std.ArrayList(GeomId) = .empty,
+    /// A guide's: copies let go from their originals (`guide.unlink`),
+    /// which still go where it goes; and which copies those were, and those
+    /// removed, so that they are not made again.
+    single: std.ArrayList(GeomId) = .empty,
+    without: std.ArrayList(Without) = .empty,
     images: std.ArrayList(Image) = .empty,
+    /// The guide this is the drawing of: its line, from the centre to the
+    /// middle of its first section's side. `line` is none; `angle` is from
+    /// it.
+    guide: ?GeomId = null,
     /// The object its copies are, with its properties.
     group: GroupId,
     removed: bool = false,
 
     pub fn deinit(y: *Symmetry, a: Allocator) void {
         y.members.deinit(a);
+        y.whole.deinit(a);
+        y.single.deinit(a);
+        y.without.deinit(a);
         y.images.deinit(a);
     }
 
@@ -81,7 +104,13 @@ pub const Symmetry = struct {
         var c = y;
         c.members = .empty;
         c.images = .empty;
+        c.whole = .empty;
+        c.single = .empty;
+        c.without = .empty;
+        try c.single.appendSlice(a, y.single.items);
+        try c.without.appendSlice(a, y.without.items);
         try c.members.appendSlice(a, y.members.items);
+        try c.whole.appendSlice(a, y.whole.items);
         try c.images.appendSlice(a, y.images.items);
         return c;
     }
@@ -129,7 +158,7 @@ pub fn add(s: *Sketch, a: Allocator, gs: []const GeomId, spec: Spec) Error!Group
     if (spec.centre) |c| _ = try s.pointOf(c);
     if (spec.line) |l| if (!canReflect(s, l)) return error.WrongKind;
     const same: ?usize = for (s.symmetries.items, 0..) |y, i| {
-        if (y.removed or !std.meta.eql(y.centre, spec.centre) or !std.meta.eql(y.line, spec.line)) continue;
+        if (y.removed or y.guide != null or !std.meta.eql(y.centre, spec.centre) or !std.meta.eql(y.line, spec.line)) continue;
         const p = props(s, y) orelse continue;
         if (p.copies == spec.copies and p.mirrored == spec.mirrored and (y.line != null or !p.mirrored or p.angle == spec.angle)) break i;
     } else null;
@@ -184,17 +213,19 @@ fn firstCopy(s: *const Sketch, spec: Spec, members: []const GeomId) ?struct { of
 }
 
 /// Where the points that make a curve are, to tell two apart.
-const Shape = struct {
+pub const Shape = struct {
     p: [5]Point = undefined,
     n: usize = 0,
-    kind: enum { either_way, ordered, axis } = .ordered,
+    /// A circle's.
+    r: f64 = 0,
+    kind: enum { point, circle, either_way, bezier, ordered, axis } = .ordered,
 
-    fn same(x: Shape, y: Shape) bool {
-        if (x.n != y.n or x.kind != y.kind) return false;
+    pub fn same(x: Shape, y: Shape) bool {
+        if (x.n != y.n or x.kind != y.kind or @abs(x.r - y.r) > 1e-7) return false;
         if (x.eql(y, false)) return true;
         return switch (x.kind) {
-            .ordered => false,
-            .either_way => x.eql(y, true),
+            .ordered, .circle, .point => false,
+            .either_way, .bezier => x.eql(y, true),
             // An axis through a centre: the same turned half round.
             .axis => near2(x.p[0], y.p[0]) and near2(x.p[1], .{ .x = 2 * y.p[0].x - y.p[1].x, .y = 2 * y.p[0].y - y.p[1].y }),
         };
@@ -211,7 +242,7 @@ const Shape = struct {
 };
 
 /// The shape of `g`, or of its copy made by `im`.
-fn shape(s: *const Sketch, g: GeomId, im: ?ImageOf) Shape {
+pub fn shape(s: *const Sketch, g: GeomId, im: ?ImageOf) Shape {
     const geo = s.geometry.items[g];
     var out: Shape = .{};
     const flip = if (im) |i| i.axis != .none else false;
@@ -225,10 +256,17 @@ fn shape(s: *const Sketch, g: GeomId, im: ?ImageOf) Shape {
         else => &.{},
     };
     out.kind = switch (geo.kind) {
-        .segment, .bezier => .either_way,
+        .point => .point,
+        .circle => .circle,
+        .segment => .either_way,
+        .bezier => .bezier,
         .ellipse => |x| if (x.ends == null) .axis else .ordered,
         else => .ordered,
     };
+    if (geo.kind == .circle) {
+        const m = s.groups.matrix(geo.group);
+        out.r = s.vars.items[geo.kind.circle.r] * std.math.hypot(m.a, m.b);
+    }
     const st = s.store();
     for (list) |q| {
         const v = s.val(q);
@@ -238,12 +276,13 @@ fn shape(s: *const Sketch, g: GeomId, im: ?ImageOf) Shape {
     return out;
 }
 
-const Props = struct { copies: u32, mirrored: bool, angle: f64 };
+pub const Props = struct { copies: u32, mirrored: bool, angle: f64 };
 
-fn props(s: *const Sketch, y: Symmetry) ?Props {
+pub fn props(s: *const Sketch, y: Symmetry) ?Props {
     const g = s.groups.get(y.group) catch return null;
-    if (g.kind != .symmetry) return null;
-    return .{ .copies = @intFromFloat(@max(1, g.prop("copies") orelse 1)), .mirrored = (g.prop("mirrored") orelse 0) != 0, .angle = g.prop("angle") orelse 0 };
+    if (g.kind != .symmetry and g.kind != .guide) return null;
+    const turned = (g.prop("rotary") orelse 1) != 0;
+    return .{ .copies = if (turned) @intFromFloat(@max(1, g.prop("copies") orelse 1)) else 1, .mirrored = (g.prop("mirrored") orelse 0) != 0, .angle = g.prop("angle") orelse 0 };
 }
 
 /// The symmetry whose copies object `id` is.
@@ -264,6 +303,7 @@ pub fn copies(s: *const Sketch, id: GroupId) bool {
 /// `mirrored`, `angle` (radians).
 pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f64) composite.Error!void {
     const y = ofGroup(s, id) orelse return error.NotAnObject;
+    if (y.guide != null) return root.guide.setProp(s, a, id, name, value);
     var p = props(s, y.*) orelse return error.NotAnObject;
     if (!std.math.isFinite(value)) return error.WrongKind;
     if (std.mem.eql(u8, name, "copies")) {
@@ -282,10 +322,10 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
 
 /// Geometry `g2`, cut from member `g`, is copied wherever `g` is.
 pub fn also(s: *Sketch, a: Allocator, g: GeomId, g2: GeomId) Allocator.Error!void {
-    for (s.symmetries.items) |*y| {
-        if (y.removed or std.mem.indexOfScalar(GeomId, y.members.items, g) == null) continue;
-        if (std.mem.indexOfScalar(GeomId, y.members.items, g2) == null) try y.members.append(a, g2);
-    }
+    for (s.symmetries.items) |*y| if (!y.removed) for ([_]*std.ArrayList(GeomId){ &y.members, &y.whole, &y.single }) |list| {
+        if (std.mem.indexOfScalar(GeomId, list.items, g) == null) continue;
+        if (std.mem.indexOfScalar(GeomId, list.items, g2) == null) try list.append(a, g2);
+    };
 }
 
 /// An object was made again (`composite.setProp`), geometry `old` now
@@ -301,6 +341,14 @@ pub fn followRemap(s: *Sketch, a: Allocator, old: []const GeomId, made: []const 
                 im.of = to;
             };
             m.* = to;
+        };
+        for (y.whole.items) |g| if (std.mem.indexOfScalar(GeomId, old, g) != null) {
+            var k: usize = 0;
+            while (k < y.whole.items.len) {
+                if (std.mem.indexOfScalar(GeomId, old, y.whole.items[k]) != null) _ = y.whole.orderedRemove(k) else k += 1;
+            }
+            for (made) |n| if (canCopy(s, n) and s.geometry.items[n].kind != .point) try y.whole.append(a, n);
+            break;
         };
         if (y.line) |l| y.line = remap.get(l) orelse l;
         if (y.centre) |*c| c.geom = remap.get(c.geom) orelse c.geom;
@@ -351,7 +399,7 @@ fn swaps(g: Geometry) bool {
 }
 
 /// The map from an original to its copy, as things are now.
-fn matrix(s: *const Sketch, y: Symmetry, turn: u32, flip: bool) geom.Affine {
+pub fn matrix(s: *const Sketch, y: Symmetry, turn: u32, flip: bool) geom.Affine {
     const im = op(s, y, turn, flip, .identity) orelse return .identity;
     const st = s.store();
     const o = apply(st, im, .{ .x = 0, .y = 0 });
@@ -399,7 +447,7 @@ fn apply(st: root.geometry.Store, im: ImageOf, p: Point) Point {
 
 /// How the copy after `turn` turns is made; null when the axis or centre
 /// is gone.
-fn op(s: *const Sketch, y: Symmetry, turn: u32, flip: bool, mat: geom.Affine) ?ImageOf {
+pub fn op(s: *const Sketch, y: Symmetry, turn: u32, flip: bool, mat: geom.Affine) ?ImageOf {
     return opOf(s, y, props(s, y) orelse return null, turn, flip, mat);
 }
 
@@ -416,6 +464,24 @@ fn opOf(s: *const Sketch, y: Symmetry, p: Props, turn: u32, flip: bool, mat: geo
             im.sin = @round(im.sin);
         }
     }
+    if (flip) if (y.guide) |l| {
+        // Across the guide's line, then turned twice what the mirror is off
+        // it: across the mirror, which so turns with the guide.
+        if (l >= s.geometry.items.len or s.geometry.items[l].removed) return null;
+        const sg = switch (s.geometry.items[l].kind) {
+            .segment => |sg| sg,
+            else => return null,
+        };
+        im.axis = .{ .points = .{ sg.a, sg.b } };
+        if (p.angle != 0) {
+            const c2 = @cos(2 * p.angle);
+            const s2 = @sin(2 * p.angle);
+            const was = im;
+            im.cos = was.cos * c2 - was.sin * s2;
+            im.sin = was.sin * c2 + was.cos * s2;
+        }
+        return im;
+    };
     if (flip) im.axis = if (y.line) |l| blk: {
         if (l >= s.geometry.items.len or s.geometry.items[l].removed) return null;
         break :blk switch (s.geometry.items[l].kind) {
@@ -486,13 +552,22 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
         while (k < y.members.items.len) {
             if (canCopy(s, y.members.items[k])) k += 1 else _ = y.members.orderedRemove(k);
         }
+        k = 0;
+        while (k < y.whole.items.len) {
+            if (canCopy(s, y.whole.items[k])) k += 1 else _ = y.whole.orderedRemove(k);
+        }
+        k = 0;
+        while (k < y.single.items.len) {
+            if (canCopy(s, y.single.items[k])) k += 1 else _ = y.single.orderedRemove(k);
+        }
         const grouped = props(s, y) != null;
         const able = grouped and op(s, y, 0, props(s, y).?.mirrored, .identity) != null;
-        if (!able or y.members.items.len == 0) {
+        const alone = y.members.items.len == 0 and y.guide == null;
+        if (!able or alone) {
             for (y.images.items) |im| {
                 const g = &s.geometry.items[im.g];
                 if (g.removed) continue;
-                if (y.members.items.len == 0) {
+                if (alone) {
                     try s.removeGeometry(im.g);
                     continue;
                 }
@@ -500,7 +575,7 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
                 for (s.varsOf(g.*, &buf)) |v| s.fixed.items[v] = false;
             }
             if (grouped) {
-                if (y.members.items.len == 0) try s.groups.remove(a, y.group) else try s.ungroup(a, y.group);
+                if (alone) try s.groups.remove(a, y.group) else try s.ungroup(a, y.group);
             }
             y.removed = true;
             continue;
@@ -510,6 +585,9 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
         k = 0;
         while (k < y.images.items.len) {
             const im = y.images.items[k];
+            // One removed by itself is not made again.
+            if (y.guide != null and s.geometry.items[im.g].removed and std.mem.indexOfScalar(GeomId, y.members.items, im.of) != null)
+                try y.without.append(a, .{ .of = im.of, .turn = im.turn, .flip = im.flip });
             const wanted = std.mem.indexOfScalar(GeomId, y.members.items, im.of) != null and im.turn < p.copies and (!im.flip or p.mirrored) and !s.geometry.items[im.g].removed;
             if (wanted) {
                 k += 1;
@@ -528,6 +606,9 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
                 if (im.of == m and im.turn == turn and im.flip == flip) break im.g;
             } else null;
             const g = have orelse blk: {
+                if (for (y.without.items) |w| {
+                    if (w.of == m and w.turn == turn and w.flip == flip) break true;
+                } else false) continue;
                 // Not over the original, or over another copy of it.
                 const mat = s.groups.matrix(s.geometry.items[m].group);
                 const it = shape(s, m, op(s, y, turn, flip, mat) orelse continue);
@@ -535,7 +616,7 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
                 const over = for (y.images.items) |im| {
                     if (im.of == m and it.same(shape(s, m, op(s, y, im.turn, im.flip, mat) orelse continue))) break true;
                 } else false;
-                if (over) continue;
+                if (over or (y.guide != null and taken(s, it, m))) continue;
                 const n = try blank(s, a, m);
                 try s.groups.addGeometry(a, s.geometry.items, n, y.group);
                 try y.images.append(a, .{ .g = n, .of = m, .turn = turn, .flip = flip });
@@ -548,6 +629,16 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
             if (!std.mem.eql(u8, to.physical_when, from.physical_when)) to.physical_when = try a.dupe(u8, from.physical_when);
         };
     }
+}
+
+/// Whether geometry like `m` is where a copy of it, `it`, would lie: in a
+/// guide what is there already is not drawn over.
+fn taken(s: *const Sketch, it: Shape, m: GeomId) bool {
+    for (s.geometry.items, 0..) |g, i| {
+        if (g.removed or i == m or g.construction != s.geometry.items[m].construction or !canCopy(s, @intCast(i))) continue;
+        if (it.same(shape(s, @intCast(i), null))) return true;
+    }
+    return false;
 }
 
 /// Makes the table of what images' vars follow (`Sketch.follow`,

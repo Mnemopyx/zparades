@@ -84,6 +84,9 @@ pub const Kind = enum {
     /// where it came from (a 3D reference's ID, `reference`, and its face,
     /// `face`), so it can be brought in again when that changes.
     external,
+    /// A guide for symmetric drawing (`guide.zig`): its line, and the
+    /// copies of what is drawn in it.
+    guide,
 };
 
 /// A library object's parameter (the owner, 2026-11-28): not a
@@ -236,6 +239,7 @@ pub const Group = struct {
             .external => o.classId(o.External),
             .symmetry => o.classId(o.Symmetry),
             .offset => o.classId(o.Offset),
+            .guide => o.classId(o.Guide),
         };
     }
 

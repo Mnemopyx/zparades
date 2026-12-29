@@ -274,7 +274,7 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
     // A symmetry's copies stand where their originals put them; and
     // copies of a circle skewed are not circles.
     // Nor do parallels to a skewed one stay parallel.
-    if (g.kind == .symmetry or g.kind == .offset or (!xf.similar() and (root.symmetry.copies(s, id) or root.offset.follows(s, id)))) return error.Conflict;
+    if (g.kind == .symmetry or g.kind == .guide or g.kind == .offset or (!xf.similar() and (root.symmetry.copies(s, id) or root.offset.follows(s, id)))) return error.Conflict;
     const old_xf = g.xf;
     const old_frame = g.frame;
     const old_shift = g.shift;
