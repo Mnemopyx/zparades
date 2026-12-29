@@ -3,7 +3,7 @@
 import { $prop, $derived, mm, Length } from "gom4z";
 import { Axis, Hole, Part, Point, Rect, Sketch, Solid, distance, fix, size } from "zparades";
 
-@gom class Profile extends Sketch {
+@reflect class Profile extends Sketch {
   width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
   height: Length = $prop(40 * mm, 20 * mm);
   bore: Length = $prop(8 * mm, 1 * mm);
@@ -22,7 +22,7 @@ import { Axis, Hole, Part, Point, Rect, Sketch, Solid, distance, fix, size } fro
   }
 }
 
-@gom export class Plate extends Part {
+@reflect export class Plate extends Part {
   outline: Profile = new Profile();
   thick: Length = $prop(5 * mm, 0.5 * mm);
   round: Length = $prop(4 * mm);

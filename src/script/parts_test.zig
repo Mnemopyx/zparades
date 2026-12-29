@@ -60,7 +60,7 @@ const imports =
 ;
 
 const plate = imports ++
-    \\@gom class Profile extends Sketch {
+    \\@reflect class Profile extends Sketch {
     \\  width: Length = $prop(60 * mm); bore: Length = $prop(8 * mm);
     \\  bottom: Line = new Line(); right: Line = new Line(); top: Line = new Line(); left: Line = new Line();
     \\  edge: Outline = this.path(0, 0).lineTo(60, 1, this.bottom).lineTo(61, 40, this.right).lineTo(0, 39, this.top).close(this.left);
@@ -73,7 +73,7 @@ const plate = imports ++
     \\    if (this.width == 13 * mm) length(this.top, 14 * mm);
     \\  }
     \\}
-    \\@gom export class Plate extends Part {
+    \\@reflect export class Plate extends Part {
     \\  outline: Profile = new Profile(); thick: Length = $prop(5 * mm); round: Length = $prop(4 * mm);
     \\  solid: Solid = $derived(this.outline.face.extrude(this.thick).edges(Axis.Z).fillet(this.round));
     \\}
@@ -135,7 +135,7 @@ test "a part follows its parameters, and keeps what it was where it cannot" {
 test "a path that two go on from, and arcs either way" {
     var t: Trial = undefined;
     try t.start(imports ++
-        \\@gom export class Both extends Part {
+        \\@reflect export class Both extends Part {
         \\  solid: Solid = $derived(this.make());
         \\  make(): Solid {
         \\    const start = Path.new(0, 0).lineTo(10, 0);
@@ -153,7 +153,7 @@ test "a path that two go on from, and arcs either way" {
 test "rules on arcs, between points, and turned a long way at once" {
     var t: Trial = undefined;
     try t.start(imports ++
-        \\@gom class Slot extends Sketch {
+        \\@reflect class Slot extends Sketch {
         \\  long: Length = $prop(20 * mm); wide: Length = $prop(6 * mm); turn: Angle = $prop(0 * deg);
         \\  a: Line = new Line(); b: Line = new Line(); p: Arc = new Arc(); q: Arc = new Arc(); mid: Line = new Line();
         \\  edge: Outline = this.path(0, -3).lineTo(20, -3, this.a).arcAbout(20, 0, 20, 3, false, this.p)
@@ -167,7 +167,7 @@ test "rules on arcs, between points, and turned a long way at once" {
         \\    tangent(this.a, this.p); tangent(this.a, this.q); tangent(this.b, this.p); tangent(this.b, this.q);
         \\  }
         \\}
-        \\@gom export class Bar extends Part {
+        \\@reflect export class Bar extends Part {
         \\  slot: Slot = new Slot(); tip: Length = $derived(this.slot.mid.end.y);
         \\  solid: Solid = $derived(this.slot.face.extrude(1));
         \\}
@@ -192,7 +192,7 @@ const composites =
 test "a composite's sizes, sides and counts follow, and a change that cannot be made leaves it" {
     var t: Trial = undefined;
     try t.start(composites ++
-        \\@gom class Flat extends Sketch {
+        \\@reflect class Flat extends Sketch {
         \\  w: Length = $prop(40 * mm); r: Length = $prop(3 * mm); n: i32 = $prop(6); across: Length = $prop(10 * mm);
         \\  edge: RoundRect = this.roundRect(1, 2, 30, 22, 2);
         \\  nut: RegularPolygon = this.polygon(0, 0, 6, 6);
@@ -204,7 +204,7 @@ test "a composite's sizes, sides and counts follow, and a change that cannot be 
         \\    if (this.w == 60 * mm) radius(this.edge.topLeft, 5 * mm);
         \\  }
         \\}
-        \\@gom export class Nut extends Part {
+        \\@reflect export class Nut extends Part {
         \\  flat: Flat = new Flat();
         \\  solid: Solid = $derived(this.flat.edge.extrude(1) - this.flat.nut.extrude(1));
         \\  corner: Length = $derived(this.flat.edge.topLeft.centre.x);
@@ -258,7 +258,7 @@ test "a composite's sizes, sides and counts follow, and a change that cannot be 
 test "slots, turned rectangles, arrays, and any composite by its name" {
     var t: Trial = undefined;
     try t.start(composites ++
-        \\@gom class All extends Sketch {
+        \\@reflect class All extends Sketch {
         \\  turn: Angle = $prop(0 * deg); n: i32 = $prop(4);
         \\  bar: Rect = this.rect(0, 0, 10, 2).turning();
         \\  grip: Slot = this.slot(20, 0, 30, 0, 2);
@@ -274,7 +274,7 @@ test "slots, turned rectangles, arrays, and any composite by its name" {
         \\    columns(this.ring, this.n); fix(this.ring.centre, 0, 100); length(this.ring.ray(0), 10); direction(this.ring.ray(0), 90);
         \\  }
         \\}
-        \\@gom export class Everything extends Part {
+        \\@reflect export class Everything extends Part {
         \\  all: All = new All();
         \\  solid: Solid = $derived(this.all.bar.extrude(1) + this.all.grip.extrude(1) + this.all.bow.extrude(1));
         \\  gridX: Length = $derived(this.all.grid.cell(this.all.n - 1, 1).x);
@@ -308,7 +308,7 @@ test "slots, turned rectangles, arrays, and any composite by its name" {
 test "what a composite leaves free, and what it has not, is said by name" {
     var t: Trial = undefined;
     try t.start(composites ++
-        \\@gom class Loose extends Sketch {
+        \\@reflect class Loose extends Sketch {
         \\  edge: Rect = this.rect(0, 0, 10, 2); part: i32 = $prop(0);
         \\  hold(): void {
         \\    size(this.edge, 10, 2);
@@ -316,7 +316,7 @@ test "what a composite leaves free, and what it has not, is said by name" {
         \\    if (this.part == 2) size(this.edge, "r", 3);
         \\  }
         \\}
-        \\@gom export class P extends Part { flat: Loose = new Loose(); solid: Solid = $derived(this.flat.edge.extrude(1)); }
+        \\@reflect export class P extends Part { flat: Loose = new Loose(); solid: Solid = $derived(this.flat.edge.extrude(1)); }
     );
     defer t.end();
     try t.expect(20, null);
@@ -335,11 +335,11 @@ fn holed(comptime done: []const u8) []const u8 {
     return
     \\import { $prop, $derived, mm, deg, Length } from "gom4z";
     \\import { Hole, Part, Point, Ray, Rect, Sketch, Solid, fix } from "zparades";
-    \\@gom class Base extends Sketch {
+    \\@reflect class Base extends Sketch {
     \\  edge: Rect = this.rect(20, 15, 40, 30); at: Point = this.point(9, 9);
     \\  hold(): void { fix(this.edge.bottomLeft, 0, 0); fix(this.edge.topRight, 40, 30); fix(this.at, 10, 12); }
     \\}
-    \\@gom export class Block extends Part {
+    \\@reflect export class Block extends Part {
     \\  base: Base = new Base(); d: Length = $prop(6 * mm); deep: Length = $prop(8 * mm); wide: Length = $prop(10 * mm);
     \\  solid: Solid = $derived(this.go());
     \\  go(): Solid { const s = this.base.edge.extrude(20 * mm), at = this.base.at; return

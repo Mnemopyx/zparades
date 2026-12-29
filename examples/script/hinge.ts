@@ -5,7 +5,7 @@ import { Hole, Part, Ray, Rect, Sketch, Solid, fix, size } from "zparades";
 
 /// The section of a leaf, beside the pin, which is at (0, 0): its top is
 /// level with the top of the barrel.
-@gom class LeafSection extends Sketch {
+@reflect class LeafSection extends Sketch {
   wide: Length = $prop(30 * mm, 10 * mm);
   thick: Length = $prop(3 * mm, 1 * mm);
   barrel: Length = $prop(5 * mm, 2 * mm); // its radius
@@ -18,7 +18,7 @@ import { Hole, Part, Ray, Rect, Sketch, Solid, fix, size } from "zparades";
   }
 }
 
-@gom export class Hinge extends Part {
+@reflect export class Hinge extends Part {
   leaf: LeafSection = new LeafSection();
   open: Angle = $prop(180 * deg, 0 * deg, 180 * deg);
   long: Length = $prop(60 * mm, 10 * mm);

@@ -7,7 +7,7 @@ import {
   columns, direction, distance, fix, length, level, radius, sides, size,
 } from "zparades";
 
-@gom class MountFace extends Sketch {
+@reflect class MountFace extends Sketch {
   width: Length = $prop(90 * mm, 70 * mm);
   height: Length = $prop(60 * mm, 50 * mm);
   sides: i32 = $prop(6, 3, 12);
@@ -48,7 +48,7 @@ import {
   }
 }
 
-@gom export class Mount extends Part {
+@reflect export class Mount extends Part {
   face: MountFace = new MountFace();
   thick: Length = $prop(5 * mm, 1 * mm);
 

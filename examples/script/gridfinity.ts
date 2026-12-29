@@ -10,7 +10,7 @@ const corner = 3.75 * mm;    // the bin's corner radius
 const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
 
 /// The step round a foot, which sits in the grid: 45°, straight, 45°.
-@gom class FootStep extends Sketch {
+@reflect class FootStep extends Sketch {
   low: Length = $prop(0.8 * mm);
   rise: Length = $prop(1.8 * mm);
   height: Length = $prop(4.75 * mm);
@@ -37,7 +37,7 @@ const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
 }
 
 /// The lip another bin's feet stand in, from the bin's outside inwards.
-@gom class LipStep extends Sketch {
+@reflect class LipStep extends Sketch {
   height: Length = $prop(4.4 * mm);
   bevel: Length = $prop(0.7 * mm);
   rise: Length = $prop(1.8 * mm);
@@ -64,7 +64,7 @@ const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
 }
 
 /// The bin from above, its middle at (0, 0).
-@gom class Plan extends Sketch {
+@reflect class Plan extends Sketch {
   bin: Bin;
   constructor(bin: Bin) { super(); this.bin = bin; }
 
@@ -91,7 +91,7 @@ const foot = 35.6 * mm;      // across the flat bottom of a cell's foot
   }
 }
 
-@gom export class Bin extends Part {
+@reflect export class Bin extends Part {
   x: i32 = $prop(2, 1, 8);
   y: i32 = $prop(1, 1, 8);
   units: i32 = $prop(3, 2, 20);

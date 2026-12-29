@@ -77,7 +77,7 @@ There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) c
 A part with parameters is a class (2026-12-25; `examples/script`: `parametric-plate.ts`, `hinge.ts`, `gridfinity.ts`, `composites.ts`):
 
 ```ts
-@gom class Profile extends Sketch {
+@reflect class Profile extends Sketch {
   width: Length = $prop(60 * mm, 20 * mm, 200 * mm);
   edge: Rect = this.rect(30, 20, 60, 40);
   mount: Point = this.point(20, 20);
@@ -86,7 +86,7 @@ A part with parameters is a class (2026-12-25; `examples/script`: `parametric-pl
     distance(this.mount, this.edge.left, 20 * mm); distance(this.mount, this.edge.bottom, 20 * mm);
   }
 }
-@gom export class Plate extends Part {
+@reflect export class Plate extends Part {
   outline: Profile = new Profile();
   thick: Length = $prop(5 * mm);
   solid: Solid = $derived(this.outline.edge.extrude(this.thick).edges(Axis.Z).fillet(4)

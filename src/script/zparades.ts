@@ -621,7 +621,7 @@ function place(s: Sketch): u32 {
 /// A drawing held by rules. Its fields draw it once, roughly; `hold()` gives
 /// the rules, and is asked again when a value it read has changed. What is
 /// drawn moves no more than the rules ask.
-@gom export abstract class Sketch {
+@reflect export abstract class Sketch {
   /// Its number on the host.
   sketch: u32 = newSketch(changetype<usize>(this));
   /// How often it was solved; whatever reads a place or a face depends on it.
@@ -888,7 +888,7 @@ export class PolarArray extends Cells {
 /// What a script exports to be made: its `$prop` fields are the parameters,
 /// and its `$derived` fields that are a `Solid` what is made of them; only the
 /// one called `solid` where there is one.
-@gom export abstract class Part {}
+@reflect export abstract class Part {}
 
 // Rules, for hold(). Sizes are in mm and angles in degrees where they are
 // plain numbers.
