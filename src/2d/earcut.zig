@@ -428,8 +428,8 @@ fn pointInTriangle(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, px: f64
 fn isValidDiagonal(a: *Node, b: *Node) bool {
     return a.next.i != b.i and a.prev.i != b.i and !intersectsPolygon(a, b) and
         ((locallyInside(a, b) and locallyInside(b, a) and middleInside(a, b) and
-        (area(a.prev, a, b.prev) != 0 or area(a, b.prev, b) != 0)) or
-        (equals(a, b) and area(a.prev, a, a.next) > 0 and area(b.prev, b, b.next) > 0));
+            (area(a.prev, a, b.prev) != 0 or area(a, b.prev, b) != 0)) or
+            (equals(a, b) and area(a.prev, a, a.next) > 0 and area(b.prev, b, b.next) > 0));
 }
 
 fn area(p: *const Node, q: *const Node, r: *const Node) f64 {

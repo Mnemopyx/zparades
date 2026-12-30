@@ -74,7 +74,7 @@ pub const Table = struct {
             if (!expr.validName(name)) return error.Syntax;
             if (t.find(name) != null) return error.NameTaken;
         }
-        const id: ExprId = @enumFromInt(t.entries.items.len);
+        const id: ExprId = @fromBackingInt(@intCast(t.entries.items.len));
         var e: Entry = .{ .name = try a.dupe(u8, name), .text = "" };
         errdefer a.free(e.name);
         try t.resolve(a, &e, id, text, out);
@@ -97,7 +97,7 @@ pub const Table = struct {
     }
 
     pub fn get(t: *Table, id: ExprId) ?*Entry {
-        const i = @intFromEnum(id);
+        const i = @backingInt(id);
         if (i >= t.entries.items.len or t.entries.items[i].removed) return null;
         return &t.entries.items[i];
     }
@@ -105,7 +105,7 @@ pub const Table = struct {
     /// The entry named `name`.
     pub fn find(t: *const Table, name: []const u8) ?ExprId {
         for (t.entries.items, 0..) |e, i| {
-            if (!e.removed and e.name.len > 0 and std.mem.eql(u8, e.name, name)) return @enumFromInt(i);
+            if (!e.removed and e.name.len > 0 and std.mem.eql(u8, e.name, name)) return @fromBackingInt(@intCast(i));
         }
         return null;
     }
@@ -151,7 +151,7 @@ pub const Table = struct {
 
     /// Whether entry `from` depends on `to`, directly or through others.
     pub fn reaches(t: *const Table, from: ExprId, to: ExprId) bool {
-        const i = @intFromEnum(from);
+        const i = @backingInt(from);
         if (i >= t.entries.items.len) return false;
         for (t.entries.items[i].refs) |r| switch (r) {
             .entry => |id| if (id == to or t.reaches(id, to)) return true,
@@ -164,7 +164,7 @@ pub const Table = struct {
     /// change with it), into `out`.
     pub fn dependents(t: *const Table, a: Allocator, id: ExprId, out: *std.ArrayList(ExprId)) Allocator.Error!void {
         for (t.entries.items, 0..) |e, i| {
-            const me: ExprId = @enumFromInt(i);
+            const me: ExprId = @fromBackingInt(@intCast(i));
             if (!e.removed and me != id and t.reaches(me, id)) try out.append(a, me);
         }
     }
@@ -176,7 +176,7 @@ pub const Table = struct {
             @memset(t.memo.items, null);
             t.memo_rev = rev;
         }
-        const i = @intFromEnum(id);
+        const i = @backingInt(id);
         if (i >= t.entries.items.len or t.entries.items[i].removed) return error.NoSuchExpr;
         if (t.memo.items[i]) |v| return v;
         const Ctx = struct {

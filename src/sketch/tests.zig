@@ -592,7 +592,6 @@ test "a round-rect's side vertical, and a turned group's segment horizontal in t
     try testing.expectApproxEqAbs(pa.y, pb.y, 1e-7);
 }
 
-
 test "external geometry: fixed polylines whose near ends meet close into one profile, solved fully" {
     var arena: std.heap.ArenaAllocator = .init(ga);
     defer arena.deinit();

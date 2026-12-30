@@ -364,12 +364,12 @@ test "builder: values by reference follow the expression; the path is kept, not 
         w: f64,
         fn lookup(ctx: ?*const anyopaque, id: ExprId) ?f64 {
             const c: *const @This() = @ptrCast(@alignCast(ctx.?));
-            return if (@intFromEnum(id) == 7) c.w else null;
+            return if (@backingInt(id) == 7) c.w else null;
         }
     };
     var cells: Cells = .{ .w = 10 };
     const r: Resolver = .{ .ctx = &cells, .lookup = Cells.lookup };
-    const width: Value = .ref(@enumFromInt(7));
+    const width: Value = .ref(@fromBackingInt(@intCast(7)));
     var b: Builder = .init(testing.allocator, 0);
     defer b.deinit();
     const p = try b.moveTo(.at(0, 0)).lineTo(.{ .x = width, .y = .of(0) })

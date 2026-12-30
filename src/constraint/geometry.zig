@@ -28,7 +28,11 @@ pub const GroupId = u32;
 pub const no_group: GroupId = std.math.maxInt(u32);
 
 /// A point's two unknowns.
-pub const Pt = struct { pub const _fields = .{ .x = .{ .index_of = f64 }, .y = .{ .index_of = f64 } }; x: VarId, y: VarId };
+pub const Pt = struct {
+    pub const _fields = .{ .x = .{ .index_of = f64 }, .y = .{ .index_of = f64 } };
+    x: VarId,
+    y: VarId,
+};
 
 /// A coordinate that is a constant plus multiples of unknowns (at most
 /// two): where an edge of a box lies, its origin less a fraction of its
@@ -109,7 +113,11 @@ pub const Geometry = struct {
         /// unknowns are its origin and size). Referred to as `.point`.
         affine: struct { x: Affine, y: Affine },
         segment: struct { a: Pt, b: Pt },
-        circle: struct { pub const _fields = .{ .r = .{ .index_of = f64 } }; c: Pt, r: VarId },
+        circle: struct {
+            pub const _fields = .{ .r = .{ .index_of = f64 } };
+            c: Pt,
+            r: VarId,
+        },
         /// Counter-clockwise from `a` to `b` about `c`; its radius is
         /// |a - c|, and an internal equation keeps |b - c| the same. How
         /// it was drawn (`by`) is how it is shown and edited (the owner,
@@ -125,9 +133,17 @@ pub const Geometry = struct {
         /// A cubic Bézier curve: see `Bezier`.
         bezier: Bezier,
         /// Infinite: the points p with n·p = rho, n = (cos theta, sin theta).
-        line: struct { pub const _fields = .{ .theta = .{ .index_of = f64 }, .rho = .{ .index_of = f64 } }; theta: VarId, rho: VarId },
+        line: struct {
+            pub const _fields = .{ .theta = .{ .index_of = f64 }, .rho = .{ .index_of = f64 } };
+            theta: VarId,
+            rho: VarId,
+        },
         /// From `o` in direction (cos angle, sin angle), without end.
-        ray: struct { pub const _fields = .{ .angle = .{ .index_of = f64 } }; o: Pt, angle: VarId },
+        ray: struct {
+            pub const _fields = .{ .angle = .{ .index_of = f64 } };
+            o: Pt,
+            angle: VarId,
+        },
         /// A macro (see `PolarGrid`): its driving geometry as unknowns,
         /// its counts as properties.
         polar_grid: PolarGrid,
@@ -424,7 +440,11 @@ pub const Span = union(enum) {
     points: [2]PointRef,
     x: [2]PointRef,
     y: [2]PointRef,
-    to_line: struct { pub const _fields = .{ .line = .{ .index_of = Geometry } }; p: PointRef, line: GeomId },
+    to_line: struct {
+        pub const _fields = .{ .line = .{ .index_of = Geometry } };
+        p: PointRef,
+        line: GeomId,
+    },
 };
 
 /// What a set (`Member`) holds alike.
@@ -448,7 +468,11 @@ pub const Relation = enum {
 /// no longer its end).
 pub const Who = union(enum) {
     geom: GeomId,
-    angle: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId },
+    angle: struct {
+        pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+        a: GeomId,
+        b: GeomId,
+    },
     span: Span,
 
     pub fn names(w: Who, g: GeomId) bool {
@@ -515,7 +539,12 @@ pub const Constraint = struct {
         vertical: Linear,
         /// On a line, segment (or its line), ray (or its line), circle or arc
         /// (or its circle).
-        point_on: struct { pub const _fields = .{ .on = .{ .index_of = Geometry } }; p: PointRef, on: GeomId, part: Part = .{} },
+        point_on: struct {
+            pub const _fields = .{ .on = .{ .index_of = Geometry } };
+            p: PointRef,
+            on: GeomId,
+            part: Part = .{},
+        },
         fixed: struct { p: PointRef, at: Point },
         distance: struct { a: PointRef, b: PointRef, value: f64 },
         /// How far apart two points are across (along x), and up (along
@@ -527,27 +556,70 @@ pub const Constraint = struct {
         distance_y: struct { a: PointRef, b: PointRef, value: f64, side: f64 = 1 },
         /// From a point to a straight geometry, on the side it was on when
         /// the constraint was made (`side`, set by `addConstraint`).
-        line_distance: struct { pub const _fields = .{ .line = .{ .index_of = Geometry } }; p: PointRef, line: GeomId, value: f64, side: f64 = 1 },
-        radius: struct { pub const _fields = .{ .g = .{ .index_of = Geometry } }; g: GeomId, value: f64 },
+        line_distance: struct {
+            pub const _fields = .{ .line = .{ .index_of = Geometry } };
+            p: PointRef,
+            line: GeomId,
+            value: f64,
+            side: f64 = 1,
+        },
+        radius: struct {
+            pub const _fields = .{ .g = .{ .index_of = Geometry } };
+            g: GeomId,
+            value: f64,
+        },
         /// A circle's or arc's diameter: twice its radius.
-        diameter: struct { pub const _fields = .{ .g = .{ .index_of = Geometry } }; g: GeomId, value: f64 },
+        diameter: struct {
+            pub const _fields = .{ .g = .{ .index_of = Geometry } };
+            g: GeomId,
+            value: f64,
+        },
         /// From `a`'s direction to `b`'s, counter-clockwise.
-        angle: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId, value: f64 },
+        angle: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+            value: f64,
+        },
         /// Two straight geometries.
-        parallel: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId },
-        perpendicular: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId },
+        parallel: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+        },
+        perpendicular: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+        },
         /// A straight geometry and a circle or arc, or two circles or arcs,
         /// touching: on the side, and (for two round ones) outside or
         /// inside each other, as they were when it was made (set by
         /// `addConstraint`).
-        tangent: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId, side: f64 = 1, internal: bool = false },
+        tangent: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+            side: f64 = 1,
+            internal: bool = false,
+        },
         /// Two segments of one length, or two circles or arcs of one radius.
-        equal: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } }; a: GeomId, b: GeomId },
+        equal: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+        },
         /// Two angles equal: from `a`'s direction to `b`'s, as from `c`'s
         /// to `d`'s (straight geometries; a polygon's corners). No value:
         /// what they come to follows from the rest (a closed polygon's
         /// interior angles sum to (n - 2)·180°).
-        equal_angle: struct { pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry }, .c = .{ .index_of = Geometry }, .d = .{ .index_of = Geometry } }; a: GeomId, b: GeomId, c: GeomId, d: GeomId },
+        equal_angle: struct {
+            pub const _fields = .{ .a = .{ .index_of = Geometry }, .b = .{ .index_of = Geometry }, .c = .{ .index_of = Geometry }, .d = .{ .index_of = Geometry } };
+            a: GeomId,
+            b: GeomId,
+            c: GeomId,
+            d: GeomId,
+        },
         /// Two distances equal (a gutter as wide as another), or (`value`
         /// not 0) one longer than the other by `value`: `a` the longer
         /// when `side` is 1, `b` when it is -1 (never a negative value).
@@ -559,7 +631,12 @@ pub const Constraint = struct {
         /// it joins there, which makes them tangent at that shared end
         /// without a tangency's double root (the owner's round-rect,
         /// 2026-11-28).
-        normal: struct { pub const _fields = .{ .line = .{ .index_of = Geometry } }; from: PointRef, to: PointRef, line: GeomId },
+        normal: struct {
+            pub const _fields = .{ .line = .{ .index_of = Geometry } };
+            from: PointRef,
+            to: PointRef,
+            line: GeomId,
+        },
         /// The direction from `a` to `b`, counter-clockwise from the x
         /// axis (radians): an arc's start or end angle about its centre
         /// (the owner's parameterized arcs, 2026-11-28). Held within a half
@@ -567,7 +644,13 @@ pub const Constraint = struct {
         direction: struct { a: PointRef, b: PointRef, value: f64 },
         /// `p` and `q` mirrored about a straight geometry (`line`), or
         /// about a point (`point`): one of them.
-        symmetric: struct { pub const _fields = .{ .line = .{ .index_of = Geometry } }; p: PointRef, q: PointRef, line: ?GeomId = null, point: ?PointRef = null },
+        symmetric: struct {
+            pub const _fields = .{ .line = .{ .index_of = Geometry } };
+            p: PointRef,
+            q: PointRef,
+            line: ?GeomId = null,
+            point: ?PointRef = null,
+        },
         /// A path's length (the owner, 2026-11-30): wire `wire`'s
         /// (`Store.wires`), `value` mm; or (`per_part`) `value` its part
         /// length, so the whole is that times its count of parts.
@@ -607,7 +690,6 @@ pub const Constraint = struct {
     }
 };
 
-
 /// How an image in a symmetry (`Sketch.symmetries`) is made from its
 /// original: reflected across an axis, if it has one, then turned about a
 /// centre, if it has one. Both are geometry of the sketch, by unknowns.
@@ -627,8 +709,16 @@ pub const ImageOf = struct {
         /// At this angle from the x axis (radians).
         angle: f64,
         points: [2]Pt,
-        line: struct { pub const _fields = .{ .theta = .{ .index_of = f64 }, .rho = .{ .index_of = f64 } }; theta: VarId, rho: VarId },
-        ray: struct { pub const _fields = .{ .angle = .{ .index_of = f64 } }; o: Pt, angle: VarId },
+        line: struct {
+            pub const _fields = .{ .theta = .{ .index_of = f64 }, .rho = .{ .index_of = f64 } };
+            theta: VarId,
+            rho: VarId,
+        },
+        ray: struct {
+            pub const _fields = .{ .angle = .{ .index_of = f64 } };
+            o: Pt,
+            angle: VarId,
+        },
     };
 };
 
@@ -665,7 +755,12 @@ pub const Joint = struct {
             line: [2]Pt,
             /// An arc's centre and its end there; `turn` 1 run
             /// counter-clockwise, -1 the other way.
-            arc: struct { pub const _fields = .{}; c: Pt, p: Pt, turn: f64 },
+            arc: struct {
+                pub const _fields = .{};
+                c: Pt,
+                p: Pt,
+                turn: f64,
+            },
         },
     };
 };

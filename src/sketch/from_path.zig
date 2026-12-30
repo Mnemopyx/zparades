@@ -135,7 +135,7 @@ test "from path: a builder's path drawn into a sketch, its recorded constraints 
     // A slot: across, a half circle up, back, a half circle down; its
     // width the expression `w`.
     var b: topo.Builder = .init(a, 100);
-    const w_id: builder.ExprId = @enumFromInt(0);
+    const w_id: builder.ExprId = @fromBackingInt(@intCast(0));
     _ = b.moveTo(.at(0, 0)).lineTo(.{ .x = .ref(w_id), .y = .of(0) });
     const bottom = b.last();
     _ = b.tangentArcTo(.{ .x = .ref(w_id), .y = .of(10) });

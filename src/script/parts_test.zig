@@ -341,7 +341,7 @@ fn holed(comptime done: []const u8) []const u8 {
     \\  base: Base = new Base(); d: Length = $prop(6 * mm); deep: Length = $prop(8 * mm); wide: Length = $prop(10 * mm);
     \\  solid: Solid = $derived(this.go());
     \\  go(): Solid { const s = this.base.edge.extrude(20 * mm), at = this.base.at; return
-++ " " ++ done ++ "; } }";
+    ++ " " ++ done ++ "; } }";
 }
 
 /// What is left of the block; `taken` in pi mm³.

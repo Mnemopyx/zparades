@@ -626,10 +626,10 @@ fn mapType(t0: []const u8) ?PT {
         t = trim(t[6..]);
     }
     const scalars = [_][2][]const u8{
-        .{ "void", "void" },     .{ "double", "f64" },      .{ "float", "f32" },
-        .{ "int", "c_int" },     .{ "unsigned int", "c_uint" }, .{ "bool", "bool" },
-        .{ "size_t", "usize" },  .{ "unsigned long", "usize" }, .{ "unsigned long long", "usize" },
-        .{ "long", "c_long" },   .{ "char", "u8" },
+        .{ "void", "void" },    .{ "double", "f64" },          .{ "float", "f32" },
+        .{ "int", "c_int" },    .{ "unsigned int", "c_uint" }, .{ "bool", "bool" },
+        .{ "size_t", "usize" }, .{ "unsigned long", "usize" }, .{ "unsigned long long", "usize" },
+        .{ "long", "c_long" },  .{ "char", "u8" },
     };
     for (scalars) |s| if (std.mem.eql(u8, t, s[0])) {
         pt.ty = if (std.mem.eql(u8, s[1], "void")) .void else .{ .scalar = s[1] };
@@ -1550,7 +1550,7 @@ pub fn main(init: std.process.Init) !void {
     const excs = scanExceptions(targets.items[0].inc);
 
     var counts = [_]usize{ 0, 0, 0, 0 };
-    for (bindings.items) |b| counts[@intFromEnum(std.meta.activeTag(b.how))] += 1;
+    for (bindings.items) |b| counts[@backingInt(std.meta.activeTag(b.how))] += 1;
     std.debug.print("occt-bind: {d} calls: {d} by symbol, {d} virtual, {d} thunks, {d} template members; {d} exception classes\n", .{ bindings.items.len, counts[0], counts[1], counts[2], counts[3], excs.len });
 
     const zig_src = emitZig(targets.items, excs);

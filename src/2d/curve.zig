@@ -460,7 +460,7 @@ pub const Arc = struct {
         const r = if (a.isCircle()) a.radius() else @sqrt(a.u.x * a.u.x + a.u.y * a.u.y + a.v.x * a.v.x + a.v.y * a.v.y);
         if (r <= tol) return 1;
         const step = 2 * std.math.acos(1 - tol / r);
-        return @max(1, @min(1024, @as(usize, @intFromFloat(@ceil(@abs(a.sweep) / step)))));
+        return @max(1, @min(1 << 16, @as(usize, @intFromFloat(@ceil(@abs(a.sweep) / step)))));
     }
 
     /// This arc's share of a closed wire's signed area (Green's theorem,

@@ -492,4 +492,3 @@ pub fn reg() *gom.Registry {
 pub fn classId(comptime C: type) gom.TypeId {
     return reg().idOf(C).?;
 }
-

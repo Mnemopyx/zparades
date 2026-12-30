@@ -47,7 +47,11 @@ pub const max_copies = 100;
 pub const Error = composite.Error || error{ TooFar, NotACurve };
 
 /// A curve of a run, and whether it is run from its end to its start.
-pub const Step = struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, back: bool = false };
+pub const Step = struct {
+    pub const _fields = .{ .g = .{ .index_of = root.Geometry } };
+    g: GeomId,
+    back: bool = false,
+};
 
 /// A curve offset (`of`) and its parallel (`g`), the `ring`th from it.
 pub const Member = struct {

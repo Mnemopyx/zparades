@@ -26,6 +26,7 @@ pub const fill = plane.fill;
 pub const earcut = plane.earcut;
 pub const grow = plane.grow;
 pub const simplify = plane.simplify;
+pub const flat = plane.flat;
 pub const dubins = plane.dubins;
 pub const path = plane.path;
 pub const stroke = plane.stroke;

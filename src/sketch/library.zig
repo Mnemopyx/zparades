@@ -756,7 +756,7 @@ pub fn addPicture(s: *Sketch, a: Allocator, window: geom.Box, aspect: f64, fit: 
     try s.groups.setTypeName(a, id, picture_type);
     try s.groups.setProp(a, id, "construction", 1);
     try s.groups.setProp(a, id, "aspect", r);
-    try s.groups.setProp(a, id, "fit", @floatFromInt(@intFromEnum(fit)));
+    try s.groups.setProp(a, id, "fit", @floatFromInt(@backingInt(fit)));
     _ = try s.groups.addParam(a, id, "w", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_right, .role = .start }, .line = first + Picture.window_left, .value = 0 } } });
     _ = try s.groups.addParam(a, id, "h", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = first + Picture.window_top, .role = .start }, .line = first + Picture.window_bottom, .value = 0 } } });
     // Its proportions: the diagonal's angle from the bottom.
@@ -819,7 +819,7 @@ pub fn setFit(s: *Sketch, a: Allocator, id: GroupId, fit: Fit) Error!void {
         };
         if (drop) s.dropConstraint(@intCast(ci));
     }
-    try s.groups.setProp(a, id, "fit", @floatFromInt(@intFromEnum(fit)));
+    try s.groups.setProp(a, id, "fit", @floatFromInt(@backingInt(fit)));
     if (fit != .stretch) _ = try s.addConstraint(a, .{ .kind = .{ .angle = .{ .a = first + Picture.bottom, .b = first + Picture.diagonal, .value = std.math.atan2(1, aspect) } } });
     const shp = pictureShape(s, id) orelse return error.NotAnObject;
     const ww = std.math.hypot(shp.window[1].x - shp.window[0].x, shp.window[1].y - shp.window[0].y);
@@ -1576,7 +1576,6 @@ test "an ellipse as a library object: its axes and turn applied, five freedoms; 
     try testing.expectEqual(@as(usize, 1), segs.items.len);
     try testing.expect(segs.items[0] == .arc);
 }
-
 
 test "transforms over an object's geometry: its own constraints before, outside ones after" {
     const gpa = testing.allocator;

@@ -162,7 +162,6 @@ pub fn drawnMiddle(s: *const Sketch) ?Point {
     return .{ .x = (x.x0 + x.x1) / 2, .y = (x.y0 + x.y1) / 2 };
 }
 
-
 fn pref(g: GeomId) PointRef {
     return .{ .geom = g, .role = .point };
 }
@@ -494,7 +493,12 @@ fn buildDubins(s: *Sketch, a: Allocator, ci: usize, u: Point, arrive: f64) Error
     );
     var path: std.ArrayList(GeomId) = .empty;
     // Each piece's geometry, and its ends in path order.
-    var prev: ?struct { pub const _fields = .{ .g = .{ .index_of = root.Geometry } }; g: GeomId, end: PointRef, arc: bool } = null;
+    var prev: ?struct {
+        pub const _fields = .{ .g = .{ .index_of = root.Geometry } };
+        g: GeomId,
+        end: PointRef,
+        arc: bool,
+    } = null;
     var first = true;
     for (rt.items(), 0..) |pc, k| {
         if (pc.length() < 1e-6 and !(k == 0 or k + 1 == rt.n)) continue;

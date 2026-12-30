@@ -229,7 +229,7 @@ pub const FaceRef = struct {
         else
             return null;
         if (it.next() != null or ((r == .top or r == .bottom) and rest != null)) return null;
-        return .{ .op = @enumFromInt(op), .role = r };
+        return .{ .op = @fromBackingInt(@intCast(op)), .role = r };
     }
 };
 
@@ -393,7 +393,7 @@ pub const Failure = struct {
     pub fn format(f: Failure, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{s}", .{@errorName(f.err)});
         if (f.kind) |k| try w.print(" in {s}", .{@tagName(k)});
-        if (f.op) |id| try w.print(" (op {d})", .{@intFromEnum(id)});
+        if (f.op) |id| try w.print(" (op {d})", .{@backingInt(id)});
         if (f.src) |s| try w.print(" at {s}:{d}", .{ s.file, s.line });
         if (f.why.len > 0) try w.print(": {s}", .{f.why});
     }
@@ -508,7 +508,7 @@ pub const Block = struct {
     // ---- recording: no errors here; the first is kept for `end` ----
 
     fn record(b: *Block, comptime k: Kind, args: Args) Ref(k) {
-        const id: OpId = @enumFromInt(b.next_id);
+        const id: OpId = @fromBackingInt(@intCast(b.next_id));
         b.next_id += 1;
         const src = b.src;
         b.src = null;
@@ -826,7 +826,7 @@ pub const Block = struct {
                     @field(hole_, f) = try @field(ho.hole, f).get(r);
                     h.update(std.mem.asBytes(&@field(hole_, f)));
                 }
-                h.update(&.{ @intFromBool(hole_.both), @intFromEnum(hole_.cut) });
+                h.update(&.{ @intFromBool(hole_.both), @backingInt(hole_.cut) });
                 if (b.cached(h, op.id)) |kept| {
                     hit = true;
                     break :blk .{ .solid = kept };
@@ -1686,7 +1686,7 @@ test "block: every op is bound" {
 /// made and carried as an engine with the kernel's history would.
 const NameEngine = struct {
     gpa: Allocator,
-    op: OpId = @enumFromInt(0),
+    op: OpId = @fromBackingInt(@intCast(0)),
     made: std.ArrayList(*std.ArrayList(?FaceName)) = .empty,
 
     fn solids(e: *NameEngine) Solids {
@@ -1778,7 +1778,7 @@ test "block: faces named by the operation and role that made them, referred to t
     try testing.expectEqual(12, names.len);
     try testing.expectEqual(FaceName{ .op = plate.id, .role = .top }, names[1].?);
     try testing.expectEqual(boss.id, names[7].?.op);
-    try testing.expectEqual(FaceRef.parse("0:side:7"), FaceRef{ .op = @enumFromInt(0), .role = .{ .side = 7 } });
+    try testing.expectEqual(FaceRef.parse("0:side:7"), FaceRef{ .op = @fromBackingInt(@intCast(0)), .role = .{ .side = 7 } });
     try testing.expectEqual(null, FaceRef.parse("0:top:1"));
 
     // A reference to a face no operation made: refused at its op.

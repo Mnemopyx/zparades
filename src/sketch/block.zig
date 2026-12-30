@@ -124,7 +124,7 @@ pub const Failure = struct {
     err: anyerror,
 
     pub fn format(f: Failure, w: *std.Io.Writer) std.Io.Writer.Error!void {
-        if (f.step) |s| try w.print("step {d}", .{@intFromEnum(s)}) else try w.writeAll("numbers");
+        if (f.step) |s| try w.print("step {d}", .{@backingInt(s)}) else try w.writeAll("numbers");
         if (f.src) |s| try w.print(" at {s}:{d}", .{ s.file, s.line });
         try w.print(": {s}", .{@errorName(f.err)});
     }
@@ -236,7 +236,7 @@ pub const Block = struct {
         };
         const ids = b.ar().alloc(NumberId, n) catch |e| {
             b.fails(null, null, e);
-            return @enumFromInt(0);
+            return @fromBackingInt(@intCast(0));
         };
         inline for (0..n) |i| ids[i] = switch (args[i]) {
             .of => |id| id,
@@ -246,7 +246,7 @@ pub const Block = struct {
     }
 
     fn number(b: *Block, n: Number) NumberId {
-        const id: NumberId = @enumFromInt(b.numbers.items.len);
+        const id: NumberId = @fromBackingInt(@intCast(b.numbers.items.len));
         b.numbers.append(b.ar(), n) catch |e| b.fails(null, null, e);
         return id;
     }
@@ -261,7 +261,7 @@ pub const Block = struct {
             .of => |id| id,
             else => return b.fails(null, null, error.NotAnInput),
         };
-        const x = &b.numbers.items[@intFromEnum(id)];
+        const x = &b.numbers.items[@backingInt(id)];
         if (x.of != null) return b.fails(null, null, error.NotAnInput);
         if (!b.built) {
             x.now = v;
@@ -290,7 +290,7 @@ pub const Block = struct {
             var stale = x.now == null;
             args.clearRetainingCapacity();
             for (of.args) |id| {
-                const y = b.numbers.items[@intFromEnum(id)];
+                const y = b.numbers.items[@backingInt(id)];
                 stale = stale or y.changed;
                 try args.append(b.gpa, y.now.?);
             }
@@ -328,7 +328,7 @@ pub const Block = struct {
         const err: ?anyerror = blk: {
             var changed = false;
             for (b.pending.items) |c| {
-                const x = &b.numbers.items[@intFromEnum(c.n)];
+                const x = &b.numbers.items[@backingInt(c.n)];
                 x.changed = c.v != x.now;
                 x.now = c.v;
                 changed = changed or x.changed;
@@ -373,7 +373,7 @@ pub const Block = struct {
     }
 
     fn record(b: *Block, s: Step) StepId {
-        const id: StepId = @enumFromInt(b.steps.items.len);
+        const id: StepId = @fromBackingInt(@intCast(b.steps.items.len));
         const src = b.next_src;
         b.next_src = null;
         if (b.fail != null) return id;
@@ -409,7 +409,7 @@ pub const Block = struct {
         b.built = true;
         b.work() catch |e| return b.failAll(e);
         for (b.steps.items, 0..) |s, i| {
-            const id: StepId = @enumFromInt(i);
+            const id: StepId = @fromBackingInt(@intCast(i));
             const g = b.make(s) catch |e| {
                 b.fails(id, b.srcs.items[i], e);
                 return error.Failed;
@@ -436,7 +436,7 @@ pub const Block = struct {
     /// A length in mm, an angle in degrees.
     fn eval(b: *const Block, x: anytype) !f64 {
         return switch (x) {
-            .of => |id| b.numbers.items[@intFromEnum(id)].now orelse error.Unassigned,
+            .of => |id| b.numbers.items[@backingInt(id)].now orelse error.Unassigned,
             inline else => |v| if (std.math.isFinite(v)) v else error.NotFinite,
         };
     }
@@ -453,7 +453,7 @@ pub const Block = struct {
             .origin => .{ .at = .{ .x = 0, .y = 0 }, .ref = .{ .geom = root.origin } },
             .place => |t| .{ .at = .{ .x = try b.eval(t[0]), .y = try b.eval(t[1]) }, .ref = null },
             .of => |o| blk: {
-                const i = @intFromEnum(o.step);
+                const i = @backingInt(o.step);
                 if (i >= b.made.items.len) return error.LaterStep;
                 const g = b.made.items[i];
                 const ref: root.PointRef = switch (o.role) {
@@ -602,7 +602,7 @@ test "block: a failure names its step and line" {
     _ = b.at(@src()).circle(.xy(w, .{ .mm = 0 }), b.lengthOf(.{w}, over(-1)));
     try std.testing.expectError(error.Failed, b.end());
     const f = b.failure().?;
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(f.step.?));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(f.step.?));
     try std.testing.expect(f.src != null);
     try std.testing.expectEqual(error.Negative, f.err);
 }

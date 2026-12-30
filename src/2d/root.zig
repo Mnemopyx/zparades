@@ -55,6 +55,9 @@ pub const Builder = builder.Builder;
 /// wraps round points, trimming open paths, tessellations.
 pub const fill = @import("fill.zig");
 pub const earcut = @import("earcut.zig");
+/// Curves as straight pieces for a screen: as close as its pixels ask,
+/// where they are in sight.
+pub const flat = @import("flat.zig");
 pub const grow = @import("grow.zig");
 pub const simplify = @import("simplify.zig");
 pub const dubins = @import("dubins.zig");
