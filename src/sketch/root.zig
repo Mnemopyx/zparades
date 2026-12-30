@@ -34,6 +34,7 @@ pub const composite = @import("composite.zig");
 /// Library objects with parameters (round-rect …): measured, applied,
 /// exploded through one generic interface.
 pub const library = @import("library.zig");
+pub const objectOrigin = @import("origin.zig");
 /// Fillets and chamfers: corners rounded or cut, the corner kept.
 pub const fillet = @import("fillet.zig");
 /// Linked copies: reflected, or turned about a centre.
@@ -1282,11 +1283,13 @@ pub const Sketch = struct {
         try polarGridShape(a, s.val(pg.c), .{ v[pg.r[0]], v[pg.r[1]] }, .{ v[pg.t[0]], v[pg.t[1]] }, pg.cols, pg.rings, out);
     }
 
-    /// The sketch's box: the bounds of its bounded geometry, construction
-    /// included (infinite lines and rays do not count). With only infinite
-    /// geometry, the box takes in every ray's origin and every place where
-    /// a horizontal and a vertical line cross, at least `min_size` mm each
-    /// way. Null for a sketch with no geometry of its own.
+    /// The sketch's box: all its geometry, construction and guides as much
+    /// as what is output (Mnemopyx, 2026-12-30: "construction and guide
+    /// geometry counts as geometry"). A symmetry guide counts with its
+    /// edge. What has no end counts where it matters: a ray at its origin,
+    /// a line at its place nearest the middle of the rest (with only lines,
+    /// round where a horizontal and a vertical one cross). At least
+    /// `min_size` mm each way; null for a sketch with no geometry of its own.
     pub fn box(s: *const Sketch, a: Allocator) Allocator.Error!?Box {
         const min_size = 10.0;
         var b = Box.empty;
@@ -1296,7 +1299,8 @@ pub const Sketch = struct {
             any = true;
             switch (g.kind) {
                 .point => |p| b = b.addPoint(s.val(p)),
-                .affine, .line, .ray => {},
+                .ray => |r| b = b.addPoint(s.val(r.o)),
+                .affine, .line => {},
                 else => {
                     var out: std.ArrayList(geom.Segment) = .empty;
                     defer out.deinit(a);
@@ -1306,27 +1310,31 @@ pub const Sketch = struct {
             }
         }
         if (!any) return null;
+        for (s.symmetries.items) |*y| if (!y.removed) if (guide.frame(s, y)) |f| {
+            b = b.join(f.box());
+        };
         if (b.isEmpty()) {
             const tol = 1e-12;
             for (s.geometry.items) |g| {
-                if (g.reference or g.removed) continue;
-                switch (g.kind) {
-                    .ray => |r| b = b.addPoint(s.val(r.o)),
-                    .line => |h| {
-                        const th = s.vars.items[h.theta];
-                        if (@abs(@cos(th)) > tol) continue; // not horizontal
-                        const y = s.vars.items[h.rho] / @sin(th);
-                        for (s.geometry.items) |g2| {
-                            if (g2.reference or g2.removed or g2.kind != .line) continue;
-                            const t2 = s.vars.items[g2.kind.line.theta];
-                            if (@abs(@sin(t2)) > tol) continue; // not vertical
-                            b = b.addPoint(.{ .x = s.vars.items[g2.kind.line.rho] / @cos(t2), .y = y });
-                        }
-                    },
-                    else => {},
+                if (g.reference or g.removed or g.kind != .line) continue;
+                const th = s.vars.items[g.kind.line.theta];
+                if (@abs(@cos(th)) > tol) continue; // not horizontal
+                const y = s.vars.items[g.kind.line.rho] / @sin(th);
+                for (s.geometry.items) |g2| {
+                    if (g2.reference or g2.removed or g2.kind != .line) continue;
+                    const t2 = s.vars.items[g2.kind.line.theta];
+                    if (@abs(@sin(t2)) > tol) continue; // not vertical
+                    b = b.addPoint(.{ .x = s.vars.items[g2.kind.line.rho] / @cos(t2), .y = y });
                 }
             }
             if (b.isEmpty()) b = b.addPoint(.{ .x = 0, .y = 0 });
+        }
+        const mid: Point = .{ .x = (b.x0 + b.x1) / 2, .y = (b.y0 + b.y1) / 2 };
+        for (s.geometry.items) |g| {
+            if (g.reference or g.removed or g.kind != .line) continue;
+            const n: Point = .{ .x = @cos(s.vars.items[g.kind.line.theta]), .y = @sin(s.vars.items[g.kind.line.theta]) };
+            const off = s.vars.items[g.kind.line.rho] - (n.x * mid.x + n.y * mid.y);
+            b = b.addPoint(.{ .x = mid.x + off * n.x, .y = mid.y + off * n.y });
         }
         if (b.width() < min_size) {
             const m = (b.x0 + b.x1) / 2;
@@ -1347,6 +1355,7 @@ test {
     _ = solver;
     _ = expr;
     _ = @import("tests.zig");
+    _ = @import("origin.zig");
     _ = @import("block.zig");
     _ = arrays;
     _ = polygon;

@@ -9,6 +9,7 @@ const std = @import("std");
 const root = @import("root.zig");
 const cs = @import("zparades_constraint");
 const sets = @import("sets.zig");
+const origin = @import("origin.zig");
 
 const Allocator = std.mem.Allocator;
 const Sketch = root.Sketch;
@@ -51,10 +52,35 @@ fn problem(s: *Sketch) cs.solve.Problem {
     return .{ .vars = s.vars.items, .fixed = s.fixed.items, .stop = s.stop };
 }
 
+/// One solve of `rows`, the origins of objects holding their places more
+/// strongly than other points (`origin.zig`).
+fn once(s: *Sketch, gpa: Allocator, rows: anytype) !Result {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const origins = try origin.all(s, a);
+    if (origins.len == 0) return cs.solve.solve(gpa, problem(s), rows);
+    const before = try a.dupe(f64, s.vars.items);
+    var p = problem(s);
+    p.give = try origin.gives(s, a, origins);
+    const res = try cs.solve.solve(gpa, p, rows);
+    if (!res.solved) return res;
+    // An origin that gave only a trifle, others having done the rest, did
+    // not have to move at all: exactly where it was, the rest solved to it.
+    const moved = try a.dupe(f64, s.vars.items);
+    const fixed = try a.dupe(bool, s.fixed.items);
+    defer @memcpy(s.fixed.items, fixed);
+    if (!origin.settle(s, origins, before)) return res;
+    const still = try cs.solve.solve(gpa, p, rows);
+    if (still.solved) return .{ .solved = true, .residual = still.residual, .iterations = res.iterations + still.iterations };
+    @memcpy(s.vars.items, moved);
+    return res;
+}
+
 /// Solves `rows` over sketch `s`, its images then put where their
 /// originals are.
 fn run(s: *Sketch, gpa: Allocator, r: anytype) !Result {
-    const res = if (sets.anyLed(r.list())) try led(s, gpa, r.list()) else try cs.solve.solve(gpa, problem(s), r);
+    const res = if (sets.anyLed(r.list())) try led(s, gpa, r.list()) else try once(s, gpa, r);
     s.refreshImages();
     return res;
 }
@@ -79,7 +105,7 @@ fn led(s: *Sketch, gpa: Allocator, all: []const root.Constraint) !Result {
         x.driving = false;
         if (c.kind.member.leads) try waiting.append(a, @intCast(i));
     };
-    var res = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = now });
+    var res = try once(s, gpa, RowsWith{ .s = s, .all = now });
     const fixed = try a.dupe(bool, s.fixed.items);
     defer @memcpy(s.fixed.items, fixed);
     var held: std.ArrayList(root.Constraint) = .empty;
@@ -110,13 +136,13 @@ fn led(s: *Sketch, gpa: Allocator, all: []const root.Constraint) !Result {
             var buf: [10]root.VarId = undefined;
             for (s.varsOf(g, &buf)) |v| s.fixed.items[v] = true;
         };
-        res = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = now });
+        res = try once(s, gpa, RowsWith{ .s = s, .all = now });
         @memcpy(s.fixed.items, fixed);
         if (res.solved) continue;
         const still = try a.dupe(f64, s.vars.items);
         @memcpy(s.vars.items, from);
         const both = try std.mem.concat(a, root.Constraint, &.{ now, held.items });
-        const carried = try cs.solve.solve(gpa, problem(s), RowsWith{ .s = s, .all = both });
+        const carried = try once(s, gpa, RowsWith{ .s = s, .all = both });
         if (carried.solved) res = carried else @memcpy(s.vars.items, still);
     }
     return res;

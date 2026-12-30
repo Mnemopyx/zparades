@@ -154,6 +154,10 @@ pub const Group = struct {
     /// another point is chosen): any point of the sketch, its own or
     /// another's, followed as it moves. Null: its middle.
     pivot: ?geometry.PointRef = null,
+    /// Drawn by places on it (a circle's diameter or three points, an
+    /// ellipse's axis), not about its centre: its centre is only where
+    /// they put it, and not its origin (the sketch module's `origin.zig`).
+    through: bool = false,
     /// Its own members (not those of its child groups). Rebuilt from the
     /// primitives, never saved.
     geometry: std.ArrayList(GeomId) = .empty,

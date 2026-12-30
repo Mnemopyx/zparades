@@ -1583,8 +1583,8 @@ test "transforms over an object's geometry: its own constraints before, outside 
         const len = @sqrt(d.x * d.x + d.y * d.y);
         var least: f64 = std.math.inf(f64);
         var most: f64 = -std.math.inf(f64);
-        for (segs.items) |sg| for (0..65) |i| {
-            const q = sg.at(@as(f64, @floatFromInt(i)) / 64.0);
+        for (segs.items) |sg| for (0..513) |i| {
+            const q = sg.at(@as(f64, @floatFromInt(i)) / 512.0);
             const off = ((q.x - p0.x) * d.y - (q.y - p0.y) * d.x) / len;
             least = @min(least, off);
             most = @max(most, off);

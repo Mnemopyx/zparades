@@ -144,7 +144,7 @@ test "arcs, circles, angles and construction lines" {
     try testing.expectError(error.NotConstruction, s.setConstruction(line, false));
 }
 
-test "the box: bounded geometry only, or around the infinite geometry" {
+test "the box: all geometry, construction and guides too; a line without end where it is nearest the rest" {
     var s = try Sketch.init(testing.allocator);
     defer s.deinit(testing.allocator);
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -158,11 +158,18 @@ test "the box: bounded geometry only, or around the infinite geometry" {
     try testing.expectApproxEqAbs(@as(f64, 25), b.x0, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 35), b.x1, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 15), b.y0, 1e-9);
-    // Bounded geometry takes over, construction included.
+    // Construction counts as any other, and the lines as far as them.
     _ = try s.addCircle(ga, pt(100, 100), 20, true);
     b = (try s.box(arena.allocator())).?;
-    try testing.expectApproxEqAbs(@as(f64, 80), b.x0, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 30), b.x0, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 20), b.y0, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 120), b.x1, 1e-9);
     try testing.expectApproxEqAbs(@as(f64, 120), b.y1, 1e-9);
+    // A symmetry guide, out to its corners: a square of short radius 40.
+    _ = try sk.guide.add(&s, ga, pt(100, 100), pt(140, 100), .{ .sections = 4 });
+    b = (try s.box(arena.allocator())).?;
+    try testing.expectApproxEqAbs(@as(f64, 140), b.x1, 1e-9);
+    try testing.expectApproxEqAbs(@as(f64, 140), b.y1, 1e-9);
 }
 
 test "dragging moves a point only where its constraints let it; removing takes its constraints" {

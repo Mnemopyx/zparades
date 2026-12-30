@@ -131,6 +131,14 @@ pub const Frame = struct {
         return f.at(far, f.dir + (2 * @as(f64, @floatFromInt(i)) + 1) * pi / n);
     }
 
+    /// The box its edge is in.
+    pub fn box(f: Frame) geom.Box {
+        if (f.round()) return .{ .x0 = f.c.x - f.r, .y0 = f.c.y - f.r, .x1 = f.c.x + f.r, .y1 = f.c.y + f.r };
+        var b: geom.Box = .empty;
+        for (0..f.turns()) |i| b = b.addPoint(f.corner(i));
+        return b;
+    }
+
     pub fn at(f: Frame, d: f64, t: f64) Point {
         return .{ .x = f.c.x + d * @cos(t), .y = f.c.y + d * @sin(t) };
     }
