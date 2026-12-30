@@ -431,7 +431,14 @@ pub const Groups = struct {
         var c: Groups = .{ .transformed = gs.transformed };
         errdefer c.deinit(a);
         for (gs.list.items) |g| {
-            try c.list.append(a, .{ .parent = g.parent, .kind = g.kind, .sealed = g.sealed, .removed = g.removed, .frame = g.frame, .xf = g.xf, .shift = g.shift, .pivot = g.pivot, .mat = g.mat });
+            // (All of it, but for what it owns, copied below.)
+            var plain = g;
+            plain.object = .{};
+            plain.legacy_params = .empty;
+            plain.geometry = .empty;
+            plain.constraints = .empty;
+            plain.children = .empty;
+            try c.list.append(a, plain);
             const at = &c.list.items[c.list.items.len - 1];
             if (!g.object.isNull()) at.object = .of(objects.reg().clone(a, g.object.obj().?) catch |e| return switch (e) {
                 error.OutOfMemory => error.OutOfMemory,

@@ -181,6 +181,10 @@ test "an origin is no lock: between two, or to something fixed, it moves; one no
     const k = try library.addCircle(&s, a, .{ .x = 0, .y = 50 }, 5, false);
     s.groups.list.items[s.geometry.items[k].group].through = true;
     try testing.expect(of(&s, s.geometry.items[k].group) == null);
+    // Also in a copy, which is what a tool works on.
+    var copy = try s.clone(a);
+    defer copy.deinit(a);
+    try testing.expect(of(&copy, copy.geometry.items[k].group) == null);
     const p = try s.addPoint(a, .{ .x = 10, .y = 50 }, false);
     try dim(&s, a, .{ .geom = k, .role = .centre }, .{ .geom = p }, 20);
     try at(&s, .{ .geom = k, .role = .centre }, .{ .x = -5, .y = 50 });
