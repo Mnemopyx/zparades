@@ -12,7 +12,9 @@
 //! It goes by origin, not by centre ("Not centers. Origins that happen to
 //! be centers."): a round-rect's corner arcs, a fillet's arc, a circle drawn
 //! through three places have centres that hold no more than another point.
-//! What is drawn from a corner or an end has no origin here.
+//! What is drawn from a corner has its origin there (Mnemopyx, the same
+//! day: "the initial corner of a drawn object becomes its origin"):
+//! `Group.corner`. A line, or a slot, drawn from an end has none here.
 
 const std = @import("std");
 const root = @import("root.zig");
@@ -38,13 +40,25 @@ pub fn of(s: *const Sketch, id: root.GroupId) ?PointRef {
         .library => blk: {
             const t = g.typeName();
             for ([_][]const u8{ library.circle_type, library.arc_type, library.ellipse_type, library.ellipse_arc_type, library.arc_slot_type, library.arc_slot_flat_type }) |n| if (std.mem.eql(u8, t, n)) break :blk .{ 0, .centre };
+            // (The same member, a centre or a corner.)
             if (std.mem.eql(u8, t, library.round_rect)) break :blk .{ library.RoundRect.centre, .point };
-            if (std.mem.eql(u8, t, library.rect_type)) break :blk .{ library.Rect.centre, .point };
+            // (A side begins at each corner.)
+            if (std.mem.eql(u8, t, library.rect_type)) break :blk if (g.corner) |c| .{ @backingInt(c), .start } else .{ library.Rect.centre, .point };
             return null;
+        },
+        // (Its borders across run down from the top.)
+        .rect_array => blk: {
+            const r = (root.composite.arrayRefs(s, id) catch return null).rect;
+            break :blk switch (g.corner orelse return null) {
+                .bottom_left => .{ index(m, r.left), .end },
+                .bottom_right => .{ index(m, r.right), .end },
+                .top_right => .{ index(m, r.right), .start },
+                .top_left => .{ index(m, r.left), .start },
+            };
         },
         else => return null,
     };
-    // (A rectangle drawn by its corners has no such member.)
+    // (A rectangle by its corners, which first not known, has no such member.)
     if (member[0] >= m.len) return null;
     const r: PointRef = .{ .geom = m[member[0]], .role = member[1] };
     const geo = s.geometry.items[r.geom];
@@ -52,11 +66,15 @@ pub fn of(s: *const Sketch, id: root.GroupId) ?PointRef {
     return r;
 }
 
+fn index(m: []const u32, g: u32) u32 {
+    return @intCast(std.mem.indexOfScalar(u32, m, g).?);
+}
+
 /// The unknowns of `r`, a point that is its geometry's own.
 fn vars(s: *const Sketch, r: PointRef) ?root.geometry.Pt {
     return switch (s.geometry.items[r.geom].kind) {
         .point => |p| if (r.role == .point) p else null,
-        .segment => |x| if (r.role == .start) x.a else null,
+        .segment => |x| if (r.role == .start) x.a else if (r.role == .end) x.b else null,
         .circle => |x| if (r.role == .centre) x.c else null,
         .arc => |x| if (r.role == .centre) x.c else null,
         .ellipse => |x| if (r.role == .centre) x.c else null,
@@ -188,7 +206,43 @@ test "an origin is no lock: between two, or to something fixed, it moves; one no
     const p = try s.addPoint(a, .{ .x = 10, .y = 50 }, false);
     try dim(&s, a, .{ .geom = k, .role = .centre }, .{ .geom = p }, 20);
     try at(&s, .{ .geom = k, .role = .centre }, .{ .x = -5, .y = 50 });
-    // A round-rect by its corners has none.
+    // A round-rect by its corners, which came first not known, has none.
     const r = try library.addRoundRect(&s, a, .corners, .{ .x0 = 100, .y0 = 0, .x1 = 120, .y1 = 10 }, 2, false);
     try testing.expect(of(&s, r) == null);
+}
+
+test "drawn from a corner, that is the origin: a new size goes the other way" {
+    const a = testing.allocator;
+    const b: root.geom.Box = .{ .x0 = 10, .y0 = 5, .x1 = 40, .y1 = 25 };
+    for (std.enums.values(root.group.Corner)) |c| for (0..3) |which| {
+        var s = try Sketch.init(a);
+        defer s.deinit(a);
+        const id = switch (which) {
+            0 => try library.addRect(&s, a, .corners, b, false),
+            1 => try library.addRoundRectFrom(&s, a, .corners, b, 3, false, c),
+            else => try root.composite.addRect(&s, a, b, 3, 2),
+        };
+        s.groups.list.items[id].corner = c;
+        const o = of(&s, id).?;
+        const left = c == .bottom_left or c == .top_left;
+        const low = c == .bottom_left or c == .bottom_right;
+        const want: Point = .{ .x = if (left) b.x0 else b.x1, .y = if (low) b.y0 else b.y1 };
+        try at(&s, o, want);
+        // Its far side, held 50 off.
+        const m = s.groups.list.items[id].geometry.items;
+        const far = switch (which) {
+            0 => m[if (left) library.Rect.right else library.Rect.left],
+            1 => m[if (left) library.RoundRect.right else library.RoundRect.left],
+            else => m[if (left) 3 else 0],
+        };
+        _ = try s.addConstraint(a, .{ .kind = .{ .line_distance = .{ .p = o, .line = far, .value = 50 } } });
+        try testing.expect((try s.solve(a)).solved);
+        try at(&s, o, want);
+        const p = try s.point(.{ .geom = far, .role = .start });
+        try testing.expectApproxEqAbs(if (left) want.x + 50 else want.x - 50, p.x, 1e-6);
+        if (which == 2) continue;
+        // Its height, as Properties sets it.
+        try library.apply(&s, a, a, id, s.groups.list.items[id].paramNamed("h").?.id, 60);
+        try at(&s, o, want);
+    };
 }

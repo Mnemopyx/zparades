@@ -126,6 +126,20 @@ pub const Frame = struct {
     angle: f64 = 0,
 };
 
+/// A box's corners, counter-clockwise from the lower left, as its sides
+/// begin.
+pub const Corner = enum(u8) {
+    bottom_left,
+    bottom_right,
+    top_right,
+    top_left,
+
+    /// The one at `p`, `q` being the opposite one.
+    pub fn at(p: geom.Point, q: geom.Point) Corner {
+        return if (p.y <= q.y) (if (p.x <= q.x) .bottom_left else .bottom_right) else if (p.x <= q.x) .top_left else .top_right;
+    }
+};
+
 pub const Group = struct {
     parent: GroupId = none,
     kind: Kind = .plain,
@@ -158,6 +172,10 @@ pub const Group = struct {
     /// ellipse's axis), not about its centre: its centre is only where
     /// they put it, and not its origin (the sketch module's `origin.zig`).
     through: bool = false,
+    /// Drawn from one of its corners, which is then its origin (Mnemopyx,
+    /// 2026-12-30: "the initial corner of a drawn object becomes its
+    /// origin"). Null: about its centre, or not known.
+    corner: ?Corner = null,
     /// Its own members (not those of its child groups). Rebuilt from the
     /// primitives, never saved.
     geometry: std.ArrayList(GeomId) = .empty,

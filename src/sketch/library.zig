@@ -392,7 +392,7 @@ pub const round_rect = "round-rect";
 
 /// Its members, in the order made: the four sides and corner arcs round
 /// counter-clockwise from the bottom side (its first), then (about a
-/// centre) the centre point.
+/// centre) the centre point, or (from a corner) that corner.
 pub const RoundRect = struct {
     pub const bottom = 0;
     pub const right = 2;
@@ -405,6 +405,8 @@ pub const RoundRect = struct {
     pub const top_left = 5;
     pub const bottom_left = 7;
     pub const centre = 8;
+    /// Drawn from a corner (`Group.corner`): that corner.
+    pub const corner = 8;
 };
 
 /// The box a round-rect's two clicks give: `p0` its centre and `p1` a
@@ -457,6 +459,12 @@ pub fn roundRectShape(a: Allocator, b: geom.Box, r_in: f64, out: *std.ArrayList(
 /// level by its bottom side parallel to the sketch's x axis: a constraint
 /// outside the object, removable to turn it.
 pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box, r_in: f64, construction: bool) Error!GroupId {
+    return addRoundRectFrom(s, a, variant, b, r_in, construction, null);
+}
+
+/// `corner`: the corner it is drawn from, its origin, kept as a
+/// construction point where its two sides would meet.
+pub fn addRoundRectFrom(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom.Box, r_in: f64, construction: bool, corner: ?group.Corner) Error!GroupId {
     if (!(b.width() > 0) or !(b.height() > 0)) return error.WrongKind;
     const r = if (r_in > 0) @min(r_in, @min(b.width(), b.height()) / 2) else startRadius(b);
     if (!(r > 0)) return error.WrongKind;
@@ -474,6 +482,11 @@ pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom
     _ = try s.addSegment(a, .{ .x = x0, .y = y1 - r }, .{ .x = x0, .y = y0 + r }, construction);
     _ = try s.addArc(a, .{ .x = x0 + r, .y = y0 + r }, .{ .x = x0, .y = y0 + r }, .{ .x = x0 + r, .y = y0 }, construction);
     if (variant == .centre) _ = try s.addPoint(a, .{ .x = (x0 + x1) / 2, .y = (y0 + y1) / 2 }, true);
+    const from = if (variant == .corners) corner else null;
+    if (from) |c| _ = try s.addPoint(a, .{
+        .x = if (c == .bottom_left or c == .top_left) x0 else x1,
+        .y = if (c == .bottom_left or c == .bottom_right) y0 else y1,
+    }, true);
     const at = struct {
         fn f(base: usize, k: u32) GeomId {
             return @intCast(base + k);
@@ -505,11 +518,18 @@ pub fn addRoundRect(s: *Sketch, a: Allocator, variant: RoundRectVariant, b: geom
             .point = .{ .geom = at(first, RoundRect.centre), .role = .point },
         } } });
     }
+    if (from) |c| for ([_]u32{
+        if (c == .bottom_left or c == .top_left) RoundRect.left else RoundRect.right,
+        if (c == .bottom_left or c == .bottom_right) RoundRect.bottom else RoundRect.top,
+    }) |side| {
+        _ = try s.addConstraint(a, .{ .kind = .{ .point_on = .{ .p = .{ .geom = at(first, RoundRect.corner), .role = .point }, .on = at(first, side) } } });
+    };
     var ids: std.ArrayList(GeomId) = .empty;
     defer ids.deinit(a);
     for (first..s.geometry.items.len) |g| try ids.append(a, @intCast(g));
     const id = try s.makeGroup(a, ids.items, &.{}, .library, true);
     try s.groups.setTypeName(a, id, round_rect);
+    s.groups.list.items[id].corner = from;
     try s.groups.setProp(a, id, "construction", if (construction) 1 else 0);
     _ = try s.groups.addParam(a, id, "w", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.right), .role = .start }, .line = at(first, RoundRect.left), .value = 0 } } });
     _ = try s.groups.addParam(a, id, "h", .length, .{ .kind = .{ .line_distance = .{ .p = .{ .geom = at(first, RoundRect.top), .role = .start }, .line = at(first, RoundRect.bottom), .value = 0 } } });
