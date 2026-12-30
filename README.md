@@ -70,7 +70,7 @@ Wire.roundRect(90 * mm, depth, 5 * mm).face().extrude(0, 6 * mm)
 
 `Plane` and `Box3` take plain numbers only.
 
-There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (WAMR). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`, and what follows). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
+There is nothing else to install: [Castle](https://github.com/Mnemopyx/castle) compiles the script and runs it (by Wasmtime). Shapes are values: `+` fuses, `-` cuts, `&` keeps what is common, and each operation gives a new one. `src/script/zparades.ts` has them all (`Path`, `Wire`, `Face`, `Solid`, `Plane`, `Box3`, and what follows). What a script imports with a dot before it is found from its folder; `console.log` and `log` write to the terminal; an operation that fails ends the script and says why.
 
 ### Parts, sketches and rules
 
@@ -129,7 +129,7 @@ Each knows only of those above it, so the plane's three can be used, and later m
 | `zparades_constraint` (`src/constraint/`), `zparades_sketch` (`src/sketch/`) | Constraints and the solver; parametric sketches. The two import each other, so they go together | `zparades_2d`, gom4z (classes, references, saved form) |
 | `zparades` (`src/root.zig`, `block.zig`, `rpc.zig`) | The builder of solids and remote calls; names everything in `zparades_2d` again | `zparades_2d`; 3D through an engine passed in |
 | `zparades_occt` (`src/occt/`) | OCCT: the builder's 3D engine, solids, meshes, STEP, glTF, OBJ | `zparades`, OCCT 8.0.1 |
-| `zparades_script` (`src/script/`) | What scripts call, and their library | `zparades_occt`, WAMR by way of Castle |
+| `zparades_script` (`src/script/`) | What scripts call, and their library | `zparades_occt`, Castle, which brings Wasmtime |
 | `zparades_parts` (`src/script/parts.zig`) | A part of a script: made, its parameters set, its solids kept up to date | `zparades_script`, `zparades_sketch`, Castle |
 
 The three 2D modules are kept apart rather than made one: they are separate roots, so a type keeps the name it has always had. A type or a function added to `zparades_2d`'s root is named in `src/root.zig` too (a test fails if one is missing).

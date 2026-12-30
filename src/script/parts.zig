@@ -7,13 +7,13 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const castle = @import("castle");
-const castle_wamr = @import("castle_wamr");
-const gom4z = castle_wamr.gom.gom4z;
+const castle_run = @import("castle_run");
+const gom4z = castle_run.gom.gom4z;
 const host = @import("zparades_script");
 const occt = @import("zparades_occt");
 const sketches = @import("sketches.zig");
-const Running = castle_wamr.Running;
-const Gom = castle_wamr.gom.Gom;
+const Running = castle_run.Running;
+const Gom = castle_run.gom.Gom;
 const Writer = std.Io.Writer;
 
 const part_class = "~lib/zparades/Part";
@@ -58,14 +58,13 @@ pub const Part = struct {
     /// What the program writes while it is asked for something.
     said: Writer.Allocating,
 
-    /// Runs what Castle made of a script, and makes class `class` of it; its
-    /// functions are registered, and `h` is `host.current`. Null: it could
-    /// not be, and why is told.
+    /// Runs what Castle made of a script, and makes class `class` of it.
+    /// `h` is `host.current`. Null: it could not be, and why is told.
     pub fn start(p: *Part, gpa: Allocator, io: std.Io, wasm: []const u8, of: castle.Description, class: u32, h: *host.Host, out: *Writer) !bool {
         p.* = .{ .gpa = gpa, .arena = .init(gpa), .r = undefined, .host = h, .sketches = .init(gpa), .of = of, .object = undefined, .shapes = &.{}, .said = .init(gpa) };
         sketches.current = &p.sketches;
         errdefer p.free();
-        p.r = try Running.start(gpa, io, wasm, of, out) orelse {
+        p.r = try Running.start(gpa, io, wasm, of, .{ .natives = &natives }, out) orelse {
             p.free();
             return false;
         };
@@ -134,7 +133,7 @@ pub const Part = struct {
         p.r.world.cx.txns.end();
     }
 
-    pub const SetError = error{ NoSuchParameter, NotAParameter } || castle_wamr.gom.Error;
+    pub const SetError = error{ NoSuchParameter, NotAParameter } || castle_run.gom.Error;
 
     /// A parameter given a value as text: "80mm", "0.25in", "3". Out of its
     /// limits it stays as it was.
@@ -237,10 +236,8 @@ pub const Part = struct {
     }
 };
 
-/// The functions of `zparades.ts`, with WAMR.
-pub fn register() bool {
-    return host.register() and sketches.register();
-}
+/// The functions of `zparades.ts`, for whoever runs a script.
+pub const natives = [_]host.Natives{ host.natives("zparades"), sketches.natives };
 
 test {
     _ = @import("parts_test.zig");

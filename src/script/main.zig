@@ -1,11 +1,11 @@
 //! `zparades`: a script in AssemblyScript, over `zparades.ts`, to a file of
-//! what it makes. Castle compiles it, WAMR runs it, and its shapes are
+//! what it makes. Castle compiles it, Wasmtime runs it, and its shapes are
 //! OCCT's.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const castle = @import("castle");
-const castle_wamr = @import("castle_wamr");
+const castle_run = @import("castle_run");
 const host = @import("zparades_script");
 const parts = @import("zparades_parts");
 const occt = @import("zparades_occt");
@@ -187,7 +187,6 @@ fn made(a: Allocator, gpa: Allocator, io: std.Io, script: []const u8, asked: Ask
     try program.tell(out);
     const wasm = program.wasm orelse return false;
 
-    if (!castle_wamr.start() or !parts.register()) return error.NoEngine;
     var h: host.Host = try .init(gpa, host.interface.exposes);
     defer h.deinit();
     host.current = &h;
@@ -199,7 +198,7 @@ fn made(a: Allocator, gpa: Allocator, io: std.Io, script: []const u8, asked: Ask
     const classes = try parts.classes(a, program.gom);
     if (classes.len == 0) {
         if (asked.values.items.len > 0 or asked.class != null or asked.parameters) return refused(out, "{s}: it exports no class extending Part, so it has no parameters", .{script});
-        if (!try castle_wamr.run(gpa, io, wasm, program.gom, out)) return false;
+        if (!try castle_run.run(gpa, io, wasm, program.gom, .{ .natives = &parts.natives }, out)) return false;
         const solid = h.take() orelse return refused(out, "the script gives nothing to `result`, and exports no class extending Part", .{});
         defer occt.freeHeap(solid);
         return give(a, io, asked, &.{.{ .name = stem, .solid = solid }}, out);

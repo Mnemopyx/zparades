@@ -75,7 +75,8 @@
 //!   log(*text, len)                         a line for whoever runs it
 
 const std = @import("std");
-const c = @import("wamr");
+const wasmtime = @import("castle_run").wasmtime;
+const Store = wasmtime.Store;
 const topo = @import("zparades");
 pub const zparades_occt = @import("zparades_occt");
 const rpc = topo.rpc;
@@ -393,15 +394,14 @@ fn hError(buf: Buf) i32 {
     return @intCast(n);
 }
 
-/// A host function as a WAMR raw native: 64-bit argument slots in, the result in the first. An
+/// A host function as Castle's runner calls it: 64-bit argument slots in, the result in the first. An
 /// out-pointer is one slot, checked for its size; an array or buffer two
 /// (pointer, count). A pointer outside the module's memory: `bad_pointer`.
-pub fn rawThunk(comptime f: anytype) *const anyopaque {
+pub fn rawThunk(comptime f: anytype) *const fn (*Store, [*]u64) void {
     const P = @typeInfo(@TypeOf(f)).@"fn".param_types;
     const R = @typeInfo(@TypeOf(f)).@"fn".return_type.?;
     const T = struct {
-        fn call(e: c.wasm_exec_env_t, args: [*]u64) callconv(.c) void {
-            const mi = c.wasm_runtime_get_module_inst(e);
+        fn call(x: *Store, args: [*]u64) void {
             var vals: std.meta.ArgsTuple(@TypeOf(f)) = undefined;
             comptime var slot = 0;
             inline for (P, 0..) |pt, i| {
@@ -418,8 +418,8 @@ pub fn rawThunk(comptime f: anytype) *const anyopaque {
                         const off: u32 = @truncate(args[slot]);
                         slot += 1;
                         const size = if (pt.? == OutU32) 4 else 8;
-                        const p = native(mi, off, size) orelse return bad(args);
-                        vals[i] = .{ .p = @ptrCast(p) };
+                        const p = x.at(off, size) orelse return bad(args);
+                        vals[i] = .{ .p = @ptrCast(p.ptr) };
                     },
                     F64s, U32s, Buf => {
                         const off: u32 = @truncate(args[slot]);
@@ -428,8 +428,8 @@ pub fn rawThunk(comptime f: anytype) *const anyopaque {
                         const each: u64 = if (pt.? == F64s) 8 else if (pt.? == U32s) 4 else 1;
                         const size = each * n;
                         if (size > std.math.maxInt(u32)) return bad(args);
-                        const p = native(mi, off, @intCast(size)) orelse return bad(args);
-                        vals[i] = .{ .s = @ptrCast(p[0..@intCast(size)]) };
+                        const p = x.at(off, @intCast(size)) orelse return bad(args);
+                        vals[i] = .{ .s = @ptrCast(p) };
                     },
                     else => @compileError("host function parameter type"),
                 }
@@ -443,24 +443,25 @@ pub fn rawThunk(comptime f: anytype) *const anyopaque {
             }
         }
 
-        fn native(mi: c.wasm_module_inst_t, off: u32, size: u32) ?[*]u8 {
-            if (!c.wasm_runtime_validate_app_addr(mi, off, size)) return null;
-            return @ptrCast(c.wasm_runtime_addr_app_to_native(mi, off) orelse return null);
-        }
-
         fn bad(args: [*]u64) void {
             if (R == Status) args[0] = @backingInt(Status.bad_pointer);
         }
     };
-    return @ptrCast(&T.call);
+    return &T.call;
 }
 
-pub const NativeSymbol = c.NativeSymbol;
-pub fn sym(comptime name: [:0]const u8, comptime f: anytype, comptime sig: [:0]const u8) c.NativeSymbol {
-    return .{ .symbol = name.ptr, .func_ptr = @constCast(rawThunk(f)), .signature = sig.ptr, .attachment = null };
+pub const Natives = wasmtime.Natives;
+pub fn sym(comptime name: []const u8, comptime f: anytype, comptime sig: []const u8) wasmtime.Native {
+    return .{ .name = name, .f = rawThunk(f), .signature = sig };
 }
 
-var natives = [_]c.NativeSymbol{
+/// What a script is given (`castle_run.Options.natives`) as import module
+/// "zparades", or another, for a program whose modules know it by that name.
+pub fn natives(module: []const u8) Natives {
+    return .{ .module = module, .all = &all };
+}
+
+const all = [_]wasmtime.Native{
     sym("round_rect", hRoundRect, "(FFFFFi)i"),
     sym("path_new", hPathNew, "(i)i"),
     sym("path_move", hPathMove, "(iFF)i"),
@@ -498,19 +499,3 @@ var natives = [_]c.NativeSymbol{
     sym("error", hError, "(ii)i"),
     sym("log", hLog, "(ii)"),
 };
-
-/// Registers import module "zparades" with WAMR (once, after it starts).
-pub fn register() bool {
-    return registerAs("zparades");
-}
-
-/// The same functions as another import module, for a program whose modules
-/// know them by that name.
-pub fn registerAs(module: [:0]const u8) bool {
-    return c.wasm_runtime_register_natives_raw(module.ptr, &natives, natives.len);
-}
-
-/// More functions, of `sym`, beside them.
-pub fn registerThese(module: [:0]const u8, more: []NativeSymbol) bool {
-    return c.wasm_runtime_register_natives_raw(module.ptr, more.ptr, @intCast(more.len));
-}

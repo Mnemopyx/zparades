@@ -13,11 +13,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const sk = @import("zparades_sketch");
 const topo = @import("zparades");
-const castle_wamr = @import("castle_wamr");
+const castle_run = @import("castle_run");
 const host = @import("zparades_script");
-const gom4z = castle_wamr.gom.gom4z;
+const gom4z = castle_run.gom.gom4z;
 const objects = sk.group.objects;
-const Gom = castle_wamr.gom.Gom;
+const Gom = castle_run.gom.Gom;
 const Status = host.Status;
 const OutU32 = host.OutU32;
 const OutF64 = host.OutF64;
@@ -829,7 +829,8 @@ fn part(s: topo.Segment, k: usize, n: usize) [2]topo.Point {
     return .{ s.at(@as(f64, @floatFromInt(k)) / m), s.at(@as(f64, @floatFromInt(k + 1)) / m) };
 }
 
-var natives = [_]host.NativeSymbol{
+/// Beside the rest of module "zparades" (`host.natives`).
+pub const natives: host.Natives = .{ .module = "zparades", .all = &.{
     host.sym("sketch_new", hNew, "(ii)i"),
     host.sym("draw_line", hLine, "(iiFFFFi)i"),
     host.sym("draw_arc", hArc, "(iiFFFFFFi)i"),
@@ -852,9 +853,4 @@ var natives = [_]host.NativeSymbol{
     host.sym("object_cell", hCell, "(iiiiii)i"),
     host.sym("object_face", hObjectFace, "(iii)i"),
     host.sym("object_wire", hObjectWire, "(iii)i"),
-};
-
-/// With WAMR, beside the rest of module "zparades".
-pub fn register() bool {
-    return host.registerThese("zparades", &natives);
-}
+} };

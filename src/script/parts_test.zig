@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const castle = @import("castle");
-const castle_wamr = @import("castle_wamr");
 const host = @import("zparades_script");
 const parts = @import("parts.zig");
 const testing = std.testing;
@@ -24,7 +23,6 @@ const Trial = struct {
         t.made = try castle.compile(gpa, source, .{ .reader = .{ .context = null, .read = library }, .optimize = true });
         try t.made.tell(&t.out.writer);
         errdefer std.debug.print("{s}\n", .{t.out.written()});
-        if (!castle_wamr.start() or !parts.register()) return error.NoEngine;
         t.h = try .init(gpa, host.interface.exposes);
         host.current = &t.h;
         const all = try parts.classes(gpa, t.made.gom);

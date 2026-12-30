@@ -161,13 +161,13 @@ pub fn occtBackend(b: *std.Build, target: std.Build.ResolvedTarget, optimize: st
 fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, topo: *std.Build.Module, backend: *std.Build.Module) void {
     const castle = b.lazyDependency("castle", .{ .target = target, .optimize = optimize }) orelse return;
     // Missing while Castle's own packages are fetched.
-    const wamr = castle.builder.modules.get("wamr") orelse return;
+    const castle_run = castle.builder.modules.get("castle_run") orelse return;
     const host = b.addModule("zparades_script", .{
         .root_source_file = here(b, "script/host.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "wamr", .module = wamr },
+            .{ .name = "castle_run", .module = castle_run },
             .{ .name = "zparades", .module = topo },
             .{ .name = "zparades_occt", .module = backend },
         },
@@ -178,9 +178,8 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
         .target = target,
         .optimize = optimize,
         .imports = &.{
-            .{ .name = "wamr", .module = wamr },
             .{ .name = "castle", .module = castle.module("castle") },
-            .{ .name = "castle_wamr", .module = castle.module("castle_wamr") },
+            .{ .name = "castle_run", .module = castle_run },
             .{ .name = "zparades", .module = topo },
             .{ .name = "zparades_sketch", .module = sketch },
             .{ .name = "zparades_script", .module = host },
@@ -193,7 +192,7 @@ fn scripts(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builti
         .optimize = optimize,
         .imports = &.{
             .{ .name = "castle", .module = castle.module("castle") },
-            .{ .name = "castle_wamr", .module = castle.module("castle_wamr") },
+            .{ .name = "castle_run", .module = castle_run },
             .{ .name = "zparades_script", .module = host },
             .{ .name = "zparades_parts", .module = parts },
             .{ .name = "zparades_occt", .module = backend },
