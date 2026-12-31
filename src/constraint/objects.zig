@@ -466,7 +466,13 @@ pub const Offset = struct {
     }
 };
 
-pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset, Guide } ++ library_classes;
+/// A linked copy of a group: where it is, is the sketch's
+/// (`Symmetry.linked`).
+pub const LinkedCopy = struct {
+    pub const _class = .{ .scope = "zparades", .extends = Composite };
+};
+
+pub const classes = .{ Composite, Plain, RegularPolygon, RectArray, PolarArray, PolarGrid, Dial, Tessellation, Connection, Caption, LibraryObject, External, Symmetry, Offset, Guide, LinkedCopy } ++ library_classes;
 
 /// The class called `name` that says how it is drawn from numbers.
 pub fn drawable(name: []const u8) ?gom.TypeId {

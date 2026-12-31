@@ -554,12 +554,13 @@ pub fn sealsConstraint(s: *const Sketch, c: Constraint) bool {
 fn sealedBy(s: *const Sketch, o: GroupId) bool {
     if (o == group.none) return false;
     const g = s.groups.get(o) catch return true;
-    return !isMacro(g.kind);
+    // Nor are a user's group's sealed: it only holds them together.
+    return !isMacro(g.kind) and g.kind != .plain;
 }
 
 /// A macro object: driving geometry and counts, made by no constraints.
 pub fn isMacro(kind: group.Kind) bool {
-    return kind == .polar_grid or kind == .dial or kind == .tessellation or kind == .symmetry or kind == .guide or kind == .offset;
+    return kind == .polar_grid or kind == .dial or kind == .tessellation or kind == .symmetry or kind == .guide or kind == .offset or kind == .linked;
 }
 
 /// Where object `id` is now.
@@ -749,6 +750,13 @@ pub fn removeObject(s: *Sketch, a: Allocator, id: GroupId) Error!void {
     // A guide goes alone: what was drawn in it stays, its copies ordinary
     // geometry once `symmetry.sync` has seen it gone.
     if (root.symmetry.ofGroup(s, id)) |y| if (y.guide) |g| return s.removeGeometry(g);
+    // A group's linked copies outlive it.
+    try root.linked.letGo(s, a, id);
+    try dropObject(s, a, id);
+}
+
+/// `removeObject`, whatever follows it.
+pub fn dropObject(s: *Sketch, a: Allocator, id: GroupId) Error!void {
     var geoms: std.ArrayList(GeomId) = .empty;
     defer geoms.deinit(a);
     try s.groups.internalGeometry(a, id, &geoms);
@@ -767,6 +775,7 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (g.kind == .plain or g.kind == .connection or g.kind == .caption) return error.NotAnObject;
     if (g.kind == .polar_grid or g.kind == .dial) return setCount(s, a, id, name, value, remap);
     if (g.kind == .tessellation) return setTessellation(s, a, id, name, value);
+    if (g.kind == .linked) return root.linked.setProp(s, a, id, name, value);
     if (g.kind == .symmetry or g.kind == .guide) return root.symmetry.setProp(s, a, id, name, value);
     if (g.kind == .offset) return root.offset.setProp(s, a, id, name, value);
     // A type with no build routine (known only from a file) can't be made
@@ -781,15 +790,8 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     if (old.len != old_roles.len) return error.NotAnObject;
 
     // Constraints from outside on its geometry, to carry over.
-    var outside: std.ArrayList(Constraint) = .empty;
+    var outside = try outsideOf(s, a, id, old);
     defer outside.deinit(a);
-    for (s.constraints.items) |c| {
-        if (s.groups.within(c.group, id)) continue;
-        for (old) |m| if (root.refersTo(c, m)) {
-            try outside.append(a, c);
-            break;
-        };
-    }
 
     try s.groups.setProp(a, id, name, value);
     // (Setting it may have made or recast the object.)
@@ -823,8 +825,26 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
     }
     try root.symmetry.followRemap(s, a, old, made, remap);
     root.offset.followRemap(s, remap);
-    // The constraints from outside, on the new parts.
-    for (outside.items) |c_in| {
+    try carryOver(s, a, outside.items, remap);
+}
+
+/// The constraints on geometry `old` of object `id` that are not its own.
+fn outsideOf(s: *const Sketch, a: Allocator, id: GroupId, old: []const GeomId) Allocator.Error!std.ArrayList(Constraint) {
+    var outside: std.ArrayList(Constraint) = .empty;
+    for (s.constraints.items) |c| {
+        if (s.groups.within(c.group, id)) continue;
+        for (old) |m| if (root.refersTo(c, m)) {
+            try outside.append(a, c);
+            break;
+        };
+    }
+    return outside;
+}
+
+/// Constraints `outside`, which held geometry now gone, put on what `remap`
+/// says is in its place; and connections likewise.
+fn carryOver(s: *Sketch, a: Allocator, outside: []const Constraint, remap: *Remap) Error!void {
+    for (outside) |c_in| {
         var c = c_in;
         if (!root.geometry.mapGeoms(&c, remap, mapOne)) {
             remap.dropped += 1;
@@ -843,6 +863,43 @@ pub fn setProp(s: *Sketch, a: Allocator, id: GroupId, name: []const u8, value: f
         }
         if (k.normal) |n| k.normal = remap.get(n) orelse n;
     }
+}
+
+/// Object `id` removed, other geometry (made already) in its place: what
+/// held it from outside holds that instead, as `remap` says.
+pub fn replaceObject(s: *Sketch, a: Allocator, id: GroupId, remap: *Remap) Error!void {
+    var old: std.ArrayList(GeomId) = .empty;
+    defer old.deinit(a);
+    try s.groups.internalGeometry(a, id, &old);
+    var outside = try outsideOf(s, a, id, old.items);
+    defer outside.deinit(a);
+    for (old.items) |g| if (remap.get(g)) |to| {
+        try s.replaced.append(a, .{ .from = g, .to = to });
+        try root.outline.followAll(s, a, .{ .replaced = .{ .from = g, .to = to } });
+    };
+    try dropObject(s, a, id);
+    try carryOver(s, a, outside.items, remap);
+}
+
+/// Elements `gs` (an object by any of its geometry, whole) held together as
+/// one object: a group (Mnemopyx, 2026-12-31: "Grouping a collection of
+/// elements contains them together in a composite structure"). Its elements
+/// stay as they are, with what holds them. The axes and guides are passed
+/// over.
+pub fn groupElements(s: *Sketch, a: Allocator, gs: []const GeomId) Error!GroupId {
+    var geoms: std.ArrayList(GeomId) = .empty;
+    defer geoms.deinit(a);
+    var objs: std.ArrayList(GroupId) = .empty;
+    defer objs.deinit(a);
+    for (gs) |g| {
+        if (g >= s.geometry.items.len or s.geometry.items[g].removed or s.geometry.items[g].reference) continue;
+        if (objectOf(s, g)) |o| {
+            if (s.groups.list.items[o].kind == .guide) continue;
+            if (std.mem.indexOfScalar(GroupId, objs.items, o) == null) try objs.append(a, o);
+        } else if (std.mem.indexOfScalar(GeomId, geoms.items, g) == null) try geoms.append(a, g);
+    }
+    if (geoms.items.len + objs.items.len < 2) return error.NotAnObject;
+    return s.makeGroup(a, geoms.items, objs.items, .plain, true);
 }
 
 /// A macro object's count set (the owner, 2026-11-27/28): nothing is

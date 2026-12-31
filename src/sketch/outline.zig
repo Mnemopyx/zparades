@@ -48,6 +48,11 @@ pub const Change = union(enum) {
     },
     /// End `end` was run on along its curve; it was where `was` is.
     run_on: struct { end: PointRef, was: PointRef },
+    /// `to` has taken the place of `from`, which is as it was.
+    replaced: Sketch.Replaced,
+    /// `to` was made as `from` is, somewhere of its own: paths along `from`
+    /// stay.
+    copied: Sketch.Replaced,
 };
 
 /// What a path is round.
@@ -68,15 +73,28 @@ pub fn followAll(s: *Sketch, a: Allocator, c: Change) Allocator.Error!void {
     for (s.named_faces.items) |*f| _ = try follow(s, a, &f.pieces, c, .area);
 }
 
+fn replace(list: *List, x: Sketch.Replaced) bool {
+    var any = false;
+    for (list.items) |*p| {
+        for ([_]?*GeomId{ &p.geom, if (p.from) |*r| &r.geom else null, if (p.to) |*r| &r.geom else null }) |g| if (g) |y| if (y.* == x.from) {
+            y.* = x.to;
+            any = true;
+        };
+    }
+    return any;
+}
+
 /// Path `list` (from `a`) after change `c` to `s`: whether it is another.
 pub fn follow(s: *const Sketch, a: Allocator, list: *List, c: Change, kind: Kind) Allocator.Error!bool {
     var changed = switch (c) {
         .corner => |x| try corner(s, a, list, x),
         .cut => |x| try cut(s, a, list, x),
         .run_on => |x| runOn(list, x),
+        .replaced => |x| replace(list, x),
+        .copied => false,
     };
     // A corner is closed by its own piece.
-    if (kind == .area and c != .corner and try close(s, a, list)) changed = true;
+    if (kind == .area and c != .corner and c != .replaced and c != .copied and try close(s, a, list)) changed = true;
     return changed;
 }
 

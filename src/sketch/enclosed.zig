@@ -99,6 +99,8 @@ pub fn curves(s: *const Sketch, a: Allocator) Allocator.Error![]bool {
         if (y.removed) continue;
         var met: std.ArrayList(struct { p: @import("geom.zig").Point, n: u32 }) = .empty;
         for (0..y.members.items.len + y.images.items.len) |i| {
+            // A linked copy is one apart from its group.
+            if (y.linked != null and i < y.members.items.len) continue;
             const g = if (i < y.members.items.len) y.members.items[i] else y.images.items[i - y.members.items.len].g;
             if (g >= n) continue;
             const e = ends[g] orelse continue;

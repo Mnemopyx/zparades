@@ -80,9 +80,41 @@ fn once(s: *Sketch, gpa: Allocator, rows: anytype) !Result {
 /// Solves `rows` over sketch `s`, its images then put where their
 /// originals are.
 fn run(s: *Sketch, gpa: Allocator, r: anytype) !Result {
-    const res = if (sets.anyLed(r.list())) try led(s, gpa, r.list()) else try once(s, gpa, r);
+    const res = if (root.linked.anyHeld(s, r.list())) try linked(s, gpa, r.list()) else try plainly(s, gpa, r);
     s.refreshImages();
     return res;
+}
+
+fn plainly(s: *Sketch, gpa: Allocator, r: anytype) !Result {
+    return if (sets.anyLed(r.list())) led(s, gpa, r.list()) else once(s, gpa, r);
+}
+
+/// With linked copies (`linked.zig`) that something holds: first all but
+/// what holds them, so that each group is as its own constraints have it;
+/// then what does by moving the copies, then turning them too, then moving
+/// what they are held to; only when none of that is enough does a group
+/// change with its copy (a dimension put on the copy).
+fn linked(s: *Sketch, gpa: Allocator, all: []const root.Constraint) !Result {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const now = try a.dupe(root.Constraint, all);
+    for (now) |*c| if (c.driving and root.linked.holds(s, c.*)) {
+        c.driving = false;
+    };
+    _ = try plainly(s, gpa, RowsWith{ .s = s, .all = now });
+    s.refreshImages();
+    const fixed = try a.dupe(bool, s.fixed.items);
+    defer @memcpy(s.fixed.items, fixed);
+    const from = try a.dupe(f64, s.vars.items);
+    for ([_]root.linked.Stage{ .moved, .turned, .others }) |stage| {
+        root.linked.keep(s, fixed, stage);
+        const res = try plainly(s, gpa, RowsWith{ .s = s, .all = all });
+        if (res.solved) return res;
+        @memcpy(s.vars.items, from);
+    }
+    @memcpy(s.fixed.items, fixed);
+    return plainly(s, gpa, RowsWith{ .s = s, .all = all });
 }
 
 /// With sets that have a leader ("Followers can't drive leader.",
@@ -547,7 +579,7 @@ pub fn analyse(s: *Sketch, gpa: Allocator, out: Allocator) root.Error!Analysis {
     }.f;
     for (0..2) |_| {
         for (s.symmetries.items) |y| if (!y.removed) for (y.images.items) |im| {
-            if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null) try add(out, &free, im.g);
+            if (std.mem.indexOfScalar(GeomId, free.items, im.of) != null or (if (y.linked) |l| free_var[l.x] or free_var[l.y] or free_var[l.angle] else false)) try add(out, &free, im.g);
         };
         for (s.offsets.items) |y| if (!y.removed) for (y.members.items) |m| {
             if (free_var[y.distance] or std.mem.indexOfScalar(GeomId, free.items, m.of) != null) try add(out, &free, m.g);

@@ -87,6 +87,10 @@ pub const Kind = enum {
     /// A guide for symmetric drawing (`guide.zig`): its line, and the
     /// copies of what is drawn in it.
     guide,
+    /// A linked copy of a group (Mnemopyx, 2026-12-31; the sketch module's
+    /// `linked.zig`): each of its geometry follows the group's, at a place
+    /// and turn of its own. A macro object.
+    linked,
 };
 
 /// A library object's parameter (the owner, 2026-11-28): not a
@@ -262,6 +266,7 @@ pub const Group = struct {
             .symmetry => o.classId(o.Symmetry),
             .offset => o.classId(o.Offset),
             .guide => o.classId(o.Guide),
+            .linked => o.classId(o.LinkedCopy),
         };
     }
 

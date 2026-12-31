@@ -88,6 +88,9 @@ pub const Symmetry = struct {
     /// middle of its first section's side. `line` is none; `angle` is from
     /// it.
     guide: ?GeomId = null,
+    /// A linked copy of a group (`linked.zig`): `members` are the group's,
+    /// each with one image, at a place of the copy's own.
+    linked: ?root.linked.Place = null,
     /// The object its copies are, with its properties.
     group: GroupId,
     removed: bool = false,
@@ -158,7 +161,7 @@ pub fn add(s: *Sketch, a: Allocator, gs: []const GeomId, spec: Spec) Error!Group
     if (spec.centre) |c| _ = try s.pointOf(c);
     if (spec.line) |l| if (!canReflect(s, l)) return error.WrongKind;
     const same: ?usize = for (s.symmetries.items, 0..) |y, i| {
-        if (y.removed or y.guide != null or !std.meta.eql(y.centre, spec.centre) or !std.meta.eql(y.line, spec.line)) continue;
+        if (y.removed or y.guide != null or y.linked != null or !std.meta.eql(y.centre, spec.centre) or !std.meta.eql(y.line, spec.line)) continue;
         const p = props(s, y) orelse continue;
         if (p.copies == spec.copies and p.mirrored == spec.mirrored and (y.line != null or !p.mirrored or p.angle == spec.angle)) break i;
     } else null;
@@ -280,7 +283,7 @@ pub const Props = struct { copies: u32, mirrored: bool, angle: f64 };
 
 pub fn props(s: *const Sketch, y: Symmetry) ?Props {
     const g = s.groups.get(y.group) catch return null;
-    if (g.kind != .symmetry and g.kind != .guide) return null;
+    if (g.kind != .symmetry and g.kind != .guide and g.kind != .linked) return null;
     const turned = (g.prop("rotary") orelse 1) != 0;
     return .{ .copies = if (turned) @intFromFloat(@max(1, g.prop("copies") orelse 1)) else 1, .mirrored = (g.prop("mirrored") orelse 0) != 0, .angle = g.prop("angle") orelse 0 };
 }
@@ -295,6 +298,96 @@ pub fn ofGroup(s: *const Sketch, id: GroupId) ?*const Symmetry {
 pub fn copies(s: *const Sketch, id: GroupId) bool {
     for (s.symmetries.items) |y| if (!y.removed) for (y.members.items) |g| {
         if (g < s.geometry.items.len and s.groups.within(s.geometry.items[g].group, id)) return true;
+    };
+    return false;
+}
+
+/// Where the copies of symmetry `id` meet their originals, each other or
+/// anything else there: the constraints that hold them so, each once, none
+/// that says what another does (in `scratch`). A point that meets its own
+/// reflection is on the line; one that meets its own turn, at the centre.
+pub fn seams(s: *const Sketch, scratch: Allocator, id: GroupId) Allocator.Error![]const root.Constraint {
+    var out: std.ArrayList(root.Constraint) = .empty;
+    const y = ofGroup(s, id) orelse return out.items;
+    if (y.linked != null) return out.items;
+    const Spot = struct { p: PointRef, at: Point };
+    var spots: std.ArrayList(Spot) = .empty;
+    for (s.geometry.items, 0..) |g, i| {
+        // (The line reflected across meets everything on it.)
+        if (g.removed or g.reference or imageIn(y.*, @intCast(i)) != null or (y.line != null and y.line.? == i)) continue;
+        var buf: [3]PointRef = undefined;
+        for (root.copying.pointsOf(s, @intCast(i), &buf)) |p| try spots.append(scratch, .{ .p = p, .at = s.point(p) catch continue });
+    }
+    std.mem.sort(Spot, spots.items, {}, struct {
+        fn less(_: void, x: Spot, z: Spot) bool {
+            return x.at.x < z.at.x;
+        }
+    }.less);
+    // Points joined already are one.
+    const up = try scratch.alloc(u32, spots.items.len);
+    for (up, 0..) |*u, i| u.* = @intCast(i);
+    const T = struct {
+        fn top(l: []const u32, i: u32) u32 {
+            var x = i;
+            while (l[x] != x) x = l[x];
+            return x;
+        }
+        fn at(l: []const Spot, p: PointRef) ?u32 {
+            for (l, 0..) |x, i| if (std.meta.eql(x.p, p)) return @intCast(i);
+            return null;
+        }
+    };
+    for (s.constraints.items) |c| if (c.driving and c.kind == .coincident) {
+        const i = T.at(spots.items, c.kind.coincident[0]) orelse continue;
+        const j = T.at(spots.items, c.kind.coincident[1]) orelse continue;
+        up[T.top(up, i)] = T.top(up, j);
+    };
+    var done: std.AutoHashMapUnmanaged([2]u32, void) = .empty;
+    for (y.images.items) |im| {
+        var buf: [3]PointRef = undefined;
+        for (root.copying.pointsOf(s, im.g, &buf)) |p| {
+            const q = s.point(p) catch continue;
+            const from = original(s, p, q) orelse continue;
+            const own = T.at(spots.items, from.p) orelse continue;
+            // The first at or after it.
+            var lo: usize = 0;
+            var hi: usize = spots.items.len;
+            while (lo < hi) {
+                const mid = (lo + hi) / 2;
+                if (spots.items[mid].at.x < q.x - root.copying.near) lo = mid + 1 else hi = mid;
+            }
+            while (lo < spots.items.len and spots.items[lo].at.x <= q.x + root.copying.near) : (lo += 1) {
+                const x = spots.items[lo];
+                if (std.math.hypot(x.at.x - q.x, x.at.y - q.y) > root.copying.near) continue;
+                const mine = T.top(up, own);
+                const other = T.top(up, @intCast(lo));
+                const middle: ?u32 = if (y.centre) |c| (if (T.at(spots.items, c)) |i| T.top(up, i) else null) else null;
+                const e = try done.getOrPut(scratch, .{ @min(mine, other), @max(mine, other) });
+                if (e.found_existing) continue;
+                if (other != mine and other != middle) {
+                    try out.append(scratch, .{ .kind = .{ .coincident = .{ p, x.p } } });
+                    continue;
+                }
+                // Itself: only on what it is copied about.
+                if (im.flip and im.turn == 0) {
+                    const l = y.line orelse continue;
+                    if (!held(s, from.p, l)) try out.append(scratch, .{ .kind = .{ .point_on = .{ .p = from.p, .on = l } } });
+                } else if (!im.flip) if (y.centre) |c| {
+                    if (mine == middle) continue;
+                    if (middle) |i| up[mine] = i;
+                    try out.append(scratch, .{ .kind = .{ .coincident = .{ from.p, c } } });
+                };
+            }
+        }
+    }
+    return out.items;
+}
+
+fn held(s: *const Sketch, p: PointRef, l: GeomId) bool {
+    for (s.constraints.items) |c| if (c.driving) switch (c.kind) {
+        .point_on => |x| if (x.on == l and std.meta.eql(x.p, p)) return true,
+        .coincident => |ps| for (0..2) |i| if (std.meta.eql(ps[i], p) and ps[1 - i].geom == l) return true,
+        else => {},
     };
     return false;
 }
@@ -372,6 +465,8 @@ fn find(s: *const Sketch, g: GeomId) ?struct { y: *const Symmetry, im: Image } {
 /// and where it must go. Null when `p` is no copy's.
 pub fn original(s: *const Sketch, p: PointRef, to: Point) ?struct { p: PointRef, to: Point } {
     const f = find(s, p.geom) orelse return null;
+    // (A linked copy has a place of its own to go to.)
+    if (f.y.linked != null) return null;
     var o = p;
     o.geom = f.im.of;
     if (f.im.flip and swaps(s.geometry.items[p.geom])) o.role = switch (p.role) {
@@ -416,6 +511,12 @@ fn apply(st: root.geometry.Store, im: ImageOf, p: Point) Point {
         }
     }.f;
     var q = im.mat.apply(p);
+    if (im.put) |u| {
+        const o = u.mat.apply(v(st, u.o));
+        const t = st.vars[u.angle] + u.turn;
+        const d: Point = .{ .x = q.x - o.x, .y = q.y - o.y };
+        return .{ .x = st.vars[u.x] + d.x * @cos(t) - d.y * @sin(t), .y = st.vars[u.y] + d.x * @sin(t) + d.y * @cos(t) };
+    }
     const c: ?Point = if (im.centre) |cp| v(st, cp) else null;
     // The axis: a point of it, and its direction.
     const Ax = struct { o: Point, t: f64 };
@@ -453,6 +554,10 @@ pub fn op(s: *const Sketch, y: Symmetry, turn: u32, flip: bool, mat: geom.Affine
 
 fn opOf(s: *const Sketch, y: Symmetry, p: Props, turn: u32, flip: bool, mat: geom.Affine) ?ImageOf {
     var im: ImageOf = .{ .mat = mat };
+    if (y.linked) |l| {
+        im.put = root.linked.put(s, l) orelse return null;
+        return im;
+    }
     if (y.centre) |c| im.centre = s.pointOf(c) catch return null;
     if (p.copies > 1) {
         const t = 2 * std.math.pi * @as(f64, @floatFromInt(turn)) / @as(f64, @floatFromInt(p.copies));
@@ -495,7 +600,7 @@ fn opOf(s: *const Sketch, y: Symmetry, p: Props, turn: u32, flip: bool, mat: geo
 }
 
 /// New geometry like `of`, its vars its own, fixed (they follow).
-fn blank(s: *Sketch, a: Allocator, of: GeomId) Allocator.Error!GeomId {
+pub fn blank(s: *Sketch, a: Allocator, of: GeomId) Allocator.Error!GeomId {
     var g = s.geometry.items[of];
     g.kind = try blankKind(s, a, g);
     g.group = root.group.none;
@@ -503,7 +608,7 @@ fn blank(s: *Sketch, a: Allocator, of: GeomId) Allocator.Error!GeomId {
     return s.add(a, g);
 }
 
-fn blankKind(s: *Sketch, a: Allocator, g: Geometry) Allocator.Error!@FieldType(Geometry, "kind") {
+pub fn blankKind(s: *Sketch, a: Allocator, g: Geometry) Allocator.Error!@FieldType(Geometry, "kind") {
     const N = struct {
         fn pt(sk: *Sketch, al: Allocator, p: Pt) Allocator.Error!Pt {
             return sk.pt(al, sk.val(p), true);
@@ -521,7 +626,7 @@ fn blankKind(s: *Sketch, a: Allocator, g: Geometry) Allocator.Error!@FieldType(G
 }
 
 /// Whether two geometries have the same unknowns to give each other.
-fn alike(x: Geometry, y: Geometry) bool {
+pub fn alike(x: Geometry, y: Geometry) bool {
     if (std.meta.activeTag(x.kind) != std.meta.activeTag(y.kind)) return false;
     return switch (x.kind) {
         .arc => |p| (p.through == null) == (y.kind.arc.through == null),
@@ -547,6 +652,10 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
     for (0..s.symmetries.items.len) |yi| {
         var y = s.symmetries.items[yi];
         if (y.removed) continue;
+        if (y.linked != null) {
+            try root.linked.tidy(s, a, &s.symmetries.items[yi]);
+            continue;
+        }
         defer s.symmetries.items[yi] = y;
         var k: usize = 0;
         while (k < y.members.items.len) {
@@ -633,7 +742,7 @@ fn tidy(s: *Sketch, a: Allocator) composite.Error!void {
 
 /// Whether geometry like `m` is where a copy of it, `it`, would lie: in a
 /// guide what is there already is not drawn over.
-fn taken(s: *const Sketch, it: Shape, m: GeomId) bool {
+pub fn taken(s: *const Sketch, it: Shape, m: GeomId) bool {
     for (s.geometry.items, 0..) |g, i| {
         if (g.removed or i == m or g.construction != s.geometry.items[m].construction or !canCopy(s, @intCast(i))) continue;
         if (it.same(shape(s, @intCast(i), null))) return true;
@@ -726,6 +835,40 @@ pub fn link(s: *Sketch, a: Allocator) Allocator.Error!void {
 // Tests -------------------------------------------------------------------------
 
 const testing = std.testing;
+
+test "symmetry: where copies meet, each seam is held once" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Half an arch, its foot apart and its top on the line: reflected.
+    {
+        var s = try Sketch.init(a);
+        const axis = try s.addSegment(a, .{ .x = 0, .y = -10 }, .{ .x = 0, .y = 20 }, true);
+        const g = try s.addSegment(a, .{ .x = 0, .y = 10 }, .{ .x = 8, .y = 4 }, false);
+        const id = try add(&s, a, &.{g}, .{ .line = axis, .mirrored = true });
+        const list = try seams(&s, a, id);
+        try testing.expectEqual(1, list.len);
+        try testing.expect(list[0].kind == .point_on);
+        _ = try s.addConstraint(a, list[0]);
+        try testing.expectEqual(0, (try s.analyse(a, a)).redundant.len);
+        try testing.expectEqual(0, (try seams(&s, a, id)).len);
+    }
+    // A sixth of a hexagon: closed by one.
+    {
+        var s = try Sketch.init(a);
+        const c = try s.addPoint(a, .{ .x = 0, .y = 0 }, true);
+        const g = try s.addSegment(a, .{ .x = 10, .y = 0 }, .{ .x = 5, .y = 5 * @sqrt(3.0) }, false);
+        const h = try s.addSegment(a, .{ .x = 0, .y = 0 }, .{ .x = 3, .y = 0 }, false);
+        const id = try add(&s, a, &.{ g, h }, .{ .centre = .{ .geom = c, .role = .point }, .copies = 6 });
+        const list = try seams(&s, a, id);
+        try testing.expectEqual(2, list.len);
+        const before = (try s.analyse(a, a)).dof;
+        for (list) |k| _ = try s.addConstraint(a, k);
+        const an = try s.analyse(a, a);
+        try testing.expect(an.solved);
+        try testing.expectEqual(before - 4, an.dof);
+    }
+}
 
 fn near(p: Point, x: f64, y: f64) !void {
     try testing.expectApproxEqAbs(x, p.x, 1e-7);

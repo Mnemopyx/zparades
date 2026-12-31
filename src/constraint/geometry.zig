@@ -701,6 +701,22 @@ pub const ImageOf = struct {
     axis: Axis = .none,
     cos: f64 = 1,
     sin: f64 = 0,
+    /// Put somewhere of its own instead (a linked copy's, the sketch
+    /// module's `linked.zig`).
+    put: ?Put = null,
+
+    /// Turned by `angle` (and always by `turn`) about the original's point
+    /// `o`, which goes to (`x`, `y`).
+    pub const Put = struct {
+        pub const _fields = .{ .x = .{ .index_of = f64 }, .y = .{ .index_of = f64 }, .angle = .{ .index_of = f64 } };
+        o: Pt,
+        /// `o`'s own coordinates to the sketch's.
+        mat: geom.Affine = .identity,
+        x: VarId,
+        y: VarId,
+        angle: VarId,
+        turn: f64 = 0,
+    };
 
     /// Through the centre when there is one (`angle` needs one), else
     /// where it lies.
@@ -1369,6 +1385,15 @@ pub const Local = struct {
         if (f.what == .radius) return l.get(f.src.x).scale(@sqrt(@abs(m.a * m.d - m.b * m.c)));
         const src: V = .{ .x = l.get(f.src.x), .y = l.get(f.src.y) };
         var q = if (isIdentity(m)) src else mapV(m, src);
+        if (im.put) |u| {
+            const own: V = .{ .x = l.get(u.o.x), .y = l.get(u.o.y) };
+            const d = q.sub(if (isIdentity(u.mat)) own else mapV(u.mat, own));
+            const t = l.get(u.angle).add(D.c(u.turn));
+            return if (f.what == .x)
+                l.get(u.x).add(d.x.mul(t.cos())).sub(d.y.mul(t.sin()))
+            else
+                l.get(u.y).add(d.x.mul(t.sin())).add(d.y.mul(t.cos()));
+        }
         const c: ?V = if (im.centre) |cp| .{ .x = l.get(cp.x), .y = l.get(cp.y) } else null;
         // Across the axis: back by twice how far it is off it.
         const N = struct { n: V, d: D };

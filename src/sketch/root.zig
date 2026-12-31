@@ -41,6 +41,13 @@ pub const fillet = @import("fillet.zig");
 pub const symmetry = @import("symmetry.zig");
 pub const guide = @import("guide.zig");
 pub const offset = @import("offset.zig");
+/// Copies with their inner constraints, moved, turned or reflected, and
+/// what joins them to what they land on.
+pub const copying = @import("copying.zig");
+/// Groups' linked copies.
+pub const linked = @import("linked.zig");
+/// What is copied, to be pasted.
+pub const clips = @import("clips.zig");
 /// Curves trimmed back to their crossings, and extended to the next.
 pub const trim = @import("trim.zig");
 /// Sets of things held alike, with a leader or without.
@@ -202,19 +209,29 @@ pub const Sketch = struct {
     /// again, never saved.
     outside: std.ArrayList(OutsideValue) = .empty,
 
+    /// Geometry others have taken the place of (`composite.replaceObject`),
+    /// for whoever holds paths along it (a document's strokes and fills) to
+    /// follow and clear.
+    replaced: std.ArrayList(Replaced) = .empty,
+
     /// What the last solve has to say: what gave, or why it was refused.
     last: solver.Report = .{},
     /// Ends its solves early when it says so (`error.Canceled`), the sketch
     /// left part way: set on a copy that is dropped when stopped.
     stop: ?solver.Stop = null,
 
-    pub const _fields = .{ .last = .unsaved, .stop = .unsaved, .outside = .unsaved, .follow = .unsaved, .image_ops = .unsaved, .joints = .unsaved };
+    pub const _fields = .{ .last = .unsaved, .stop = .unsaved, .outside = .unsaved, .replaced = .unsaved, .follow = .unsaved, .image_ops = .unsaved, .joints = .unsaved };
 
     pub const PictureLink = struct {
         pub const _fields = .{ .group = .{ .index_of = group.Group } };
         group: GroupId,
         name: []const u8 = "",
         image: u128 = 0,
+    };
+    pub const Replaced = struct {
+        pub const _fields = .{ .from = .{ .index_of = Geometry }, .to = .{ .index_of = Geometry } };
+        from: GeomId,
+        to: GeomId,
     };
     pub const OutsideValue = struct { name: []const u8, value: f64 };
 
@@ -296,6 +313,7 @@ pub const Sketch = struct {
         s.joints.deinit(a);
         s.follow.deinit(a);
         s.image_ops.deinit(a);
+        s.replaced.deinit(a);
         s.picture_links.deinit(a);
         s.outside.deinit(a);
     }
@@ -344,6 +362,7 @@ pub const Sketch = struct {
         try c.joints.appendSlice(a, s.joints.items);
         try c.follow.appendSlice(a, s.follow.items);
         try c.image_ops.appendSlice(a, s.image_ops.items);
+        try c.replaced.appendSlice(a, s.replaced.items);
         for (s.picture_links.items) |l| try c.picture_links.append(a, .{ .group = l.group, .name = try a.dupe(u8, l.name), .image = l.image });
         return c;
     }
@@ -565,6 +584,11 @@ pub const Sketch = struct {
         // and centre stay (one with its original dragged too follows it).
         const own = try gpa.dupe(Hold, holds);
         defer gpa.free(own);
+        // A linked copy dragged goes there itself: its group stays as it is.
+        const kept = try gpa.dupe(bool, s.fixed.items);
+        defer gpa.free(kept);
+        errdefer @memcpy(s.fixed.items, kept);
+        for (own) |h| if (linked.of(s, h.p.geom)) |y| linked.hold(s, y, own);
         for (own, 0..) |*h, i| {
             _ = try s.point(h.p);
             var led = false;
@@ -591,6 +615,7 @@ pub const Sketch = struct {
             else => {},
         };
         _ = try solver.solve(s, gpa);
+        @memcpy(s.fixed.items, kept);
         s.constraints.shrinkRetainingCapacity(n0);
         return s.solve(gpa);
     }
@@ -1368,6 +1393,9 @@ test {
     _ = trim;
     _ = sets;
     _ = symmetry;
+    _ = copying;
+    _ = linked;
+    _ = clips;
     _ = guide;
     _ = offset;
     _ = pieces;

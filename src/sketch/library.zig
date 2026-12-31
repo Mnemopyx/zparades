@@ -167,7 +167,12 @@ fn held(s: *const Sketch, c: Constraint, v: f64) Constraint {
     // group its parameter measures in.
     switch (k.kind) {
         .angle => |*d| d.value = v,
-        .direction => |*d| d.value = v,
+        // (But a direction, which is measured as drawn, from the sketch's x
+        // axis: a slot turned spun at every solve.)
+        .direction => |*d| {
+            d.value = v;
+            k.group = group.none;
+        },
         .line_distance => |*d| {
             d.value = @abs(v);
             d.side = 1;
@@ -251,8 +256,19 @@ pub fn explode(s: *Sketch, a: Allocator, id: GroupId) Error!void {
     // A symmetry's copies or an offset's parallels, unlinked
     // (`symmetry.sync` lets them go).
     const kind = (try s.groups.get(id)).kind;
-    if (kind != .symmetry and kind != .offset) _ = try object(s, id);
+    if (kind == .linked) return apart(root.linked.explode(s, a, id));
+    if (kind != .symmetry and kind != .offset and kind != .plain) _ = try object(s, id);
+    try apart(root.linked.letGo(s, a, id));
+    // Turned or sized as a whole: its geometry put where it is drawn.
+    if (!std.meta.eql(s.groups.matrix(id), geom.Affine.identity)) return apart(root.linked.settle(s, a, id));
     try s.ungroup(a, id);
+}
+
+fn apart(r: root.composite.Error!void) Error!void {
+    return r catch |e| switch (e) {
+        error.TooFewBindPoints => error.Conflict,
+        else => |x| x,
+    };
 }
 
 // Transforms ---------------------------------------------------------------------
@@ -274,7 +290,7 @@ pub fn setTransform(s: *Sketch, a: Allocator, gpa: Allocator, id: GroupId, xf: g
     // A symmetry's copies stand where their originals put them; and
     // copies of a circle skewed are not circles.
     // Nor do parallels to a skewed one stay parallel.
-    if (g.kind == .symmetry or g.kind == .guide or g.kind == .offset or (!xf.similar() and (root.symmetry.copies(s, id) or root.offset.follows(s, id)))) return error.Conflict;
+    if (g.kind == .symmetry or g.kind == .guide or g.kind == .offset or g.kind == .linked or (!xf.similar() and (root.symmetry.copies(s, id) or root.offset.follows(s, id)))) return error.Conflict;
     const old_xf = g.xf;
     const old_frame = g.frame;
     const old_shift = g.shift;
