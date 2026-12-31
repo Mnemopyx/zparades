@@ -459,8 +459,10 @@ pub const Arc = struct {
         // at most the map's largest stretch times the circle's sagitta.
         const r = if (a.isCircle()) a.radius() else @sqrt(a.u.x * a.u.x + a.u.y * a.u.y + a.v.x * a.v.x + a.v.y * a.v.y);
         if (r <= tol) return 1;
-        const step = 2 * std.math.acos(1 - tol / r);
-        return @max(1, @min(1 << 16, @as(usize, @intFromFloat(@ceil(@abs(a.sweep) / step)))));
+        // The sagitta is 2r sin²(step/4): as an arccosine of 1 less the
+        // ratio, one under 1e-16 was lost and the count without end.
+        const step = 4 * std.math.asin(@sqrt(tol / (2 * r)));
+        return @intFromFloat(@max(1, @min(1 << 16, @ceil(@abs(a.sweep) / step))));
     }
 
     /// This arc's share of a closed wire's signed area (Green's theorem,
@@ -935,4 +937,11 @@ test "affine composition applies left to right" {
 test {
     _ = boolean;
     _ = arclength;
+}
+
+test "an arc's pieces are counted to a tolerance far under what an f64 holds of its radius" {
+    const a: Arc = .circle(.{ .x = 0, .y = 0 }, 50, 0, 2 * std.math.pi);
+    try testing.expect(a.steps(1e-3) > 100);
+    try testing.expect(a.steps(1e-18) >= a.steps(1e-9));
+    _ = a.steps(1e-300);
 }

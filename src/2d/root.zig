@@ -58,6 +58,7 @@ pub const earcut = @import("earcut.zig");
 /// Curves as straight pieces for a screen: as close as its pixels ask,
 /// where they are in sight.
 pub const flat = @import("flat.zig");
+pub const window = @import("window.zig");
 pub const grow = @import("grow.zig");
 pub const simplify = @import("simplify.zig");
 pub const dubins = @import("dubins.zig");
